@@ -684,6 +684,10 @@ def ttl_cache(ttl: int):
                     should_cache = False
                 elif fn.__name__ == "_naver_mobile_fundamentals_cached" and isinstance(r, dict) and not r.get("ok"):
                     should_cache = False
+                elif fn.__name__ == "fetch_investor_flow" and isinstance(r, dict) and not r.get("ok"):
+                    # 메인 분석과 /api/investor-flow(자동 재조회·재시도 버튼)가 같은 키를 쓴다. 실패를 2분 보관하면
+                    # 재시도가 저장된 실패만 되풀이했다(2026-12-08 재현). 실패는 저장하지 않는다.
+                    should_cache = False
                 elif fn.__name__ == "_peer_fundamentals" and isinstance(r, dict) and not r.get("available"):
                     should_cache = False
                 elif fn.__name__ in ("_index_regime_cached", "fetch_sentiment") and r is None:
@@ -4258,291 +4262,58 @@ def get_us_realtime_price(ticker_obj) -> Tuple[float, str, float]:
     return float(price), session_name, float(prev_close) if prev_close else 0.0
 
 
-@ttl_cache(120)  # 2분 캐시 — 장중 수급 변화 대응
-def fetch_investor_flow(ticker: str) -> dict:
-    """투자자별 순매수 + 외국인 보유율 조회 (KRX 전용).
+# 투자자 수급 원천·정규화는 market_briefing/investor_flow.py (토스 1차 → 네이버 모바일 JSON 2차, 원천 표시).
+# 2026-12-08 재현: 토스가 deviceId 쿠키 없는 요청을 400 invalid-client-state 로 거절했는데 화면엔 'Toss API HTTP ?' 만 보였고
+# (4xx 응답 객체는 bool 값이 False), 네이버 폴백 3개(frgn.naver 리다이렉트·investor.naver 404·모바일 investor 404)도 죽어 있었다.
+# frgn.naver 표는 2~4열이 종가·전일비·등락률이라 살아 있었더라도 그 값을 개인·외국인·기관으로 읽었을 것이다.
+try:
+    from market_briefing.investor_flow import fetch_investor_flow as _fetch_investor_flow_impl
+except Exception as _investor_flow_import_error:
+    _fetch_investor_flow_impl = None
+    print(f"[수급] market_briefing.investor_flow import 실패: {type(_investor_flow_import_error).__name__}: {_investor_flow_import_error}")
 
-    1차: Toss 증권 API (유연한 응답 구조 파싱)
-    2차: Naver Finance HTML 파싱 (폴백)
+
+@ttl_cache(120)  # 2분 캐시 — 장중 수급 변화 대응. 실패 결과는 ttl_cache 가 저장하지 않는다(재시도가 바로 다시 조회).
+def fetch_investor_flow(ticker: str) -> dict:
+    """투자자별 순매수(개인·외국인·기관·기관 세부) + 외국인 보유율 + 최근 일자 표 (KRX 전용).
 
     Returns:
-        성공: {"ok": True, "date": ..., "개인": ..., ...}
-        실패: {"ok": False, "reason": "<상세 원인>"}
+        성공: {"ok": True, "source": "toss"|"naver", "source_label": ..., "date": "YYYYMMDD",
+               "개인": ..., "외국인": ..., "기관": ..., "history": [...], "cumulative": [...], ...}
+        실패: {"ok": False, "reason": "<원천별 상세 원인>"}
     """
-    code = str(ticker).replace(".KS", "").replace(".KQ", "").strip()
+    code = str(ticker).replace(".KS", "").replace(".KQ", "").strip().upper()
     if not _is_krx_short_code(code):
         return {"ok": False, "reason": "KRX 6자리 코드 아님"}
+    if _fetch_investor_flow_impl is None:
+        return {"ok": False, "reason": "수급 모듈을 불러오지 못했습니다 (market_briefing.investor_flow)"}
+    # _toss_session 은 아래 토스 공통 세션 정의(TossSession, deviceId 쿠키 보장)를 호출 시점에 참조한다.
+    return _fetch_investor_flow_impl(code, toss_session=_toss_session)
 
-    # ── 공통 파서: 다양한 응답 구조에서 행 리스트 추출 ────────────────────
-    def _extract_rows(raw) -> list:
-        """body / result / data / tradingTrend 등 다양한 키 자동 탐색"""
-        if isinstance(raw, list):
-            return raw
-        if not isinstance(raw, dict):
-            return []
-        # 1레벨 탐색
-        for k1 in ("body", "result", "data", "list", "items",
-                   "content", "tradingTrend", "records", "rows"):
-            v = raw.get(k1)
-            if isinstance(v, list) and v:
-                return v
-            if isinstance(v, dict):
-                # 2레벨 탐색 ({"body": {"list": [...]}})
-                for k2 in ("list", "items", "tradingTrend", "body",
-                           "content", "records", "data"):
-                    inner = v.get(k2)
-                    if isinstance(inner, list) and inner:
-                        return inner
-        return []
 
-    # ── 공통 파서: 행 dict → 반환 dict 변환 ──────────────────────────────
-    def _parse_row(row: dict, source: str = "") -> dict:
-        def _i(*keys):
-            for k in keys:
-                v = row.get(k)
-                if v is not None and v != "":
-                    try:
-                        # NaN/inf guard
-                        fv = float(str(v).replace(",", ""))
-                        if not math.isfinite(fv):
-                            continue
-                        return int(fv)
-                    except: continue
-            return 0
-        def _f(*keys):
-            for k in keys:
-                v = row.get(k)
-                if v is not None and v != "":
-                    try:
-                        fv = float(str(v).replace(",", ""))
-                        if not math.isfinite(fv):
-                            continue
-                        return round(fv, 2)
-                    except: continue
-            return 0.0
-        date_val = (row.get("baseDate") or row.get("date") or
-                    row.get("tradeDate") or row.get("stndDt") or
-                    row.get("trdDt") or "")
-        return {
-            "ok":         True,
-            "source":     source,
-            "date":       str(date_val),
-            # 현재 필드명 + 구버전/대체 필드명 순으로 시도
-            "개인":       _i("netIndividualsBuyVolume",  "individualNetBuyVolume",  "retlNetBuyTrdvol"),
-            "외국인":     _i("netForeignerBuyVolume",    "foreignerNetBuyVolume",   "frgnNetBuyTrdvol"),
-            "기관":       _i("netInstitutionBuyVolume",  "institutionNetBuyVolume", "instNetBuyTrdvol"),
-            "연기금":     _i("netPensionFundBuyVolume",  "pensionFundNetBuyVolume", "pnsionNetBuyTrdvol"),
-            "금융투자":   _i("netFinancialInvestmentBuyVolume", "financialInvestmentNetBuyVolume"),
-            "투신":       _i("netTrustBuyVolume",        "trustNetBuyVolume"),
-            "사모":       _i("netPrivateEquityFundBuyVolume", "privateEquityNetBuyVolume"),
-            "보험":       _i("netInsuranceBuyVolume",    "insuranceNetBuyVolume"),
-            "은행":       _i("netBankBuyVolume",         "bankNetBuyVolume"),
-            "기타금융":   _i("netOtherFinancialInstitutionsBuyVolume", "otherFinancialNetBuyVolume"),
-            "기타법인":   _i("netOtherCorporationBuyVolume", "otherCorporationNetBuyVolume"),
-            "외국인비율": _f("foreignerRatio", "foreignOwnershipRatio", "frgnHoldingRate"),
-        }
+def flow_score_adjust_enabled() -> bool:
+    """규칙 점수의 수급 가산(외국인 ±2·기관 ±2·연기금 ±1)을 켤지. 기본: 끔.
 
-    # ══════════════════════════════════════════════════════════════════════
-    # 1차: Toss 증권 API
-    # ══════════════════════════════════════════════════════════════════════
-    toss_url = (
-        "https://wts-info-api.tossinvest.com/api/v1/stock-infos/trade/trend/trading-trend"
-        f"?productCode=A{code}&size=60"
-    )
-    toss_headers = {
-        # 최신 Chrome/Windows UA — 구버전 Mac UA 교체 (Toss UA 필터링 대응)
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-        ),
-        "Origin":          "https://tossinvest.com",
-        "Referer":         f"https://tossinvest.com/stocks/A{code}/order",  # 종목별 URL
-        "Accept":          "application/json, text/plain, */*",
-        "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8",
-        "Sec-Fetch-Dest":  "empty",
-        "Sec-Fetch-Mode":  "cors",
-        "Sec-Fetch-Site":  "same-site",
-    }
-    toss_reason = ""
-    try:
-        resp = requests.get(toss_url, headers=toss_headers, timeout=8)
-        print(f"[수급|Toss] HTTP {resp.status_code} | CT: {resp.headers.get('Content-Type','?')[:40]}")
-        resp.raise_for_status()
+    2026-12-08 감사(docs/investor_flow_score_audit_20261208.md, 352종목·2024-12~2026-12): 이 부호 보정은 이후 1·5·20일
+    수익과 순위상관 개발 +0.003/+0.006/+0.001, 검증 +0.008/−0.008/−0.015(모두 |t|<1), 방향 AUC 0.497~0.510 으로 근거가 없었다.
+    또 화면 종합 등급은 '기술추세'(= 이 보정이 들어간 score)와 '수급' 차원을 함께 평균해 같은 수급을 두 번 셌다.
+    복원: STOCKORACLE_FLOW_SCORE_ADJUST=1
+    """
+    return str(os.getenv("STOCKORACLE_FLOW_SCORE_ADJUST", "0")).strip().lower() in {"1", "true", "yes", "on"}
 
-        raw = resp.json()
-        top_keys = list(raw.keys()) if isinstance(raw, dict) else type(raw).__name__
-        print(f"[수급|Toss] 응답 최상위 키: {top_keys}")
 
-        rows = _extract_rows(raw)
-        print(f"[수급|Toss] 파싱된 행 수: {len(rows)}")
-
-        if rows:
-            row0 = rows[0]
-            print(f"[수급|Toss] 첫 행 키 샘플: {list(row0.keys())[:10] if isinstance(row0, dict) else '?'}")
-            result = _parse_row(row0, source="toss")
-            try:
-                print(f"[수급|Toss] 성공 - 개인:{result['개인']:+,} 외국인:{result['외국인']:+,} 기관:{result['기관']:+,}")
-            except UnicodeEncodeError:
-                pass
-            return result
-
-        # 빈 응답: 원인 세분화
-        print(f"[수급|Toss] 빈 응답 샘플: {str(raw)[:500]}")
-        if isinstance(raw, dict):
-            if "body" in raw:
-                toss_reason = "장 개시 전 또는 해당일 거래 없음 (body 빈 배열)"
-            else:
-                toss_reason = f"API 응답 구조 불일치 (최상위 키: {top_keys})"
-        else:
-            toss_reason = f"API 응답 형식 비정상 ({type(raw).__name__})"
-
-    except requests.exceptions.Timeout:
-        toss_reason = "Toss API 타임아웃 (8초 초과)"
-    except requests.exceptions.HTTPError as e:
-        sc = e.response.status_code if e.response else "?"
-        toss_reason = {
-            401: "Toss API 인증 필요 (401)",
-            403: "Toss API 접근 차단 (403)",
-            429: "Toss API 요청 한도 초과 (429)",
-        }.get(sc, f"Toss API HTTP {sc}")
-    except Exception as e:
-        toss_reason = f"Toss 조회 오류: {type(e).__name__}"
-        print(f"[수급|Toss] 예외: {type(e).__name__}: {e}")
-
-    # ══════════════════════════════════════════════════════════════════════
-    # 2차: Naver Finance HTML 파싱 (폴백) — investor.naver 404 대비 다중 소스
-    # ══════════════════════════════════════════════════════════════════════
-    print(f"[수급|Toss] 실패 ({toss_reason}) → Naver 폴백 시도")
-    naver_urls = [
-        f"https://finance.naver.com/item/frgn.naver?code={code}",  # 현행 외국인 페이지
-        f"https://finance.naver.com/item/investor.naver?code={code}",  # 구 URL (호환)
-        f"https://m.stock.naver.com/api/stock/{code}/investor",  # 모바일 API (차순)
-    ]
-    nresp = None
-    nheaders = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-        ),
-        "Referer":        "https://finance.naver.com/",
-        "Accept-Language": "ko-KR,ko;q=0.9",
-    }
-    last_naver_status = 0
-    try:
-        for naver_url in naver_urls:
-            try:
-                nresp = requests.get(naver_url, headers=nheaders, timeout=8)
-                print(f"[수급|Naver] 시도 {naver_url[:55]} → HTTP {nresp.status_code}")
-                last_naver_status = nresp.status_code
-                if nresp.status_code == 200 and nresp.text:
-                    break
-                if nresp.status_code == 404:
-                    continue
-                nresp.raise_for_status()
-            except requests.exceptions.HTTPError:
-                continue
-            except Exception:
-                continue
-        if nresp is None or nresp.status_code != 200:
-            print(f"[수급|Naver] 다중 소스 실패 (최종 {last_naver_status})")
-            return {"ok": False, "reason": toss_reason}
-        # JSON API 응답이면 별도 파싱 없이 Toss와 동일하게 처리 시도
-        ctype = nresp.headers.get("Content-Type","")
-        if "application/json" in ctype:
-            try:
-                j = nresp.json()
-                # 모바일 investor JSON 구조 추정: {"result":{"investorTrend":[...]}} 등
-                rows = _extract_rows(j)
-                if rows:
-                    # JSON에서 최신 행을 바로 변환
-                    result = _parse_row(rows[0], source="naver_json")
-                    if result.get("ok"):
-                        try:
-                            print(f"[수급|Naver-JSON] 성공")
-                        except UnicodeEncodeError:
-                            pass
-                        return result
-            except Exception:
-                pass
-        print(f"[수급|Naver] HTTP {nresp.status_code}")
-        nresp.raise_for_status()
-
-        from bs4 import BeautifulSoup
-        soup = BeautifulSoup(nresp.text, "html.parser")
-
-        # 투자자별 순매수 테이블 탐색 (class="type2" 또는 첫 번째 data table)
-        table = soup.find("table", class_="type2") or soup.find("table")
-        if not table:
-            print("[수급|Naver] 테이블 없음")
-            return {"ok": False, "reason": toss_reason}
-
-        all_trs = table.find_all("tr")
-        print(f"[수급|Naver] 테이블 행 수: {len(all_trs)}")
-
-        def _nv(td_el):
-            txt = td_el.get_text(strip=True).replace(",", "").replace("+", "").replace(" ", "")
-            try: return int(txt)
-            except: return 0
-
-        # 헤더 제외, 데이터 행 탐색 (첫 번째 유효 행 = 최신 거래일)
-        for tr in all_trs[2:]:
-            tds = tr.find_all("td")
-            if len(tds) < 4:
-                continue
-            date_txt = tds[0].get_text(strip=True)
-            # 날짜 형식 확인 (예: "2024.05.06")
-            if not any(c.isdigit() for c in date_txt):
-                continue
-
-            개인 = _nv(tds[1])
-            외국인 = _nv(tds[2])
-            기관   = _nv(tds[3])
-
-            # 유효 데이터 확인 (모두 0이면 스킵)
-            if 개인 == 0 and 외국인 == 0 and 기관 == 0:
-                continue
-
-            연기금   = _nv(tds[4])  if len(tds) > 4  else 0
-            금융투자 = _nv(tds[5])  if len(tds) > 5  else 0
-            보험     = _nv(tds[6])  if len(tds) > 6  else 0
-            투신     = _nv(tds[7])  if len(tds) > 7  else 0
-            사모     = _nv(tds[8])  if len(tds) > 8  else 0
-            은행     = _nv(tds[9])  if len(tds) > 9  else 0
-            기타금융 = _nv(tds[10]) if len(tds) > 10 else 0
-            기타법인 = _nv(tds[11]) if len(tds) > 11 else 0
-
-            # 날짜를 YYYYMMDD 형식으로 변환 (2024.05.06 → 20240506)
-            date_clean = date_txt.replace(".", "").replace(" ", "").strip()
-            try:
-                print(f"[수급|Naver] 성공 - {date_txt} | 개인:{개인:+,} 외국인:{외국인:+,} 기관:{기관:+,}")
-            except UnicodeEncodeError:
-                pass
-            return {
-                "ok":         True,
-                "source":     "naver",
-                "date":       date_clean,
-                "개인":       개인,
-                "외국인":     외국인,
-                "기관":       기관,
-                "연기금":     연기금,
-                "금융투자":   금융투자,
-                "투신":       투신,
-                "사모":       사모,
-                "보험":       보험,
-                "은행":       은행,
-                "기타금융":   기타금융,
-                "기타법인":   기타법인,
-                "외국인비율": 0.0,  # Naver investor.naver에는 보유율 미포함
-            }
-
-        print("[수급|Naver] 유효 데이터 행 없음 (장 개시 전 또는 휴장일)")
-    except ImportError:
-        print("[수급|Naver] BeautifulSoup 미설치 — 폴백 불가")
-    except Exception as e:
-        print(f"[수급|Naver] 예외: {type(e).__name__}: {e}")
-
-    # 두 소스 모두 실패
-    return {"ok": False, "reason": toss_reason}
+def investor_flow_score_adjust(flow: Dict | None) -> int:
+    """수급 부호 보정값(−5~+5). 스위치가 꺼져 있거나 수급이 없으면 0."""
+    if not flow_score_adjust_enabled() or not isinstance(flow, dict) or not flow.get("ok"):
+        return 0
+    adj = 0
+    for key, weight in (("외국인", 2), ("기관", 2), ("연기금", 1)):
+        try:
+            value = float(flow.get(key) or 0)
+        except (TypeError, ValueError):
+            value = 0.0
+        adj += weight if value > 0 else -weight if value < 0 else 0
+    return adj
 
 
 @ttl_cache(60)
@@ -4982,14 +4753,20 @@ _TOSS_RANKING_URL   = "https://wts-cert-api.tossinvest.com/api/v2/dashboard/wts/
 # TCP/TLS 연결을 재사용(keep-alive)하여 동일 호스트 반복 호출 시
 # 핸드셰이크 오버헤드(100~300ms/콜)를 제거한다.
 # wts-info-api / wts-cert-api 두 호스트 각 최대 8개 연결 풀 유지.
-_toss_session = requests.Session()
-_toss_session.headers.update(_TOSS_API_HEADERS)
-_toss_http_adapter = requests.adapters.HTTPAdapter(
-    pool_connections=4,   # 고유 호스트별 연결 풀 수
-    pool_maxsize=8,       # 풀당 최대 연결 수
-    max_retries=0,        # 재시도는 전략 레벨에서 직접 제어
-)
-_toss_session.mount("https://", _toss_http_adapter)
+# 2026-12-08: 토스 API 는 deviceId 쿠키(WTS-<32hex>) 없는 요청을 400 invalid-client-state 로 거절한다
+# (수급·AI 요약·업종·미국 랭킹이 모두 빈 값이던 원인). TossSession 이 이 쿠키를 보장하고, 그 오류일 때만 값을 바꿔 1회 재시도한다.
+try:
+    from market_briefing.toss_client import TossSession as _TossSession
+    _toss_session = _TossSession(
+        headers=_TOSS_API_HEADERS,
+        pool_connections=4,   # 고유 호스트별 연결 풀 수
+        pool_maxsize=8,       # 풀당 최대 연결 수 (재시도는 전략 레벨에서 직접 제어: max_retries=0)
+    )
+except Exception as _toss_client_error:
+    print(f"[Toss] TossSession 사용 불가 — deviceId 없는 기본 세션으로 대체: {type(_toss_client_error).__name__}: {_toss_client_error}")
+    _toss_session = requests.Session()
+    _toss_session.headers.update(_TOSS_API_HEADERS)
+    _toss_session.mount("https://", requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=8, max_retries=0))
 
 # ── 랭킹 캐시 (빈 결과 캐시 방지용 수동 관리) ───────────────────────────────
 # ttl_cache는 실패(빈 dict)도 캐싱하므로 수동 캐시로 교체.
@@ -18765,14 +18542,8 @@ def route(path: str, params: Dict) -> Dict:
                 foreign = investor_flow.get("외국인", 0)
                 inst    = investor_flow.get("기관", 0)
                 pension = investor_flow.get("연기금", 0)
-                adj = 0
-                if foreign > 0: adj += 2
-                elif foreign < 0: adj -= 2
-                if inst > 0: adj += 2
-                elif inst < 0: adj -= 2
-                if pension > 0: adj += 1
-                elif pension < 0: adj -= 1
-                flow_score_adjust = adj
+                # 2026-12-08 감사로 기본 0 (근거·복원 스위치는 investor_flow_score_adjust 참조).
+                flow_score_adjust = investor_flow_score_adjust(investor_flow)
                 flow_notes = []
                 if foreign != 0: flow_notes.append(f"외국인 {foreign:+,}주")
                 if inst    != 0: flow_notes.append(f"기관 {inst:+,}주")
@@ -19598,7 +19369,8 @@ def route(path: str, params: Dict) -> Dict:
         for method, url, p in test_urls:
             entry: dict = {"method": method, "url": url, "params": p}
             try:
-                r = requests.get(url, params=p, headers=_TOSS_API_HEADERS, timeout=6)
+                # 본 조회와 같은 세션(deviceId 쿠키 포함)으로 보내야 진단 결과가 실제 조회와 일치한다.
+                r = _toss_session.get(url, params=p, timeout=6)
                 entry["status"] = r.status_code
                 try:
                     body = r.json()
@@ -22027,6 +21799,14 @@ input::placeholder{color:#484f58}
 .investor-neg{color:#f85149}
 .investor-neu{color:#8b949e}
 .investor-ratio{font-size:11px;color:#8b949e;margin-top:3px}
+.investor-section-title{font-size:11px;color:#8b949e;font-weight:600;margin:12px 0 8px}
+.investor-note{font-size:11px;color:#d29922;background:#2d2200;border:1px solid #4d3800;border-radius:6px;padding:6px 8px;margin-bottom:10px;line-height:1.5}
+.investor-tag{display:inline-block;font-size:10px;font-weight:700;color:#d29922;border:1px solid #4d3800;border-radius:4px;padding:0 5px;margin-left:4px;vertical-align:1px}
+.investor-table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.investor-table th{font-size:10px;color:#8b949e;font-weight:600;text-align:right;padding:5px 6px;border-bottom:1px solid #30363d}
+.investor-table th:first-child,.investor-table td:first-child{text-align:left;color:#8b949e}
+.investor-table td{text-align:right;padding:5px 6px;border-bottom:1px solid #21262d;white-space:nowrap}
+.investor-table tr.investor-sum td{background:#161b22;font-weight:700}
 @media(max-width:900px){
   .investor-main-grid{grid-template-columns:repeat(3,1fr)}
   .investor-sub-grid{grid-template-columns:repeat(4,1fr)}
@@ -24450,12 +24230,17 @@ function calcSupplyDesc(flow) {
   const inst = flow['기관']   || 0;
   const indi = flow['개인']   || 0;
 
+  // 주체별 방향은 서버(market_briefing/investor_flow.supply_assessment)가 정한다: 하한 = 그날 거래량의 15%.
+  // 이전 하한 50,000주는 주식 수 절대값이라 소형주 거래일의 78~83%를 '전원 중립'으로 만들었다(2026-12-08 감사).
+  // 서버 판정이 없는 구형 응답만 이전 규칙으로 계산한다.
+  const parties = (flow.supply && flow.supply.parties) || null;
   const total  = Math.abs(fore) + Math.abs(inst) + Math.abs(indi);
   const thresh = Math.max(total * 0.05, 50000);
+  const dirOf = (key, v) => (parties && parties[key]) || (v > thresh ? 'buy' : v < -thresh ? 'sell' : 'neu');
 
-  const foreDir = fore >  thresh ? 'buy'  : fore < -thresh ? 'sell' : 'neu';
-  const instDir = inst >  thresh ? 'buy'  : inst < -thresh ? 'sell' : 'neu';
-  const indiDir = indi >  thresh ? 'buy'  : indi < -thresh ? 'sell' : 'neu';
+  const foreDir = dirOf('외국인', fore);
+  const instDir = dirOf('기관', inst);
+  const indiDir = dirOf('개인', indi);
 
   const keyInst = ['연기금','금융투자','투신','사모'].map(k => flow[k] || 0);
   const kiBuy   = keyInst.filter(v => v > 0).length;
@@ -25052,8 +24837,14 @@ function renderTechnicalDiagnosis(d, isKrx, diagEl) {
   const volScore = Math.min(100, Math.max(0, Math.round(vScore)));
 
   // ── 4. 수급 흐름 ────────────────────────────────────────────────
+  // 국내: 서버 supply 블록(거래량 대비 외국인+기관 순매수 비율)을 쓴다. 이전 '주식 수 ÷ 4000'은 대형주를 15/85점에
+  // 붙이고 소형주를 50 근처에 눌렀고, 어떤 수급 지표도 이후 수익과 연관이 확인되지 않아 등급 평균에서는 뺀다
+  // (docs/investor_flow_score_audit_20261208.md). supply 가 없는 구형 응답만 이전 계산을 쓴다.
+  const krxSupply = (isKrx && flow && flow.ok && flow.supply) ? flow.supply : null;
   let sScore = 50;
-  if (isKrx && flow && flow.ok) {
+  if (krxSupply && krxSupply.score != null && Number.isFinite(Number(krxSupply.score))) {
+    sScore = Number(krxSupply.score);
+  } else if (isKrx && flow && flow.ok && !krxSupply) {
     const net = (flow['외국인'] || 0) + (flow['기관'] || 0);
     sScore = 50 + Math.min(35, Math.max(-35, net / 4000));
   } else if (!isKrx && d.us_enriched && d.us_enriched.sentiment) { // currency=USD 분기
@@ -25078,7 +24869,9 @@ function renderTechnicalDiagnosis(d, isKrx, diagEl) {
 
   // ── 종합 등급 계산 (8단계 세분화 체계) ─────────────────────────────
   // threshold: A(82+) A-(72+) B(62+) B-(52+) C(42+) C-(30+) D(15+) D-(0+)
-  const hasSupply = (isKrx && flow && flow.ok) || (!isKrx && d.us_enriched && d.us_enriched && d.us_enriched.sentiment);
+  // 국내 수급은 서버가 in_grade=false 로 표시하면 등급 평균에서 뺀다(막대·문구는 참고로 계속 표시).
+  const krxSupplyInGrade = !!(isKrx && flow && flow.ok && (!krxSupply || krxSupply.in_grade !== false));
+  const hasSupply = krxSupplyInGrade || (!isKrx && d.us_enriched && d.us_enriched.sentiment);
   const dims = [techScore, momentumScore, volScore, supplyScore, patScore];
   const dimNameMap = ['기술추세', '모멘텀', '변동성', '수급', '패턴신호'];
   const activeDimsInfo = dims.map((v, i) => ({ v, name: dimNameMap[i], active: (i !== 3 || hasSupply) && (i !== 1 || rsiAvailable) && (i !== 4 || patternSignalActive) }));
@@ -25219,13 +25012,16 @@ function renderTechnicalDiagnosis(d, isKrx, diagEl) {
 
   // ── 렌더 헬퍼 ─────────────────────────────────────────────────────
   const dimBar = (emoji, label, val, desc, opts = {}) => {
-    const { c, lbl } = _dg(val);
+    const _grade = _dg(val);
+    // opts.color / opts.scoreText: 점수가 품질 등급이 아닌 참고값일 때(국내 수급 흐름) 색·문구를 덮어쓴다.
+    const c = opts.color || _grade.c;
+    const scoreText = opts.scoreText || `${val}점 · ${_grade.lbl}`;
     if (opts.accordionId) {
       const aId = opts.accordionId;
       return `<div class="diag-dim diag-dim-clickable" onclick="toggleDimAccordion('${aId}')">
         <div class="diag-dim-head">
           <span class="diag-dim-label">${emoji} ${label} <span id="arrow-${aId}" style="font-size:11px;color:#8b949e;display:inline-block;transition:transform .25s">▼</span></span>
-          <span class="diag-dim-score" style="color:${c}">${val}점 · ${lbl}</span>
+          <span class="diag-dim-score" style="color:${c}">${scoreText}</span>
         </div>
         <div class="diag-bar-bg"><div class="diag-bar-fill" style="width:${val}%;background:${c}"></div></div>
         <div class="diag-dim-desc">${desc}</div>
@@ -25238,7 +25034,7 @@ function renderTechnicalDiagnosis(d, isKrx, diagEl) {
       return `<div class="diag-dim diag-dim-clickable" onclick="toggleInvestorFlowAccordion()">
         <div class="diag-dim-head">
           <span class="diag-dim-label">${emoji} ${label} <span id="investor-flow-arrow" style="font-size:11px;color:#8b949e;display:inline-block;transition:transform .25s">▼</span></span>
-          <span class="diag-dim-score" style="color:${c}">${val}점 · ${lbl}</span>
+          <span class="diag-dim-score" style="color:${c}">${scoreText}</span>
         </div>
         <div class="diag-bar-bg"><div class="diag-bar-fill" style="width:${val}%;background:${c}"></div></div>
         <div class="diag-dim-desc">${desc}</div>
@@ -25247,7 +25043,7 @@ function renderTechnicalDiagnosis(d, isKrx, diagEl) {
     return `<div class="diag-dim">
       <div class="diag-dim-head">
         <span class="diag-dim-label">${emoji} ${label}</span>
-        <span class="diag-dim-score" style="color:${c}">${val}점 · ${lbl}</span>
+        <span class="diag-dim-score" style="color:${c}">${scoreText}</span>
       </div>
       <div class="diag-bar-bg"><div class="diag-bar-fill" style="width:${val}%;background:${c}"></div></div>
       <div class="diag-dim-desc">${desc}</div>
@@ -25266,11 +25062,22 @@ function renderTechnicalDiagnosis(d, isKrx, diagEl) {
     </div>`;
 
   const supplyLabel = isKrx ? '수급 흐름' : '시장 심리';
+  // 등급 미반영 참고값이면 '점·우수/위험' 대신 거래량 대비 비율과 방향 색으로 보여 준다.
+  const supplyBarOpts = {clickable: true};
+  let supplyDescFull = supplyDesc;
+  if (krxSupply && krxSupply.in_grade === false) {
+    const fmtPct = v => (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(1) + '%';
+    const ratioNow = krxSupply.ratio == null ? NaN : Number(krxSupply.ratio);
+    const ratio5 = krxSupply.ratio_5d == null ? NaN : Number(krxSupply.ratio_5d);
+    supplyBarOpts.scoreText = Number.isFinite(ratioNow) ? `거래량 대비 ${fmtPct(ratioNow)} · 참고` : '참고 · 거래량 미확보';
+    supplyBarOpts.color = ({positive: '#3fb950', negative: '#f85149'})[krxSupply.tone] || '#8b949e';
+    supplyDescFull = `${supplyDesc}${Number.isFinite(ratio5) ? ` · 5일 ${fmtPct(ratio5)}` : ''} · 종합 등급 미반영(이후 수익 연관 미확인)`;
+  }
   const supplyDetail = isKrx
-    ? `${dimBar('💰', supplyLabel, supplyScore, supplyDesc, {clickable: true})}
+    ? `${dimBar('💰', supplyLabel, supplyScore, supplyDescFull, supplyBarOpts)}
       <div id="investor-flow-accordion" style="display:none;padding:12px;background:#0d1117;border-radius:10px;border:1px solid #30363d;margin-top:-2px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <span style="font-size:12px;color:#8b949e;font-weight:600">💰 투자자 수급 <span style="font-size:10px;color:#484f58;font-weight:400">· 토스증권 기준</span></span>
+          <span style="font-size:12px;color:#8b949e;font-weight:600">💰 투자자 수급 <span id="investor-flow-source" style="font-size:10px;color:#484f58;font-weight:400">${flow && flow.ok ? '· ' + (flow.source_label || '토스증권') + ' 기준' : '· 토스증권 기준'}</span></span>
           <button id="investor-flow-retry" onclick="retryInvestorFlow()" style="display:none;background:none;border:1px solid #30363d;border-radius:6px;padding:3px 8px;color:#8b949e;font-size:11px;cursor:pointer">🔄 재시도</button>
         </div>
         <div id="investor-flow-skeleton" style="display:none">
@@ -25363,8 +25170,16 @@ function renderInvestorFlow(d, isKrx) {
   // 성공 — AI 탭 배지 활성화
   if (badge) badge.classList.add('visible');
 
-  const fmtV = v => v === 0 ? '—' : (v > 0 ? '+' : '') + v.toLocaleString();
-  const cls  = v => v > 0 ? 'investor-pos' : v < 0 ? 'investor-neg' : 'investor-neu';
+  // 값이 null/문자열이어도 깨지지 않게 숫자로 정리한다(이전: v.toLocaleString() 이 null 에서 TypeError).
+  const num  = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const fmtV = v => { const n = num(v); return n === 0 ? '—' : (n > 0 ? '+' : '') + n.toLocaleString(); };
+  const cls  = v => { const n = num(v); return n > 0 ? 'investor-pos' : n < 0 ? 'investor-neg' : 'investor-neu'; };
+  const fmtDate = s => String(s || '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1.$2.$3') || '—';
+
+  // 원천 표시: 토스 실패 시 네이버 집계로 대체되므로 머리글의 '토스증권 기준'을 실제 원천으로 바꾼다.
+  const sourceLabel = flow.source_label || (flow.source === 'naver' ? '네이버증권' : '토스증권');
+  const srcEl = document.getElementById('investor-flow-source');
+  if (srcEl) srcEl.textContent = `· ${sourceLabel} 기준`;
 
   const mainItem = (label, val, extra = '') => `
     <div class="investor-main-item">
@@ -25379,23 +25194,24 @@ function renderInvestorFlow(d, isKrx) {
       <div class="investor-val ${cls(val)}">${fmtV(val)}</div>
     </div>`;
 
-  const ratio = flow['외국인비율'] || 0;
+  const ratio = num(flow['외국인비율']);
   const ratioHtml = ratio > 0
     ? `<div class="investor-ratio">보유율 ${ratio.toFixed(2)}%</div>` : '';
 
-  const dateStr = (flow.date || '')
-    .replace(/(\d{4})(\d{2})(\d{2})/, '$1.$2.$3') || '—';
+  const dateStr = fmtDate(flow.date);
+  const updatedAt = String(flow.updated_at || '');
+  const updatedHtml = /T\d{2}:\d{2}/.test(updatedAt) ? ` &nbsp;·&nbsp; 갱신 ${updatedAt.slice(11, 16)}` : '';
+  const provisionalTag = flow.provisional ? '<span class="investor-tag">장중 잠정</span>' : '';
 
-  if (contEl) contEl.innerHTML = `
-    <div style="font-size:11px;color:#484f58;margin-bottom:12px">
-      기준일: ${dateStr} &nbsp;·&nbsp; 단위: 주(株) &nbsp;·&nbsp; 순매수(+) / 순매도(−)
-    </div>
-    <div class="investor-main-grid">
-      ${mainItem('외국인', flow['외국인'], ratioHtml)}
-      ${mainItem('기관', flow['기관'])}
-      ${mainItem('개인', flow['개인'])}
-    </div>
-    <div style="font-size:11px;color:#8b949e;font-weight:600;margin-bottom:8px">기관 세부 내역</div>
+  const fallbackReasons = Array.isArray(flow.fallback_from) ? flow.fallback_from : [];
+  const fallbackNote = flow.source === 'naver'
+    ? `<div class="investor-note">토스증권 조회에 실패해 네이버증권 집계를 표시합니다. 넥스트레이드(NXT) 거래 포함 여부 등 집계 범위가 달라 토스 화면 수치와 다를 수 있습니다.${
+        fallbackReasons.length ? `<br><span style="color:#8b949e">토스 실패 사유: ${_escPrediction(fallbackReasons.join(' · '))}</span>` : ''}</div>`
+    : '';
+
+  // 기관 세부는 토스만 제공한다. 네이버 대체 시 0 으로 채운 칸을 '순매수 없음'처럼 보이지 않게 숨긴다.
+  const breakdownHtml = flow.has_breakdown === false ? '' : `
+    <div class="investor-section-title">기관 세부 내역</div>
     <div class="investor-sub-grid">
       ${subItem('연기금',   flow['연기금'])}
       ${subItem('금융투자', flow['금융투자'])}
@@ -25405,8 +25221,57 @@ function renderInvestorFlow(d, isKrx) {
       ${subItem('은행',     flow['은행'])}
       ${subItem('기타금융', flow['기타금융'])}
       ${subItem('기타법인', flow['기타법인'])}
+    </div>`;
+
+  // 토스 주문 화면의 '개인·외국인·기관' 일자별 표와 같은 내용(최근 10거래일) + 누적 합.
+  const history = Array.isArray(flow.history) ? flow.history : [];
+  const cumulative = Array.isArray(flow.cumulative) ? flow.cumulative : [];
+  const shownHistory = history.slice(0, 10);
+  const histRows = shownHistory.map((row, i) => `<tr>
+      <td>${fmtDate(row.date)}${i === 0 && flow.provisional ? ' <span class="investor-tag">잠정</span>' : ''}</td>
+      <td class="${cls(row['개인'])}">${fmtV(row['개인'])}</td>
+      <td class="${cls(row['외국인'])}">${fmtV(row['외국인'])}</td>
+      <td class="${cls(row['기관'])}">${fmtV(row['기관'])}</td>
+    </tr>`).join('');
+  const sumRows = cumulative.filter(c => num(c.count) > 1).map(c => `<tr class="investor-sum">
+      <td>${num(c.count)}일 누적</td>
+      <td class="${cls(c['개인'])}">${fmtV(c['개인'])}</td>
+      <td class="${cls(c['외국인'])}">${fmtV(c['외국인'])}</td>
+      <td class="${cls(c['기관'])}">${fmtV(c['기관'])}</td>
+    </tr>`).join('');
+  const historyHtml = histRows ? `
+    <div class="investor-section-title">일자별 순매수 (최근 ${shownHistory.length}거래일)</div>
+    <div style="overflow-x:auto">
+      <table class="investor-table">
+        <thead><tr><th>일자</th><th>개인</th><th>외국인</th><th>기관</th></tr></thead>
+        <tbody>${histRows}</tbody>
+        ${sumRows ? `<tfoot>${sumRows}</tfoot>` : ''}
+      </table>
+    </div>` : '';
+
+  if (contEl) contEl.innerHTML = `
+    ${fallbackNote}
+    <div style="font-size:11px;color:#484f58;margin-bottom:12px">
+      기준일: ${dateStr}${provisionalTag}${updatedHtml} &nbsp;·&nbsp; 단위: 주(株) &nbsp;·&nbsp; 순매수(+) / 순매도(−)
     </div>
+    <div class="investor-main-grid">
+      ${mainItem('개인', flow['개인'])}
+      ${mainItem('외국인', flow['외국인'], ratioHtml)}
+      ${mainItem('기관', flow['기관'])}
+    </div>
+    ${breakdownHtml}
+    ${historyHtml}
   `;
+}
+
+// 비동기로 받은 수급을 진단 점수(수급 흐름 막대·종합 등급)에도 반영한다.
+// 이전에는 아코디언 내용만 채워 '50점 · 수급 데이터 부족 — 관망' 막대와 수급을 뺀 종합 등급이 그대로 남았다.
+function _refreshDiagnosisAfterFlow(d) {
+  const acc = document.getElementById('investor-flow-accordion');
+  const wasOpen = !!(acc && acc.style.display !== 'none');
+  renderAI(d, true);      // 진단 전체 재계산(수급 차원 포함) + 수급 카드 렌더
+  renderFlowTab(d);       // renderDiagnosis 가 초기 문구로 되돌린 flow-rec-badge 최종 문구 복원
+  if (wasOpen) toggleInvestorFlowAccordion();
 }
 
 // ── 투자자 수급 비동기 로드 (전용 경량 엔드포인트 사용) ─────────────────────
@@ -25440,20 +25305,22 @@ async function loadInvestorFlowAsync(symbol) {
     }
 
     if (nd && nd.ok) {
-      // 성공 상태
-      console.log(`[투자자수급] 성공 — 데이터 렌더링`);
+      // 성공 상태 — 수급 카드뿐 아니라 수급 흐름 점수·종합 등급도 다시 계산한다.
+      console.log(`[투자자수급] 성공 — 데이터 렌더링 (${nd.source || '?'})`);
       currentData.investor_flow = nd;
-      renderInvestorFlow(currentData, true);
+      _refreshDiagnosisAfterFlow(currentData);
       refreshPeerIndustryTabFromCache();
     } else {
-      // API 실패(ok:false) — 재시도 버튼 표시
+      // API 실패(ok:false) — 원천별 사유와 재시도 버튼 표시.
+      // (토스는 장 시작 전에도 직전 거래일 행을 주므로 '장 개시 전'은 실패 원인이 아니다.)
       const reason = (nd && nd.reason) ? nd.reason : '수급 데이터 없음';
       console.warn(`[투자자수급] ok:false — ${reason}`);
       if (contEl) contEl.innerHTML = `
         <div style="text-align:center;padding:20px 0;color:#484f58;font-size:13px">
           <div style="font-size:22px;margin-bottom:8px">📡</div>
-          ${reason}
-          <div style="font-size:11px;margin-top:6px;color:#30363d">장 개시 전이거나 API 일시 불가 상태입니다</div>
+          투자자 수급을 불러오지 못했습니다
+          <div style="font-size:11px;margin-top:6px;color:#8b949e;word-break:keep-all">${_escPrediction(reason)}</div>
+          <div style="font-size:11px;margin-top:6px;color:#484f58">데이터 제공처(토스증권·네이버증권) 응답 오류입니다. 재시도 버튼으로 다시 조회할 수 있습니다.</div>
         </div>`;
       if (retryBtn) retryBtn.style.display = '';
     }
