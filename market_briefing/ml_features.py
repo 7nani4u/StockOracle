@@ -137,9 +137,8 @@ def _rsi(close: pd.Series, period: int = 14) -> pd.Series:
     loss = -delta.where(delta < 0, 0.0)
     avg_gain = _wilder_rma(gain, period)
     avg_loss = _wilder_rma(loss, period)
-    rs = avg_gain / avg_loss.replace(0, np.nan)
-    rsi = 100 - (100 / (1 + rs))
-    return rsi
+    from .indicator_math import rsi_from_averages
+    return rsi_from_averages(avg_gain, avg_loss)
 
 
 def _macd(close: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9

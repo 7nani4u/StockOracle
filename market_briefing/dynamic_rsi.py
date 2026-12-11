@@ -61,9 +61,8 @@ def _wilder_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     delta = close.astype(float).diff()
     gain = delta.where(delta > 0, 0.0).ewm(alpha=1 / period, adjust=False).mean()
     loss = (-delta.where(delta < 0, 0.0)).ewm(alpha=1 / period, adjust=False).mean()
-    rs = gain / loss.replace(0, np.nan)
-    rsi = 100 - (100 / (1 + rs))
-    return rsi.where(loss.ne(0), 100.0)
+    from .indicator_math import rsi_from_averages
+    return rsi_from_averages(gain, loss)
 
 
 def _one_dimensional_centroids(values: Iterable[float]) -> Optional[np.ndarray]:

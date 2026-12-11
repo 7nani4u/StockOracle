@@ -24,12 +24,14 @@ import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from . import breakout_signals as bs
 from .box_plan import round_tick
 from .trade_config import VERSION as CONFIG_VERSION
 from .trade_config import TradeConfig, as_dict, enabled, load_config
 
-VERSION = "2026-12-11.trade-signals-v1"
+VERSION = "2026-12-11.trade-signals-v2-audited"
 EVIDENCE_FILE = Path(__file__).resolve().parent.parent / "models" / "trade_signal_evidence.json"
 
 # code: (한글, 색 계열, 표식)
@@ -138,10 +140,12 @@ def band_zone(price: float | None, band: dict | None) -> str | None:
 
 # ───────────────────────── 가격 계획 ─────────────────────────
 
-def _structure_stop(result: bs.ScanResult, at: int, entry: float, cfg: TradeConfig) -> tuple[float, float, str]:
+def _structure_stop(result: bs.ScanResult, at: int, entry: float, cfg: TradeConfig,
+                    levels: list | None = None) -> tuple[float, float, str]:
     """돌파선을 쓸 수 없을 때: 진입가 아래 가장 가까운 지지선, 없으면 최근 20봉 저점."""
     bars, atr = result.bars, float(result.ind["atr"][at])
-    levels = bs.levels_before(bars, result.ind, result.swings, at + 1, cfg)
+    if levels is None:
+        levels = bs.levels_before(bars, result.ind, result.swings, at + 1, cfg)
     below = [lv for lv in levels if lv["low_touches"] > 0 and lv["bottom"] < entry - 0.25 * atr]
     if below:
         level = max(below, key=lambda lv: lv["bottom"])
@@ -154,11 +158,14 @@ def _structure_stop(result: bs.ScanResult, at: int, entry: float, cfg: TradeConf
 
 
 def build_plan(result: bs.ScanResult, t: int, entry: float, *, market: str, cfg: TradeConfig,
-               breakout: dict | None = None, entry_index: int | None = None) -> dict:
+               breakout: dict | None = None, entry_index: int | None = None,
+               levels: list | None = None) -> dict:
     """진입가 ``entry`` 기준 손절·무효화·3단 목표·분할 매도·추적 손절."""
     bars = result.bars
-    atr = float(result.ind["atr"][t])
-    at = t if entry_index is None else min(t, max(entry_index, 14))   # ATR 이 계산되는 봉부터
+    history_available = entry_index is not None and 14 <= entry_index <= t
+    at = entry_index if history_available else t
+    atr = float(result.ind["atr"][at])  # 보유 시 초기 계획은 진입 시점 정보로 고정
+    plan_levels = levels if levels is not None and at == t else bs.levels_before(bars, result.ind, result.swings, at + 1, cfg)
     setup = breakout["setup"] if breakout else None
     stop = invalidation = None
     stop_basis = ""
@@ -172,13 +179,16 @@ def build_plan(result: bs.ScanResult, t: int, entry: float, *, market: str, cfg:
             stop = pull - 0.1 * setup["atr"]
             stop_basis = "재시험 눌림 저점 − 0.1 ATR"
     if stop is None or stop >= entry:
-        stop, invalidation, stop_basis = _structure_stop(result, at, entry, cfg)
+        stop, invalidation, stop_basis = _structure_stop(result, at, entry, cfg, plan_levels)
     stop = max(stop, entry * 0.01)
+    stop = _tick(stop, market, "floor")
+    if stop >= entry:
+        stop = _tick(entry * (1 - 1e-8), market, "floor")
     risk = entry - stop
 
     gap = cfg.target_min_gap_atr * atr
     candidates: list = []
-    for level in bs.levels_before(bars, result.ind, result.swings, at + 1, cfg):
+    for level in plan_levels:
         if level["high_touches"] > 0:
             candidates.append((level["price"], f"저항선 {level['touches']}회"))
     high_window = bars.h[max(0, at - 251):at + 1]
@@ -205,7 +215,9 @@ def build_plan(result: bs.ScanResult, t: int, entry: float, *, market: str, cfg:
     total = sum(cfg.split_ratios) or 1.0
     out_targets = []
     for i, target in enumerate(targets):
-        price = _tick(target["raw"], market, "floor")
+        previous = out_targets[-1]["price"] if out_targets else max(entry, _tick(entry, market))
+        price = max(_tick(target["raw"], market, "floor"),
+                    _tick(previous + max(abs(previous) * 1e-9, 1e-9), market, "ceil"))
         zone_low = _tick(max(entry, target["raw"] - 0.25 * atr), market, "ceil")
         out_targets.append({
             "order": i + 1, "price": price, "basis": target["basis"], "structural": target["structural"],
@@ -214,13 +226,22 @@ def build_plan(result: bs.ScanResult, t: int, entry: float, *, market: str, cfg:
             "reward_risk": round((price - entry) / risk, 2) if risk > 0 else None,
         })
 
-    since = entry_index
+    since = entry_index if history_available else None
     if since is None:
-        since = setup["origin"] if setup else max(0, t - 19)
+        # 보유 시작일 없이 과거 고점을 오늘의 신규 진입에 적용하지 않는다.
+        since = t
     peak = float(bars.c[since:t + 1].max()) if since <= t else float(bars.c[t])
     activate = entry + cfg.trail_activate_r * risk
     active = peak >= activate
-    trail = max(stop, peak - cfg.trail_atr * atr) if active else None
+    trail = None
+    if active:
+        # 각 종가에서 알았던 ATR로 후보를 만들고 누적 최댓값을 취한다.
+        # 이후 ATR이 커져도 이미 올린 추적 손절선을 다시 내리지 않는다.
+        peak_path = np.maximum.accumulate(bars.c[since:t + 1])
+        atr_path = result.ind["atr"][since:t + 1]
+        candidates = [float(p - cfg.trail_atr * a) for p, a in zip(peak_path, atr_path)
+                      if p >= activate and math.isfinite(a)]
+        trail = max([stop] + candidates)
     stop_price = _tick(stop, market, "floor")
     return {
         "entry": _tick(entry, market), "stop": stop_price, "stop_raw": stop, "stop_basis": stop_basis,
@@ -237,7 +258,8 @@ def build_plan(result: bs.ScanResult, t: int, entry: float, *, market: str, cfg:
             "active": active, "price": _tick(trail, market, "floor") if trail is not None else None,
             "price_raw": trail, "peak_close": _tick(peak, market), "since": bars.dates[min(since, t)],
             "activate_at": _tick(activate, market, "ceil"),
-            "rule": f"최고 종가 − {cfg.trail_atr} ATR (최고 종가가 진입가 + {cfg.trail_activate_r}R 이상일 때 작동, 초기 손절 아래로 내리지 않음)",
+            "history_available": history_available,
+            "rule": f"최고 종가 − {cfg.trail_atr} ATR의 누적 최댓값 (진입가 + {cfg.trail_activate_r}R 이상부터, 내리지 않음)",
         },
     }
 
@@ -446,6 +468,10 @@ def sell_analysis(result: bs.ScanResult, t: int, *, quote: float, market: str, c
         elif trail is not None and quote <= trail:
             code = "TAKE PROFIT" if quote > position["entry_price"] else "STOP LOSS"
             add("trailing_hit", "critical", "추적 손절 조건 충족", f"추적선 {fmt(plan['trailing']['price'], market)}")
+        if (position.get("entry_index") is not None and t > position["entry_index"]
+                and bars.c[t] < plan["invalidation_raw"]):
+            add("plan_invalidated", "moderate", "보유 계획 취소 가격 아래 종가 마감",
+                f"종가 {fmt(bars.c[t], market)} < {fmt(plan['invalidation'], market)} · 다음 시가 점검")
     severe = [x for x in triggers if x["severity"] in ("critical", "strong")]
     material = [x for x in triggers if x["severity"] in ("critical", "strong", "moderate")]
     if code is None:
@@ -496,6 +522,8 @@ def evaluate(result: bs.ScanResult, t: int, *, quote: float | None = None, marke
     market = "US" if market == "US" else "KRX"
     context = context or {}
     bars = result.bars
+    if t < 0 or t >= len(bars):
+        return _insufficient("요청한 일봉 위치가 데이터 범위를 벗어났습니다")
     if t + 1 < cfg.min_bars or not result.trend_daily or not math.isfinite(result.ind["atr"][t]):
         return _insufficient(f"완료 일봉 {max(0, t + 1)}개 — 최소 {cfg.min_bars}개 필요")
     close, atr = float(bars.c[t]), float(result.ind["atr"][t])
@@ -529,7 +557,7 @@ def evaluate(result: bs.ScanResult, t: int, *, quote: float | None = None, marke
         entry_index = position.get("entry_index")
         plan_entry = position["entry_price"]
         plan = build_plan(result, t, plan_entry, market=market, cfg=cfg, entry_index=entry_index,
-                          breakout=None)
+                          breakout=None, levels=levels)
     else:
         if active_up and zone in GOOD_ZONES:
             plan_entry, entry_basis = quote, "현재가(진입 구간 안)"
@@ -543,13 +571,25 @@ def evaluate(result: bs.ScanResult, t: int, *, quote: float | None = None, marke
             projected = {"setup": {"line": resistance["top"], "buffer": cfg.break_buffer_atr * atr, "atr": atr,
                                    "direction": "up", "origin": max(0, t - 19),
                                    "base_low": float(bars.l[max(0, t - 19):t + 1].min())}, "confirm": None}
-        plan = build_plan(result, t, plan_entry, market=market, cfg=cfg, breakout=projected)
+        plan = build_plan(result, t, plan_entry, market=market, cfg=cfg, breakout=projected, levels=levels)
         plan["entry_basis"] = entry_basis
 
     liquidity = _liquidity(result, t, market, cfg)
     risk_state = fake_risk(result, t, up, cfg, quote)
     candle = _reversal_candle(result, t, cfg)
-    rr_t2 = plan["reward_risk"]["t2"]
+    # 보유 단가 입력이 신규 매수의 손익비·등급을 바꾸면 안 된다.
+    buy_plan = plan
+    if position:
+        buy_entry = (quote if active_up and zone in GOOD_ZONES else
+                     reference + (active_up["setup"]["buffer"] if active_up else cfg.break_buffer_atr * atr)
+                     if reference else quote)
+        projected = active_up
+        if not projected and resistance:
+            projected = {"setup": {"line": resistance["top"], "buffer": cfg.break_buffer_atr * atr, "atr": atr,
+                                   "direction": "up", "origin": max(0, t - 19),
+                                   "base_low": float(bars.l[max(0, t - 19):t + 1].min())}, "confirm": None}
+        buy_plan = build_plan(result, t, buy_entry, market=market, cfg=cfg, breakout=projected, levels=levels)
+    rr_t2 = buy_plan["reward_risk"]["t2"]
     score = buy_score(result, t, up, zone, touches, rr_t2, cfg)
     daily, weekly = result.trend_daily[t], result.trend_weekly[t]
     rsi = _finite(result.ind["rsi"][t])
@@ -599,8 +639,8 @@ def evaluate(result: bs.ScanResult, t: int, *, quote: float | None = None, marke
         earnings = _finite(context.get("days_to_earnings"))
         if earnings is not None and 0 <= earnings <= 3:
             check("earnings", "실적 발표 3일 이내 아님", False, f"D-{int(earnings)}")
-        if plan["risk_pct"] is not None and plan["risk_pct"] > cfg.max_risk_pct:
-            hard.append(f"손절 폭 {plan['risk_pct']:.1f}% — 상한 {cfg.max_risk_pct:.0f}% 초과")
+        if buy_plan["risk_pct"] is not None and buy_plan["risk_pct"] > cfg.max_risk_pct:
+            hard.append(f"손절 폭 {buy_plan['risk_pct']:.1f}% — 상한 {cfg.max_risk_pct:.0f}% 초과")
         failed = [c for c in checks if not c["ok"]]
         if hard:
             code, headline = "NO TRADE", hard[0]
@@ -691,6 +731,15 @@ def evaluate(result: bs.ScanResult, t: int, *, quote: float | None = None, marke
     hypothetical = not position and not active_up
     sell = sell_analysis(result, t, quote=quote, market=market, cfg=cfg, up=up, down=down,
                          position=position, plan=plan, hypothetical=hypothetical, support=support)
+    # 동일 완료 봉에서 매도 사유가 생기면 매수 카드도 보류로 맞춘다.
+    if buy["code"] in ("BUY", "STRONG BUY") and sell["code"] in ("SELL", "STRONG SELL", "STOP LOSS"):
+        blocker = "매도·손절 조건이 함께 발생해 신규 매수를 보류합니다"
+        buy.update(signal_block("WAIT"))
+        buy["headline"] = blocker
+        buy["blockers"].append(blocker)
+        buy["entry_styles"]["conservative"]["eligible"] = False
+        buy["entry_styles"]["aggressive"]["eligible"] = False
+        code = "WAIT"
 
     # ── 종합 ──
     structural = {x["key"] for x in sell["triggers"]} & {"breakdown_confirmed", "breakdown_pending", "stop_hit", "trailing_hit"}
@@ -735,7 +784,7 @@ def evaluate(result: bs.ScanResult, t: int, *, quote: float | None = None, marke
               ("sma20", "sma50", "ema20", "rsi", "macd", "macd_signal", "bb_upper", "bb_lower", "atr",
                "rvol", "vwap20", "adx", "di_plus", "di_minus")}
     values.update({f"candle_{k}": v for k, v in bs.anatomy(bars, t).items() if k != "range"})
-    return {
+    analysis = {
         "status": "ok", "signal": final, "buy": buy, "sell": sell,
         "market_state": {
             "daily_trend": daily, "daily_trend_label": TREND_LABELS[daily],
@@ -749,6 +798,90 @@ def evaluate(result: bs.ScanResult, t: int, *, quote: float | None = None, marke
         "events": _event_table(result, t, market),
         "bar": {"index": t, "date": bars.dates[t], "close": close, "quote": quote},
     }
+    analysis["guide"] = build_guide(analysis, market, cfg, buffer_line, support, atr)
+    return analysis
+
+
+def build_guide(analysis: dict, market: str, cfg: TradeConfig, confirmation: float | None,
+                support: dict | None, atr: float) -> dict:
+    """세 예측 영역이 함께 사용하는 가격·상태 계약. 점수를 확률로 변환하지 않는다."""
+    buy, sell, bar = analysis["buy"], analysis["sell"], analysis["bar"]
+    plan, quote = sell["plan"], bar["quote"]
+    if buy["code"] in ("NO TRADE", "FAKE BREAKOUT") or sell["code"] in ("SELL", "STRONG SELL", "STOP LOSS"):
+        buy_state = ("blocked", "🔴", "매수 보류", "sell")
+    elif buy["chase_warning"]:
+        buy_state = ("chase", "🟠", "추격 매수 주의", "wait")
+    elif buy["code"] in ("BUY", "STRONG BUY"):
+        buy_state = ("candidate", "🟢", "매수 검토 가능", "buy")
+    else:
+        buy_state = ("wait", "🟡", "추가 확인 필요", "wait")
+    sell_state = {"HOLD": ("hold", "🟢", "보유 유지 검토", "buy"),
+                  "TAKE PROFIT": ("profit", "🔵", "익절 검토", "target"),
+                  "SELL": ("sell", "🟠", "매도 검토", "wait"),
+                  "STRONG SELL": ("sell", "🟠", "매도 검토", "sell"),
+                  "STOP LOSS": ("stop", "🔴", "손절 검토", "sell")}.get(sell["code"])
+    if sell_state is None or (sell["code"] == "HOLD" and (sell["triggers"] or not support
+                              or not analysis["market_state"]["liquidity"]["ok"])):
+        sell_state = ("caution", "🟡", "주의 및 추가 확인", "wait")
+
+    def state(values):
+        key, icon, label, tone = values
+        return {"key": key, "icon": icon, "label": label, "tone": tone}
+
+    rows = []
+    conditional = sell["plan_kind"] == "conditional"
+
+    def add(key, kind, label, price, detail, high=None, future=False):
+        if price is None or not math.isfinite(price) or price <= 0:
+            return
+        high = price if high is None else high
+        rows.append({"key": key, "kind": kind, "label": label, "low": price, "high": high,
+                     "pct": _pct(price, quote), "pct_high": _pct(high, quote),
+                     "detail": detail, "conditional": bool(future), "source": "공통 기준", "overlap": []})
+
+    add("current", "now", "현재 주가", quote, "현재 시세 · 신호는 마지막 완료 일봉 기준")
+    resistance = analysis["market_state"]["resistance"]
+    if resistance:
+        add("resistance", "resistance", "주요 저항", resistance["price"], "상승할 때 먼저 넘어야 하는 가격")
+    else:
+        add("resistance", "support" if buy["stage"] == "confirmed" else "resistance",
+            "돌파한 저항 · 지지 전환 확인" if buy["stage"] == "confirmed" else "주요 저항",
+            buy["reference_price"], "이미 넘은 가격을 지키는지 확인" if buy["stage"] == "confirmed" else "종가 돌파 대기")
+    confirm = _tick(confirmation + max(abs(confirmation) * 1e-9, 1e-9), market, "ceil") if confirmation else None
+    add("confirmation", "resistance", "상승 돌파 확인", confirm, "이 가격 이상 종가 + 거래량 + 후속 봉 확인")
+    band = buy.get("band")
+    if band:
+        # 저항 아래 밴드 부분은 신규 돌파 진입으로 안내하지 않는다.
+        floor = (buy["reference_price_raw"] - cfg.break_buffer_atr * atr
+                 if buy["stage"] == "confirmed" and buy["reference_price_raw"] else confirm)
+        low = max(band["ideal_tick"][0], _tick(floor, market, "ceil") if floor else band["ideal_tick"][0])
+        if low <= band["ideal_tick"][1]:
+            add("entry", "entry", "매수 검토 구간", low, "돌파·거래량·후속 확인이 모두 맞을 때만",
+                band["ideal_tick"][1], future=buy["stage"] != "confirmed")
+    for target in plan["targets"][:2]:
+        add(f"target{target['order']}", "target", f"{target['order']}차 익절 검토", target["price"],
+            "보유 단가 기준" if sell["plan_kind"] == "position" else "해당 진입 계획의 조건부 목표", future=conditional)
+    support_price = _tick(support["bottom"], market) if support else None
+    add("support", "support", "주요 지지", support_price, "종가로 지키는지 확인")
+    warning = _tick(support["bottom"] - cfg.break_buffer_atr * atr, market, "floor") if support else None
+    add("breakdown", "support", "하락 이탈 경고", warning, "이 가격 아래 종가 마감 시 위험 재점검")
+    add("invalidation", "stop", "매도 검토 · 계획 취소", plan["invalidation"], "이 가격 아래 일봉 종가 마감", future=conditional)
+    effective = max(plan["stop"], plan["trailing"]["price"] or plan["stop"])
+    add("stop", "stop", "손절 검토", effective, "장중 도달 시 점검 · 갭 하락은 체결가가 더 낮을 수 있음", future=conditional)
+    if sell["plan_kind"] == "position":
+        add("position", "position", "내 보유 단가", plan["entry"], "입력한 평균 매수 가격")
+    rows.sort(key=lambda r: (-(r["low"] + r["high"]) / 2, r["key"]))
+    return {"buy_state": state(buy_state), "sell_state": state(sell_state), "price_map": rows,
+            "confirmation_price": confirm, "breakdown_price": warning, "stop_price": effective,
+            "summary": f"{fmt(quote, market)} · {buy_state[2]} · {sell_state[2]}",
+            "basis": "보유 단가 기준" if sell["plan_kind"] == "position" else "돌파·이탈 공통 기준",
+            "hold_condition": f"종가 {fmt(plan['invalidation'], market)} 이상 유지, 장중 {fmt(effective, market)} 위",
+            "downside_risk": sell.get("breakdown_view") or ("지지 이탈이 확인되면 추가 하락 위험을 다시 점검합니다"
+                                                           if support else "확인된 지지선이 없어 하락 폭을 제한해 추정하기 어렵습니다"),
+            "reentry_condition": (f"종가 {fmt(confirm, market)} 회복 + 거래량 {cfg.rvol_min:g}배 + 후속 봉 확인"
+                                  if confirm else "새 지지·저항과 후속 확인 신호가 만들어질 때 다시 점검"),
+            "next_check": (buy.get("pending_conditions") or [buy["timing"]])[0],
+            "uncertainty": "규칙 충족은 수익 보장이 아닙니다. 과거 검증에서 매수 우위는 확인되지 않았습니다."}
 
 
 def _strength(adx: float | None) -> str:
@@ -1018,7 +1151,8 @@ def _insufficient(reason: str) -> dict:
     return {"status": "insufficient", "signal": final, "reason": reason}
 
 
-def parse_position(entry_price: Any, entry_date: Any, bars: bs.Bars) -> tuple[dict | None, str | None]:
+def parse_position(entry_price: Any, entry_date: Any, bars: bs.Bars,
+                   today: _dt.date | None = None) -> tuple[dict | None, str | None]:
     if entry_price in (None, ""):
         return None, None
     price = _finite(str(entry_price).replace(",", ""))
@@ -1030,9 +1164,19 @@ def parse_position(entry_price: Any, entry_date: Any, bars: bs.Bars) -> tuple[di
     index = None
     day = str(entry_date or "")[:10]
     if day:
-        earlier = [i for i, d in enumerate(bars.dates) if d <= day]
-        index = earlier[-1] if earlier else None
-    return {"entry_price": price, "entry_date": day or None, "entry_index": index}, None
+        try:
+            _dt.date.fromisoformat(day)
+        except ValueError:
+            return None, "매수일 형식이 올바르지 않아 보유 정보를 반영하지 않았습니다."
+        if not len(bars) or day > (today or _dt.date.today()).isoformat():
+            return None, "매수일이 미래 날짜여서 보유 정보를 반영하지 않았습니다."
+        # 휴일 입력은 다음 거래일로 맞춘다. 조회 시작 이전의 매수일은 추적 이력을 복원할 수 없다.
+        if bars.dates[0] <= day <= bars.dates[-1]:
+            index = next((i for i, d in enumerate(bars.dates) if d >= day), None)
+    if index is not None and index < 14:
+        index = None
+    note = None if index is not None else "매수일 이력이 없어 과거 추적 손절은 복원하지 않고 현재 기준 계획만 계산합니다."
+    return {"entry_price": price, "entry_date": day or None, "entry_index": index}, note
 
 
 def analyze(daily: dict, *, market: str, quote: float | None = None, in_progress: bool = False,
@@ -1051,11 +1195,19 @@ def analyze(daily: dict, *, market: str, quote: float | None = None, in_progress
         "data_as_of": data_as_of or None, "config_sources": loaded.sources, "config_warnings": loaded.warnings,
     }
     keys = ("Date", "Open", "High", "Low", "Close", "Volume")
-    values = [list((daily or {}).get(k) or []) for k in keys]
+    try:
+        values = [list(daily[k]) if daily.get(k) is not None else [] for k in keys] if isinstance(daily, dict) else []
+        if not values:
+            raise ValueError("일봉 입력은 객체여야 합니다")
+    except (TypeError, ValueError) as exc:
+        return {**meta, **_insufficient(f"일봉 입력 형식 오류: {exc}")}
     if in_progress and values[0]:
         meta["excluded_bar"] = str(values[0][-1])[:10]
         values = [v[:-1] for v in values]
-    bars = bs.prepare_bars(*values)
+    try:
+        bars = bs.prepare_bars(*values)
+    except (TypeError, ValueError) as exc:
+        return {**meta, **_insufficient(f"일봉 데이터 오류: {exc}")}
     meta.update({"bars": len(bars), "last_completed_bar": bars.dates[-1] if len(bars) else None,
                  "dropped_rows": bars.dropped_rows, "repaired_rows": bars.repaired_rows,
                  "bar_basis": "완료 일봉만 신호에 사용" + (" (오늘 진행 중 봉 제외)" if in_progress else "")})
@@ -1063,20 +1215,26 @@ def analyze(daily: dict, *, market: str, quote: float | None = None, in_progress
     def finish(body: dict) -> dict:
         return {**meta, **body}
 
+    if bars.dropped_rows:
+        return finish(_insufficient(f"가격 결측·외피 오류 {bars.dropped_rows}봉 — 날짜를 압축해 매매 신호를 만들지 않습니다"))
     if len(bars) < cfg.min_bars:
         return finish(_insufficient(f"완료 일봉 {len(bars)}개 — 최소 {cfg.min_bars}개 필요"))
-    today = today or _dt.date.today()
+    if today is None:
+        from zoneinfo import ZoneInfo
+        today = _dt.datetime.now(ZoneInfo("America/New_York" if market == "US" else "Asia/Seoul")).date()
     try:
         age = (today - _dt.date.fromisoformat(bars.dates[-1])).days
     except ValueError:
         age = None
+    if age is not None and age < 0:
+        return finish(_insufficient("미래 날짜의 일봉이 포함되어 분석을 보류합니다"))
     if age is not None and age > cfg.stale_days:
         return finish(_insufficient(f"마지막 완료 일봉({bars.dates[-1]})이 {age}일 전 — 갱신 실패 가능성"))
     price = _finite(quote)
     price = price if price and price > 0 else float(bars.c[-1])
     if abs(price / float(bars.c[-1]) - 1) > cfg.max_quote_gap:
         return finish(_insufficient("현재가와 일봉 종가가 35% 넘게 어긋남 — 분할·병합 또는 데이터 오류 가능성"))
-    position, note = parse_position(entry_price, entry_date, bars)
+    position, note = parse_position(entry_price, entry_date, bars, today)
     result = bs.scan(bars, cfg)
     t = len(bars) - 1
     analysis = evaluate(result, t, quote=price, market=market, cfg=cfg, position=position, context=context)

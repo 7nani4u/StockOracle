@@ -136,9 +136,15 @@ def _coerce(name: str, current: Any, value: Any) -> Any:
 
 
 def apply_overrides(config: TradeConfig, overrides: dict, warnings: list) -> TradeConfig:
+    if not isinstance(overrides, dict):
+        warnings.append("설정값은 객체여야 하므로 이 설정을 무시했습니다.")
+        return config
     known = {f.name for f in fields(TradeConfig)}
     changes = {}
     for key, value in (overrides or {}).items():
+        if not isinstance(key, str):
+            warnings.append("문자열이 아닌 설정 키를 무시했습니다.")
+            continue
         if key.startswith("_"):
             continue
         if key not in known:
@@ -149,6 +155,27 @@ def apply_overrides(config: TradeConfig, overrides: dict, warnings: list) -> Tra
         except (TypeError, ValueError, OverflowError) as exc:
             warnings.append(f"설정값 무시: {exc}")
     merged = replace(config, **changes)
+    minimums = {"min_bars": 30, "level_lookback": 10, "pivot_window": 1,
+                "min_touches": 1, "min_touch_gap": 1, "fresh_bars": 1,
+                "rvol_period": 3, "compression_bars": 1, "max_follow_bars": 1,
+                "signal_valid_bars": 1, "fail_recent_bars": 1,
+                "confirm_min_pause": 1, "retest_max_pause": 1}
+    for key, minimum in minimums.items():
+        if getattr(merged, key) < minimum:
+            warnings.append(f"{key}는 {minimum} 이상이어야 해 이전 값을 사용합니다.")
+            merged = replace(merged, **{key: getattr(config, key)})
+    for key, maximum in (("strong_body_ratio", 1), ("compression_near_share", 1),
+                         ("buy_score", 100), ("strong_buy_score", 100),
+                         ("rsi_overbought", 100), ("rsi_extreme", 100),
+                         ("max_risk_pct", 100), ("ideal_band_pct", 99), ("max_band_pct", 99),
+                         ("atr_band_floor_pct", 99), ("atr_band_cap_pct", 99)):
+        if getattr(merged, key) > maximum:
+            warnings.append(f"{key} 상한 {maximum} 초과로 이전 값을 사용합니다.")
+            merged = replace(merged, **{key: getattr(config, key)})
+    for key in ("target_min_gap_atr", "trail_atr", "rvol_min", "max_risk_pct"):
+        if getattr(merged, key) <= 0:
+            warnings.append(f"{key}는 0보다 커야 해 이전 값을 사용합니다.")
+            merged = replace(merged, **{key: getattr(config, key)})
     # 서로 모순되는 조합은 원래 값으로 되돌린다.
     if merged.max_band_pct < merged.ideal_band_pct:
         warnings.append("max_band_pct < ideal_band_pct 라 밴드 설정을 무시했습니다.")
@@ -157,6 +184,12 @@ def apply_overrides(config: TradeConfig, overrides: dict, warnings: list) -> Tra
         warnings.append("pivot_window≥1, rvol_period≥2, min_touches≥1 이어야 해 기본값을 사용합니다.")
         merged = replace(merged, pivot_window=config.pivot_window, rvol_period=config.rvol_period,
                          min_touches=config.min_touches)
+    for lower, upper in (("rvol_weak", "rvol_min"), ("buy_score", "strong_buy_score"),
+                         ("rsi_overbought", "rsi_extreme"),
+                         ("atr_band_floor_pct", "atr_band_cap_pct")):
+        if getattr(merged, lower) > getattr(merged, upper):
+            warnings.append(f"{lower} > {upper} 조합을 무시했습니다.")
+            merged = replace(merged, **{key: getattr(config, key) for key in (lower, upper)})
     return merged
 
 
@@ -187,7 +220,11 @@ def load_config(market: str = "KRX", env: dict | None = None, default_file: Path
         if data is None:
             continue
         out.config = apply_overrides(out.config, data.get("defaults") or {}, out.warnings)
-        out.config = apply_overrides(out.config, (data.get("markets") or {}).get(key) or {}, out.warnings)
+        markets = data.get("markets") or {}
+        if not isinstance(markets, dict):
+            out.warnings.append("markets 설정은 객체여야 하므로 무시했습니다.")
+            markets = {}
+        out.config = apply_overrides(out.config, markets.get(key) or {}, out.warnings)
         out.sources.append(path.name)
     return out
 

@@ -5,8 +5,7 @@
 종합 판단 규칙(신규 매수 기준)
     1. 기존 두 분석(예측 요약·박스 실행 플랜) 가운데 **더 보수적인 쪽**을 따른다. 점수를 섞거나 평균 내지 않는다.
     2. 돌파·이탈 분석은 다음 경우에만 판단을 '위험·보류'로 낮춘다.
-       - STRONG SELL: 과거 검증에서 이후 수익이 같은 날 시장 평균보다 낮았던 매도 신호
-         (docs/backtests/trade_signal_backtest_20261211.json, 10거래일 -0.69%, Holm p=0.001)
+       - STRONG SELL: 확인된 이탈·매도 조건에 따른 보수적 위험 관리(수익 우위 주장 아님)
        - STOP LOSS: 보유 손절 가격 도달(사실)
        - 유동성 기준 미달(사실)
     3. 그 밖의 돌파·이탈 신호(BUY·SELL·가짜 돌파 등)는 과거 검증에서 우위가 확인되지 않아
@@ -59,7 +58,7 @@ def _breakout_override(block: dict) -> str | None:
         return None
     code = _dict(block.get("signal")).get("code")
     if code == "STRONG SELL":
-        return "STRONG SELL(과거 검증에서 이후 수익이 시장 평균보다 낮았던 신호)"
+        return "STRONG SELL(확인된 이탈·매도 조건에 따른 위험 관리)"
     if code == "STOP LOSS":
         return "STOP LOSS(손절 가격 도달)"
     liquidity = _dict(_dict(block.get("market_state")).get("liquidity"))
@@ -255,11 +254,20 @@ def merge(response: dict, block: dict) -> dict:
     scenarios = _dict(_dict(block.get("signal")).get("scenarios"))
     triggers = [x["label"] for x in (_dict(block.get("sell")).get("triggers") or [])[:3]]
     rvol = _price(_dict(block.get("config")).get("rvol_min"))
+    verdict = _verdict(views, response, block)
+    guide = _dict(block.get("guide"))
+    entry_state = dict(guide.get("buy_state") or {})
+    if verdict["stance"] == "risk":
+        entry_state = {"key": "blocked", "icon": "🔴", "label": "매수 보류", "tone": "sell"}
+    elif entry_state.get("key") == "candidate" and verdict["stance"] in ("wait", "conditional", "none"):
+        entry_state = {"key": "wait", "icon": "🟡", "label": "추가 확인 필요", "tone": "wait"}
     return {
         "version": VERSION,
         "views": views,
-        "verdict": _verdict(views, response, block),
+        "verdict": verdict,
+        "entry_state": entry_state,
         "price_map": rows,
+        "primary_price_map": _dict(block.get("guide")).get("price_map") or [],
         "stop_ladder": stop_ladder(rows, quote),
         "scenarios": {
             "upside": {"text": scenarios.get("up"),

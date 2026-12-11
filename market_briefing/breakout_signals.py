@@ -25,6 +25,7 @@ import pandas as pd
 
 from .sr_levels import cluster_levels, confirmed_swings
 from .trade_config import TradeConfig
+from .indicator_math import rsi_from_averages
 
 VERSION = "2026-12-11.breakout-signals-v1"
 
@@ -96,13 +97,27 @@ def _num(value: Any) -> float:
 
 def prepare_bars(dates: Sequence, opens: Sequence, highs: Sequence, lows: Sequence,
                  closes: Sequence, volumes: Sequence) -> Bars:
-    """가격이 없는 행은 버리고, 고가·저가가 몸통을 벗어나지 못하면 몸통 값으로 맞춘다(꼬리를 만들지 않는다).
+    """길이·날짜 순서를 검증하고 작은 부동소수 외피 오차만 보정한다.
 
-    거래량 결측·음수는 0 으로 둔다(0 인 봉은 거래량 확인에 쓰이지 않는다).
+    가격 결측·큰 외피 오류는 dropped_rows에 센다. 서비스는 삭제가 있으면
+    기간을 압축해 신호를 만들지 않고 판단을 보류한다. 거래량 결측·음수는
+    0으로 두며 거래량 확인에 쓰지 않는다.
     """
-    n = min(len(dates), len(opens), len(highs), len(lows), len(closes), len(volumes))
+    lengths = {len(x) for x in (dates, opens, highs, lows, closes, volumes)}
+    if len(lengths) != 1:
+        raise ValueError("날짜·가격·거래량 배열 길이가 다릅니다")
+    n = len(dates)
     rows, dropped, repaired = [], 0, 0
+    previous_date = None
     for i in range(n):
+        day = str(dates[i])[:10]
+        try:
+            parsed = _dt.date.fromisoformat(day)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"{i}번째 봉의 날짜를 읽을 수 없습니다") from exc
+        if previous_date is not None and parsed <= previous_date:
+            raise ValueError("일봉 날짜가 중복되었거나 시간순이 아닙니다")
+        previous_date = parsed
         o, h, l, c = (_num(x[i]) for x in (opens, highs, lows, closes))
         if not all(math.isfinite(x) and x > 0 for x in (o, h, l, c)):
             dropped += 1
@@ -110,10 +125,13 @@ def prepare_bars(dates: Sequence, opens: Sequence, highs: Sequence, lows: Sequen
         v = _num(volumes[i])
         v = v if math.isfinite(v) and v > 0 else 0.0
         top, bottom = max(o, c), min(o, c)
-        if h < top * (1 - 1e-6) or l > bottom * (1 + 1e-6):
+        if h < max(top, l) * (1 - 1e-6) or l > min(bottom, h) * (1 + 1e-6):
+            dropped += 1
+            continue
+        if h < top or l > bottom:
             repaired += 1
         h, l = max(h, top), min(l, bottom)
-        rows.append((str(dates[i])[:10], o, h, l, c, v))
+        rows.append((day, o, h, l, c, v))
     if not rows:
         empty = np.zeros(0)
         return Bars([], empty, empty, empty, empty, empty, dropped, repaired)
@@ -125,7 +143,7 @@ def prepare_bars(dates: Sequence, opens: Sequence, highs: Sequence, lows: Sequen
 # ───────────────────────── 지표 ─────────────────────────
 
 def indicators(bars: Bars, cfg: TradeConfig) -> dict:
-    """``api/index.py::add_indicators`` 와 같은 식(RSI·MACD·ATR·ADX 는 Wilder)에 RVOL·VWAP 을 더한다."""
+    """API와 같은 1/14 EWM의 RSI·ATR·ADX 및 EMA MACD에 RVOL·VWAP을 더한다."""
     high, low, close, vol = (pd.Series(x) for x in (bars.h, bars.l, bars.c, bars.v))
     prev = close.shift()
     tr = pd.concat([high - low, (high - prev).abs(), (low - prev).abs()], axis=1).max(axis=1)
@@ -133,7 +151,7 @@ def indicators(bars: Bars, cfg: TradeConfig) -> dict:
     delta = close.diff()
     gain = delta.where(delta > 0, 0.0).ewm(alpha=1 / 14, adjust=False).mean()
     loss = (-delta.where(delta < 0, 0.0)).ewm(alpha=1 / 14, adjust=False).mean()
-    rsi = 100 - (100 / (1 + gain / loss.replace(0, np.nan)))
+    rsi = rsi_from_averages(gain, loss)
     macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
     signal = macd.ewm(span=9, adjust=False).mean()
     mid = close.rolling(20).mean()
