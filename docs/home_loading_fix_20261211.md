@@ -113,7 +113,7 @@
 
 ## 7. 다음에 볼 것
 
-- 뉴스 1·2차 출처(`finance.naver.com/news/...`)도 새 화면으로 넘어가 빈 결과다. 실제 뉴스는 Google RSS 에서 오며 앞의 두 요청은 낭비다. 시험 중 Google RSS 가 429 를 한 번 냈다.
+- (처리됨) 빈 결과만 내던 네이버 뉴스 HTML 과 시장 현황의 다른 출처는 [market_summary_sources_20261211.md](market_summary_sources_20261211.md) 에서 비교·교체했다.
 - 홈 HTML 은 `no-store` 라 방문마다 약 160KB 를 다시 받는다. ETag 또는 정적 파일 분리를 검토할 수 있다(현재 테스트가 `no-store` 를 요구).
 - 운영에서 `[home:*]` 콘솔 경고와 서버의 `[warn]` 로그를 모으면 실제 실패 원인 분포를 알 수 있다.
 
