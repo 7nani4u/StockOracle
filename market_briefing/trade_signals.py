@@ -70,6 +70,7 @@ def fmt(value: Any, market: str) -> str:
     number = _finite(value)
     if number is None:
         return "-"
+    number = _tick(number, market) or number      # 문장에도 표의 값과 같은 거래 가능 호가를 쓴다
     if market == "US":
         return f"${number:,.2f}" if number >= 1 else f"${number:,.4f}"
     return f"{number:,.0f}원"
@@ -899,6 +900,11 @@ def _condition_text(event: dict, market: str) -> str:
 
 # ───────────────────────── 차트 표식 ─────────────────────────
 
+# 화면에서 글자가 겹치면 rank 가 작은 것부터 남긴다(api/index.py::_thinTradeMarkers). 현재 신호는 0.
+MARKER_RANK = {"가짜": 1, "돌파": 1, "이탈": 1, "돌파?": 1, "이탈?": 1,
+               "재시험": 2, "확인": 2, "저항전환": 2, "이탈실패": 2, "추세↑": 3, "추세↓": 3, "꼬리돌파": 4}
+
+
 def chart_payload(result: bs.ScanResult, t: int, analysis: dict, *, market: str, cfg: TradeConfig,
                   bars_back: int = 120) -> dict:
     """LightweightCharts 용 표식·가격선·거래량 강조. 색만이 아니라 글자·모양을 함께 준다."""
@@ -907,8 +913,9 @@ def chart_payload(result: bs.ScanResult, t: int, analysis: dict, *, market: str,
     markers: list = []
     highlights: list = []
 
-    def mark(i: int, text: str, tone: str, shape: str, position: str) -> None:
-        markers.append({"time": bars.dates[i], "text": text, "color": COLORS[tone], "shape": shape, "position": position})
+    def mark(i: int, text: str, tone: str, shape: str, position: str, rank: int | None = None) -> None:
+        markers.append({"time": bars.dates[i], "text": text, "color": COLORS[tone], "shape": shape,
+                        "position": position, "rank": MARKER_RANK.get(text, 2) if rank is None else rank})
 
     for setup in result.setups:
         b = setup["origin"]
@@ -962,34 +969,35 @@ def chart_payload(result: bs.ScanResult, t: int, analysis: dict, *, market: str,
     if tone in ("buy", "sell"):
         mark(t, {"BUY": "매수", "STRONG BUY": "강한매수", "SELL": "매도", "STRONG SELL": "강한매도",
                  "STOP LOSS": "손절", "TAKE PROFIT": "익절"}[code], tone,
-             "arrowUp" if tone == "buy" else "arrowDown", "belowBar" if tone == "buy" else "aboveBar")
+             "arrowUp" if tone == "buy" else "arrowDown", "belowBar" if tone == "buy" else "aboveBar", rank=0)
     markers.sort(key=lambda m: m["time"])
 
     lines: list = []
 
-    def line(price, title: str, tone_key: str, style: str, group: str) -> None:
+    def line(price, title: str, tone_key: str, style: str, group: str, label: bool = True) -> None:
         if price is not None and price > 0:
-            lines.append({"price": price, "title": title, "color": COLORS[tone_key], "style": style, "group": group})
+            lines.append({"price": price, "title": title, "color": COLORS[tone_key], "style": style, "group": group,
+                          "label": label})
 
     buy, sell = analysis["buy"], analysis["sell"]
     band = buy.get("band")
     if band:
         line(buy["reference_price"], "돌파선" if buy["stage"] in ("pending", "confirmed") else "저항(돌파 대기)", "line", "solid", "level")
+        # 아래쪽 선은 같은 색 점선이라 이름표를 붙이지 않는다(오른쪽 축 글자 겹침).
         line(band["ideal_tick"][1], f"이상 +{band['ideal_pct']:g}%", "buy", "dotted", "band")
-        line(band["ideal_tick"][0], f"이상 −{band['ideal_pct']:g}%", "buy", "dotted", "band")
+        line(band["ideal_tick"][0], f"이상 −{band['ideal_pct']:g}%", "buy", "dotted", "band", label=False)
         line(band["max_tick"][1], f"허용 +{band['max_pct']:g}%", "wait", "dotted", "band")
-        line(band["max_tick"][0], f"허용 −{band['max_pct']:g}%", "wait", "dotted", "band")
-    # 보유도 돌파도 없으면 목표·손절은 '조건이 충족될 때'의 값이라 이름에 표시한다.
-    conditional = "" if analysis.get("position") or buy["stage"] in ("pending", "confirmed") else "(조건부)"
-    # 돌파 대기선이 4% 넘게 위에 있으면 가정 계획의 목표·손절선은 지금 가격과 무관하므로 그리지 않는다.
-    if not (conditional and buy.get("zone") == "below_max"):
+        line(band["max_tick"][0], f"허용 −{band['max_pct']:g}%", "wait", "dotted", "band", label=False)
+    # 목표·손절·추적손절은 보유 중이거나 돌파가 진행 중일 때만 긋는다. 가정 계획의 값은 현재가 위의 '손절'처럼
+    # 보여 혼동을 주므로 예측 탭의 '조건부 계획' 표에만 둔다.
+    if analysis.get("position") or buy["stage"] in ("pending", "confirmed"):
         for target in sell["plan"]["targets"]:
-            line(target["price"], f"목표{target['order']}{conditional}", "sell", "dashed", "target")
-        line(sell["plan"]["stop"], f"손절{conditional}", "sell", "solid", "stop")
-    line(sell["plan"]["trailing"]["price"], "추적손절", "sell", "dashed", "trail")
-    support = analysis["market_state"]["support"]
-    if support:
-        line(support["price"], f"지지 {support['touches']}회", "neutral", "solid", "level")
+            line(target["price"], f"목표{target['order']}", "sell", "dashed", "target")
+        stop, trail = sell["plan"]["stop"], sell["plan"]["trailing"]["price"]
+        line(stop, "손절·추적" if trail == stop else "손절", "sell", "solid", "stop")
+        if trail != stop:
+            line(trail, "추적손절", "sell", "dashed", "trail")
+    # 지지·저항선은 가격 차트의 기존 수평선(sr_levels)이 이미 그리므로 여기서 겹쳐 긋지 않는다.
     return {"markers": markers[-30:], "lines": lines, "volume_highlights": highlights}
 
 
