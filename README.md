@@ -1,5 +1,7 @@
 # StockOracle (Vercel Edition)
 
+2026-12-11 예측·매매 분석 점검: RSI 경계값, 날짜·OHLCV 검증, 보유 계획·추적 손절, 매수·매도 충돌, 피벗 결측 정렬과 백테스트 평가액을 수정했습니다. 예측 탭의 가격 지도·매수·매도 점검은 공통 가격을 사용하며 기존 상세 분석은 펼쳐 볼 수 있습니다. [전체 분석·실측 비교·실행 방법](docs/prediction_system_review_20261211.md)을 참고하세요. 348종목 중 데이터 검증을 통과한 278종목에서 비교했으며, 전반적인 수익성 향상은 확인되지 않아 연구용 새 전략은 운영에 추가하지 않았습니다.
+
 2026-10-26 수정: 예측 탭의 신뢰도 제한·변동 요인, 월간 가격 예측 요약, 기술적 현재 상태 표시를 제거했습니다. 박스 최종 위험 게이트·ML 클래스 확률·백테스트 체결 계산도 보정했습니다. [구조 분석·영상 검토와 한계](docs/system_upgrade_20261026.md), [TDD 검증 기록](docs/tdd_system_upgrade_20261026.md)을 참고하세요. 출처와 검증 승인이 명시되지 않은 ML 모델은 로딩하지 않으며 휴리스틱으로 대체합니다.
 
 Vercel 서버리스 환경에 최적화된 AI 기반 주식 분석 시스템입니다.
@@ -237,6 +239,8 @@ Vercel 서버리스 및 로컬 환경에서 발생하는 `yfinance` 고질적 �
 | `STOCKORACLE_LEARNING_REMOTE_READ` / `_SYNC_ON_REQUEST` | 꺼짐 | 학습 로그를 GitHub 에서 읽기 / 요청마다 커밋(토큰 `STOCKORACLE_LEARNING_GITHUB_TOKEN` 필요) |
 | `STOCKORACLE_US_LONGTERM_GARP_TOP` | `15` | 미국 장기추천 GARP 재무조회 상위 N종목(5~30). 60초 제한 안에 응답하기 위해 기술 상위만 조회 |
 | `STOCKORACLE_KR_LONGTERM_GARP_TOP` | `15` | 국내 장기추천 GARP 재무조회 상위 N종목(5~30). US와 동일 이유 |
+| `STOCKORACLE_TRADE_SIGNAL` | 켜짐 | `0`이면 돌파·이탈 매매 분석(예측 탭의 종합 판단·가격 지도·매수/매도 점검, 차트 표식)을 모두 끔 |
+| `STOCKORACLE_TRADE_SIGNAL_CONFIG` | 없음 | `models/trade_signal_config.json` 위에 덮어쓸 설정 JSON 경로. 값을 바꾸면 `scripts/backtest_trade_signals.py` 로 다시 측정 |
 | `STOCKORACLE_CHASE_PENALTY` | 꺼짐 | `1`이면 하이브리드 FWS 추격 15/25점을 반영. 기본은 표시만 고치고 점수는 그대로(추격-수익 무관련 근거). |
 | `STOCKORACLE_MOMENTUM_SCAN` | 켜짐 | `0`이면 7단계 스캔 모멘텀 지속 신호·승격을 끔. 기본 켜짐(점수 미반영, PASS만 READY 승격). |
 | `STOCKORACLE_VCP_SCAN` | 켜짐 | `0`이면 7단계 스캔 VCP 신호·승격을 끔. 기본 켜짐(점수 미반영, 위험없는 PASS만 READY 승격). |
@@ -260,6 +264,7 @@ Vercel 서버리스 및 로컬 환경에서 발생하는 `yfinance` 고질적 �
 |---|---|---|
 | `/` | GET | HTML 프론트엔드 |
 | `/api/stock?ticker=삼성전자&period=1y` | GET | 종목 상세 분석 |
+| `/api/trade-signal?ticker=005930` | GET / POST | 돌파·이탈 매매 분석. 보유 단가(`entry_price`)는 POST 본문으로만 받음(GET 은 무시). 주문 기능 없음 |
 | `/api/screener?sort_by=price&sort_order=desc` | GET | 종목 스크리닝 |
 | `/api/kr/opening-surge` | GET | 국내 개장 급등 후보·VI/시장경보·장중 수급 통합 분석 |
 | `/api/kr/opening-surge/performance` | GET | 추천 후 30분·1시간·종가 성과 갱신 및 조회 |
