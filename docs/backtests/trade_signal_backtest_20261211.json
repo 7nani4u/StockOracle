@@ -1,0 +1,2946 @@
+{
+ "as_of": "2026-12-11",
+ "script": "scripts/backtest_trade_signals.py",
+ "config": {
+  "min_bars": 80,
+  "stale_days": 10,
+  "max_quote_gap": 0.35,
+  "level_lookback": 250,
+  "pivot_window": 4,
+  "level_tol_atr": 0.5,
+  "min_touches": 2,
+  "min_touch_gap": 3,
+  "fresh_bars": 5,
+  "break_buffer_atr": 0.1,
+  "rvol_period": 20,
+  "rvol_min": 1.5,
+  "rvol_weak": 1.0,
+  "strong_body_ratio": 0.6,
+  "strong_range_atr": 1.0,
+  "compression_bars": 10,
+  "compression_range_atr": 3.0,
+  "compression_near_atr": 2.0,
+  "compression_near_share": 0.7,
+  "retest_atr": 0.5,
+  "retest_max_pause": 2,
+  "confirm_min_pause": 2,
+  "max_follow_bars": 15,
+  "signal_valid_bars": 3,
+  "fail_recent_bars": 5,
+  "band_mode": "fixed",
+  "ideal_band_pct": 2.0,
+  "max_band_pct": 4.0,
+  "atr_band_ideal_mult": 0.75,
+  "atr_band_max_mult": 1.5,
+  "atr_band_floor_pct": 1.0,
+  "atr_band_cap_pct": 8.0,
+  "breakout_stop_atr": 0.6,
+  "support_stop_atr": 0.35,
+  "trail_atr": 2.5,
+  "trail_activate_r": 1.0,
+  "min_reward_risk": 1.5,
+  "max_risk_pct": 12.0,
+  "target_min_gap_atr": 0.5,
+  "split_ratios": [
+   0.34,
+   0.33,
+   0.33
+  ],
+  "rsi_overbought": 70.0,
+  "rsi_extreme": 80.0,
+  "min_turnover_krx": 1000000000.0,
+  "min_turnover_us": 1000000.0,
+  "max_zero_volume_days": 3,
+  "weight_trend": 20.0,
+  "weight_volume": 20.0,
+  "weight_breakout": 25.0,
+  "weight_level": 10.0,
+  "weight_entry": 15.0,
+  "weight_risk": 10.0,
+  "buy_score": 60.0,
+  "strong_buy_score": 80.0
+ },
+ "costs": {
+  "round_trip_pct": {
+   "KRX": 0.2,
+   "US": 0.1
+  },
+  "slippage_each_pct": 0.1
+ },
+ "splits": [
+  [
+   "dev",
+   "2016-01-01",
+   "2020-12-31"
+  ],
+  [
+   "valid",
+   "2021-01-01",
+   "2023-12-31"
+  ],
+  [
+   "test",
+   "2024-01-01",
+   "2099-12-31"
+  ]
+ ],
+ "universe": {
+  "tickers": 348,
+  "KRX": 80,
+  "US": 268,
+  "first": "2015-01-02",
+  "last": "2026-12-11",
+  "note": "현재 상장 종목 목록 — 생존 편향 있음"
+ },
+ "orders": {
+  "filled": 2551,
+  "chase": 329,
+  "gap_below_stop": 28,
+  "censored": 9
+ },
+ "strategy": {
+  "plan_sell": {
+   "dev": {
+    "trades": 1197,
+    "win_rate": 0.3567,
+    "avg_net_pct": -0.053,
+    "median_net_pct": -1.462,
+    "profit_factor": 0.971,
+    "avg_r": -0.028,
+    "payoff_ratio": 1.751,
+    "t1_hit_rate": 0.4294,
+    "false_buy_rate": 0.5522,
+    "avg_hold_bars": 11.6,
+    "exit_reasons": {
+     "all_targets": 144,
+     "invalidation": 277,
+     "sell_signal": 70,
+     "stop": 414,
+     "stop_gap": 30,
+     "timeout": 3,
+     "trail": 219,
+     "trail_gap": 40
+    },
+    "KRX": {
+     "trades": 381,
+     "win_rate": 0.2966,
+     "avg_net_pct": -0.431,
+     "median_net_pct": -1.984,
+     "profit_factor": 0.806,
+     "avg_r": -0.127,
+     "payoff_ratio": 1.912,
+     "t1_hit_rate": 0.3937,
+     "false_buy_rate": 0.5906,
+     "avg_hold_bars": 9.0,
+     "exit_reasons": {
+      "all_targets": 41,
+      "invalidation": 99,
+      "sell_signal": 18,
+      "stop": 156,
+      "stop_gap": 9,
+      "trail": 54,
+      "trail_gap": 4
+     },
+     "portfolio": {
+      "days": 1225,
+      "cumulative_pct": -7.99,
+      "cagr_pct": -1.7,
+      "max_drawdown_pct": -12.55,
+      "sharpe": -0.625,
+      "avg_positions": 2.76,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    },
+    "US": {
+     "trades": 816,
+     "win_rate": 0.3848,
+     "avg_net_pct": 0.124,
+     "median_net_pct": -1.216,
+     "profit_factor": 1.075,
+     "avg_r": 0.017,
+     "payoff_ratio": 1.719,
+     "t1_hit_rate": 0.4461,
+     "false_buy_rate": 0.5343,
+     "avg_hold_bars": 12.8,
+     "exit_reasons": {
+      "all_targets": 103,
+      "invalidation": 178,
+      "sell_signal": 52,
+      "stop": 258,
+      "stop_gap": 21,
+      "timeout": 3,
+      "trail": 165,
+      "trail_gap": 36
+     },
+     "portfolio": {
+      "days": 1259,
+      "cumulative_pct": 4.45,
+      "cagr_pct": 0.87,
+      "max_drawdown_pct": -8.55,
+      "sharpe": 0.226,
+      "avg_positions": 8.25,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    }
+   },
+   "valid": {
+    "trades": 711,
+    "win_rate": 0.308,
+    "avg_net_pct": -0.402,
+    "median_net_pct": -1.922,
+    "profit_factor": 0.814,
+    "avg_r": -0.093,
+    "payoff_ratio": 1.829,
+    "t1_hit_rate": 0.3924,
+    "false_buy_rate": 0.5865,
+    "avg_hold_bars": 9.6,
+    "exit_reasons": {
+     "all_targets": 76,
+     "invalidation": 179,
+     "sell_signal": 39,
+     "stop": 258,
+     "stop_gap": 17,
+     "timeout": 2,
+     "trail": 119,
+     "trail_gap": 21
+    },
+    "KRX": {
+     "trades": 257,
+     "win_rate": 0.2996,
+     "avg_net_pct": -0.555,
+     "median_net_pct": -2.135,
+     "profit_factor": 0.754,
+     "avg_r": -0.144,
+     "payoff_ratio": 1.762,
+     "t1_hit_rate": 0.4008,
+     "false_buy_rate": 0.5953,
+     "avg_hold_bars": 9.4,
+     "exit_reasons": {
+      "all_targets": 25,
+      "invalidation": 69,
+      "sell_signal": 20,
+      "stop": 90,
+      "stop_gap": 5,
+      "trail": 44,
+      "trail_gap": 4
+     },
+     "portfolio": {
+      "days": 737,
+      "cumulative_pct": -5.83,
+      "cagr_pct": -2.03,
+      "max_drawdown_pct": -8.38,
+      "sharpe": -0.684,
+      "avg_positions": 3.17,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    },
+    "US": {
+     "trades": 454,
+     "win_rate": 0.3128,
+     "avg_net_pct": -0.316,
+     "median_net_pct": -1.789,
+     "profit_factor": 0.85,
+     "avg_r": -0.064,
+     "payoff_ratio": 1.869,
+     "t1_hit_rate": 0.3877,
+     "false_buy_rate": 0.5815,
+     "avg_hold_bars": 9.7,
+     "exit_reasons": {
+      "all_targets": 51,
+      "invalidation": 110,
+      "sell_signal": 19,
+      "stop": 168,
+      "stop_gap": 12,
+      "timeout": 2,
+      "trail": 75,
+      "trail_gap": 17
+     },
+     "portfolio": {
+      "days": 753,
+      "cumulative_pct": -5.04,
+      "cagr_pct": -1.71,
+      "max_drawdown_pct": -11.92,
+      "sharpe": -0.348,
+      "avg_positions": 5.73,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    }
+   },
+   "test": {
+    "trades": 643,
+    "win_rate": 0.3064,
+    "avg_net_pct": -0.199,
+    "median_net_pct": -2.091,
+    "profit_factor": 0.915,
+    "avg_r": -0.073,
+    "payoff_ratio": 2.072,
+    "t1_hit_rate": 0.4059,
+    "false_buy_rate": 0.5801,
+    "avg_hold_bars": 8.5,
+    "exit_reasons": {
+     "all_targets": 81,
+     "invalidation": 150,
+     "sell_signal": 33,
+     "stop": 255,
+     "stop_gap": 22,
+     "trail": 88,
+     "trail_gap": 14
+    },
+    "KRX": {
+     "trades": 199,
+     "win_rate": 0.2915,
+     "avg_net_pct": 0.099,
+     "median_net_pct": -2.301,
+     "profit_factor": 1.041,
+     "avg_r": -0.019,
+     "payoff_ratio": 2.53,
+     "t1_hit_rate": 0.402,
+     "false_buy_rate": 0.5879,
+     "avg_hold_bars": 7.0,
+     "exit_reasons": {
+      "all_targets": 32,
+      "invalidation": 51,
+      "sell_signal": 12,
+      "stop": 83,
+      "stop_gap": 3,
+      "trail": 16,
+      "trail_gap": 2
+     },
+     "portfolio": {
+      "days": 717,
+      "cumulative_pct": 0.64,
+      "cagr_pct": 0.22,
+      "max_drawdown_pct": -3.95,
+      "sharpe": 0.098,
+      "avg_positions": 1.95,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    },
+    "US": {
+     "trades": 444,
+     "win_rate": 0.3131,
+     "avg_net_pct": -0.332,
+     "median_net_pct": -1.914,
+     "profit_factor": 0.856,
+     "avg_r": -0.098,
+     "payoff_ratio": 1.878,
+     "t1_hit_rate": 0.4077,
+     "false_buy_rate": 0.5766,
+     "avg_hold_bars": 9.1,
+     "exit_reasons": {
+      "all_targets": 49,
+      "invalidation": 99,
+      "sell_signal": 21,
+      "stop": 172,
+      "stop_gap": 19,
+      "trail": 72,
+      "trail_gap": 12
+     },
+     "portfolio": {
+      "days": 739,
+      "cumulative_pct": -7.9,
+      "cagr_pct": -2.77,
+      "max_drawdown_pct": -11.62,
+      "sharpe": -0.627,
+      "avg_positions": 5.49,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    }
+   },
+   "all": {
+    "trades": 2551,
+    "win_rate": 0.3305,
+    "avg_net_pct": -0.187,
+    "median_net_pct": -1.738,
+    "profit_factor": 0.909,
+    "avg_r": -0.058,
+    "payoff_ratio": 1.842,
+    "t1_hit_rate": 0.4132,
+    "false_buy_rate": 0.5688,
+    "avg_hold_bars": 10.2,
+    "exit_reasons": {
+     "all_targets": 301,
+     "invalidation": 606,
+     "sell_signal": 142,
+     "stop": 927,
+     "stop_gap": 69,
+     "timeout": 5,
+     "trail": 426,
+     "trail_gap": 75
+    }
+   }
+  },
+  "plan": {
+   "dev": {
+    "trades": 1189,
+    "win_rate": 0.3558,
+    "avg_net_pct": -0.037,
+    "median_net_pct": -1.549,
+    "profit_factor": 0.98,
+    "avg_r": -0.018,
+    "payoff_ratio": 1.774,
+    "t1_hit_rate": 0.4357,
+    "false_buy_rate": 0.5509,
+    "avg_hold_bars": 12.1,
+    "exit_reasons": {
+     "all_targets": 152,
+     "invalidation": 283,
+     "stop": 425,
+     "stop_gap": 29,
+     "timeout": 4,
+     "trail": 247,
+     "trail_gap": 49
+    },
+    "KRX": {
+     "trades": 381,
+     "win_rate": 0.2913,
+     "avg_net_pct": -0.498,
+     "median_net_pct": -2.036,
+     "profit_factor": 0.778,
+     "avg_r": -0.146,
+     "payoff_ratio": 1.893,
+     "t1_hit_rate": 0.3963,
+     "false_buy_rate": 0.5932,
+     "avg_hold_bars": 9.3,
+     "exit_reasons": {
+      "all_targets": 42,
+      "invalidation": 102,
+      "stop": 157,
+      "stop_gap": 9,
+      "trail": 63,
+      "trail_gap": 8
+     },
+     "portfolio": {
+      "days": 1225,
+      "cumulative_pct": -9.11,
+      "cagr_pct": -1.95,
+      "max_drawdown_pct": -13.41,
+      "sharpe": -0.712,
+      "avg_positions": 2.83,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    },
+    "US": {
+     "trades": 808,
+     "win_rate": 0.3861,
+     "avg_net_pct": 0.18,
+     "median_net_pct": -1.243,
+     "profit_factor": 1.108,
+     "avg_r": 0.042,
+     "payoff_ratio": 1.761,
+     "t1_hit_rate": 0.4542,
+     "false_buy_rate": 0.5309,
+     "avg_hold_bars": 13.4,
+     "exit_reasons": {
+      "all_targets": 110,
+      "invalidation": 181,
+      "stop": 268,
+      "stop_gap": 20,
+      "timeout": 4,
+      "trail": 184,
+      "trail_gap": 41
+     },
+     "portfolio": {
+      "days": 1259,
+      "cumulative_pct": 6.07,
+      "cagr_pct": 1.19,
+      "max_drawdown_pct": -9.65,
+      "sharpe": 0.291,
+      "avg_positions": 8.58,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    }
+   },
+   "valid": {
+    "trades": 708,
+    "win_rate": 0.3107,
+    "avg_net_pct": -0.319,
+    "median_net_pct": -1.926,
+    "profit_factor": 0.855,
+    "avg_r": -0.082,
+    "payoff_ratio": 1.896,
+    "t1_hit_rate": 0.4011,
+    "false_buy_rate": 0.5791,
+    "avg_hold_bars": 9.9,
+    "exit_reasons": {
+     "all_targets": 82,
+     "invalidation": 183,
+     "stop": 268,
+     "stop_gap": 18,
+     "timeout": 2,
+     "trail": 131,
+     "trail_gap": 24
+    },
+    "KRX": {
+     "trades": 256,
+     "win_rate": 0.3086,
+     "avg_net_pct": -0.547,
+     "median_net_pct": -2.262,
+     "profit_factor": 0.763,
+     "avg_r": -0.135,
+     "payoff_ratio": 1.709,
+     "t1_hit_rate": 0.4141,
+     "false_buy_rate": 0.582,
+     "avg_hold_bars": 9.7,
+     "exit_reasons": {
+      "all_targets": 28,
+      "invalidation": 72,
+      "stop": 96,
+      "stop_gap": 5,
+      "trail": 51,
+      "trail_gap": 4
+     },
+     "portfolio": {
+      "days": 737,
+      "cumulative_pct": -5.71,
+      "cagr_pct": -1.99,
+      "max_drawdown_pct": -8.62,
+      "sharpe": -0.659,
+      "avg_positions": 3.28,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    },
+    "US": {
+     "trades": 452,
+     "win_rate": 0.3119,
+     "avg_net_pct": -0.19,
+     "median_net_pct": -1.798,
+     "profit_factor": 0.911,
+     "avg_r": -0.052,
+     "payoff_ratio": 2.009,
+     "t1_hit_rate": 0.3938,
+     "false_buy_rate": 0.5774,
+     "avg_hold_bars": 9.9,
+     "exit_reasons": {
+      "all_targets": 54,
+      "invalidation": 111,
+      "stop": 172,
+      "stop_gap": 13,
+      "timeout": 2,
+      "trail": 80,
+      "trail_gap": 20
+     },
+     "portfolio": {
+      "days": 753,
+      "cumulative_pct": -2.73,
+      "cagr_pct": -0.92,
+      "max_drawdown_pct": -10.3,
+      "sharpe": -0.168,
+      "avg_positions": 5.83,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    }
+   },
+   "test": {
+    "trades": 643,
+    "win_rate": 0.3064,
+    "avg_net_pct": -0.16,
+    "median_net_pct": -2.119,
+    "profit_factor": 0.932,
+    "avg_r": -0.067,
+    "payoff_ratio": 2.111,
+    "t1_hit_rate": 0.4075,
+    "false_buy_rate": 0.5816,
+    "avg_hold_bars": 8.8,
+    "exit_reasons": {
+     "all_targets": 88,
+     "invalidation": 153,
+     "stop": 259,
+     "stop_gap": 23,
+     "trail": 104,
+     "trail_gap": 16
+    },
+    "KRX": {
+     "trades": 199,
+     "win_rate": 0.2915,
+     "avg_net_pct": 0.232,
+     "median_net_pct": -2.301,
+     "profit_factor": 1.095,
+     "avg_r": 0.015,
+     "payoff_ratio": 2.662,
+     "t1_hit_rate": 0.407,
+     "false_buy_rate": 0.5879,
+     "avg_hold_bars": 7.6,
+     "exit_reasons": {
+      "all_targets": 35,
+      "invalidation": 53,
+      "stop": 83,
+      "stop_gap": 3,
+      "trail": 22,
+      "trail_gap": 3
+     },
+     "portfolio": {
+      "days": 717,
+      "cumulative_pct": 1.92,
+      "cagr_pct": 0.67,
+      "max_drawdown_pct": -4.04,
+      "sharpe": 0.258,
+      "avg_positions": 2.12,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    },
+    "US": {
+     "trades": 444,
+     "win_rate": 0.3131,
+     "avg_net_pct": -0.335,
+     "median_net_pct": -2.029,
+     "profit_factor": 0.856,
+     "avg_r": -0.104,
+     "payoff_ratio": 1.878,
+     "t1_hit_rate": 0.4077,
+     "false_buy_rate": 0.5788,
+     "avg_hold_bars": 9.4,
+     "exit_reasons": {
+      "all_targets": 53,
+      "invalidation": 100,
+      "stop": 176,
+      "stop_gap": 20,
+      "trail": 82,
+      "trail_gap": 13
+     },
+     "portfolio": {
+      "days": 739,
+      "cumulative_pct": -7.95,
+      "cagr_pct": -2.78,
+      "max_drawdown_pct": -12.48,
+      "sharpe": -0.623,
+      "avg_positions": 5.65,
+      "weighting": "보유 종목 균등, 종목당 최대 1/20, 나머지 현금"
+     }
+    }
+   },
+   "all": {
+    "trades": 2540,
+    "win_rate": 0.3307,
+    "avg_net_pct": -0.147,
+    "median_net_pct": -1.786,
+    "profit_factor": 0.929,
+    "avg_r": -0.048,
+    "payoff_ratio": 1.881,
+    "t1_hit_rate": 0.4189,
+    "false_buy_rate": 0.5665,
+    "avg_hold_bars": 10.6,
+    "exit_reasons": {
+     "all_targets": 322,
+     "invalidation": 619,
+     "stop": 952,
+     "stop_gap": 70,
+     "timeout": 6,
+     "trail": 482,
+     "trail_gap": 89
+    }
+   }
+  }
+ },
+ "vs_random": {
+  "dev": {
+   "runs": 50,
+   "strategy_avg_net_pct": -0.053,
+   "control_mean_pct": 0.172,
+   "control_p05_pct": 0.013,
+   "control_p95_pct": 0.284,
+   "control_t1_hit_rate": 0.4458,
+   "strategy_percentile": 0.0
+  },
+  "valid": {
+   "runs": 50,
+   "strategy_avg_net_pct": -0.402,
+   "control_mean_pct": -0.2,
+   "control_p05_pct": -0.492,
+   "control_p95_pct": 0.052,
+   "control_t1_hit_rate": 0.3945,
+   "strategy_percentile": 0.16
+  },
+  "test": {
+   "runs": 50,
+   "strategy_avg_net_pct": -0.199,
+   "control_mean_pct": -0.002,
+   "control_p05_pct": -0.251,
+   "control_p95_pct": 0.259,
+   "control_t1_hit_rate": 0.4047,
+   "strategy_percentile": 0.16
+  }
+ },
+ "edge_verdict": "무작위 시점 대비 우위 확인 안 됨",
+ "by_regime": {
+  "상승장": {
+   "trades": 1922,
+   "win_rate": 0.3408,
+   "avg_net_pct": -0.166,
+   "median_net_pct": -1.663,
+   "profit_factor": 0.918,
+   "avg_r": -0.04,
+   "payoff_ratio": 1.775,
+   "t1_hit_rate": 0.4251,
+   "false_buy_rate": 0.5588,
+   "avg_hold_bars": 10.6,
+   "exit_reasons": {
+    "all_targets": 236,
+    "invalidation": 440,
+    "sell_signal": 102,
+    "stop": 683,
+    "stop_gap": 56,
+    "timeout": 3,
+    "trail": 339,
+    "trail_gap": 63
+   }
+  },
+  "하락장": {
+   "trades": 364,
+   "win_rate": 0.3104,
+   "avg_net_pct": -0.035,
+   "median_net_pct": -1.862,
+   "profit_factor": 0.984,
+   "avg_r": -0.043,
+   "payoff_ratio": 2.186,
+   "t1_hit_rate": 0.3901,
+   "false_buy_rate": 0.5852,
+   "avg_hold_bars": 8.7,
+   "exit_reasons": {
+    "all_targets": 43,
+    "invalidation": 85,
+    "sell_signal": 20,
+    "stop": 152,
+    "stop_gap": 8,
+    "trail": 50,
+    "trail_gap": 6
+   }
+  },
+  "횡보·전환": {
+   "trades": 265,
+   "win_rate": 0.283,
+   "avg_net_pct": -0.549,
+   "median_net_pct": -1.823,
+   "profit_factor": 0.75,
+   "avg_r": -0.207,
+   "payoff_ratio": 1.9,
+   "t1_hit_rate": 0.3585,
+   "false_buy_rate": 0.6189,
+   "avg_hold_bars": 9.4,
+   "exit_reasons": {
+    "all_targets": 22,
+    "invalidation": 81,
+    "sell_signal": 20,
+    "stop": 92,
+    "stop_gap": 5,
+    "timeout": 2,
+    "trail": 37,
+    "trail_gap": 6
+   }
+  }
+ },
+ "by_pattern": {
+  "confirmed": {
+   "trades": 321,
+   "win_rate": 0.3645,
+   "avg_net_pct": 0.217,
+   "median_net_pct": -2.028,
+   "profit_factor": 1.102,
+   "avg_r": 0.018,
+   "payoff_ratio": 1.922,
+   "t1_hit_rate": 0.433,
+   "false_buy_rate": 0.5545,
+   "avg_hold_bars": 12.9,
+   "exit_reasons": {
+    "all_targets": 41,
+    "invalidation": 83,
+    "sell_signal": 17,
+    "stop": 102,
+    "stop_gap": 9,
+    "timeout": 1,
+    "trail": 56,
+    "trail_gap": 12
+   }
+  },
+  "direct": {
+   "trades": 1290,
+   "win_rate": 0.3085,
+   "avg_net_pct": -0.317,
+   "median_net_pct": -1.799,
+   "profit_factor": 0.852,
+   "avg_r": -0.096,
+   "payoff_ratio": 1.909,
+   "t1_hit_rate": 0.3853,
+   "false_buy_rate": 0.5907,
+   "avg_hold_bars": 9.6,
+   "exit_reasons": {
+    "all_targets": 144,
+    "invalidation": 310,
+    "sell_signal": 62,
+    "stop": 498,
+    "stop_gap": 36,
+    "timeout": 2,
+    "trail": 201,
+    "trail_gap": 37
+   }
+  },
+  "retest": {
+   "trades": 335,
+   "win_rate": 0.3463,
+   "avg_net_pct": -0.29,
+   "median_net_pct": -1.701,
+   "profit_factor": 0.854,
+   "avg_r": -0.08,
+   "payoff_ratio": 1.612,
+   "t1_hit_rate": 0.4209,
+   "false_buy_rate": 0.5642,
+   "avg_hold_bars": 10.6,
+   "exit_reasons": {
+    "all_targets": 35,
+    "invalidation": 82,
+    "sell_signal": 24,
+    "stop": 107,
+    "stop_gap": 11,
+    "timeout": 1,
+    "trail": 63,
+    "trail_gap": 12
+   }
+  },
+  "volume": {
+   "trades": 605,
+   "win_rate": 0.3504,
+   "avg_net_pct": -0.066,
+   "median_net_pct": -1.407,
+   "profit_factor": 0.964,
+   "avg_r": -0.004,
+   "payoff_ratio": 1.788,
+   "t1_hit_rate": 0.4579,
+   "false_buy_rate": 0.5322,
+   "avg_hold_bars": 10.1,
+   "exit_reasons": {
+    "all_targets": 81,
+    "invalidation": 131,
+    "sell_signal": 39,
+    "stop": 220,
+    "stop_gap": 13,
+    "timeout": 1,
+    "trail": 106,
+    "trail_gap": 14
+   }
+  }
+ },
+ "by_code": {
+  "BUY": {
+   "trades": 1954,
+   "win_rate": 0.3378,
+   "avg_net_pct": -0.156,
+   "median_net_pct": -1.855,
+   "profit_factor": 0.928,
+   "avg_r": -0.049,
+   "payoff_ratio": 1.819,
+   "t1_hit_rate": 0.4237,
+   "false_buy_rate": 0.5604,
+   "avg_hold_bars": 10.8,
+   "exit_reasons": {
+    "all_targets": 233,
+    "invalidation": 444,
+    "sell_signal": 124,
+    "stop": 698,
+    "stop_gap": 55,
+    "timeout": 4,
+    "trail": 340,
+    "trail_gap": 56
+   }
+  },
+  "STRONG BUY": {
+   "trades": 597,
+   "win_rate": 0.3065,
+   "avg_net_pct": -0.29,
+   "median_net_pct": -1.468,
+   "profit_factor": 0.833,
+   "avg_r": -0.087,
+   "payoff_ratio": 1.885,
+   "t1_hit_rate": 0.3786,
+   "false_buy_rate": 0.5963,
+   "avg_hold_bars": 8.5,
+   "exit_reasons": {
+    "all_targets": 68,
+    "invalidation": 162,
+    "sell_signal": 18,
+    "stop": 229,
+    "stop_gap": 14,
+    "timeout": 1,
+    "trail": 86,
+    "trail_gap": 19
+   }
+  }
+ },
+ "event_study": {
+  "h5": {
+   "가짜 돌파(전체)": {
+    "n": 27070,
+    "mean_pct": 0.009,
+    "t": 0.21,
+    "p": 0.83601,
+    "up_rate": 0.4753,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 10765,
+      "mean_pct": 0.016,
+      "t": 0.26,
+      "p": 0.79349,
+      "up_rate": 0.4752
+     },
+     "valid": {
+      "n": 7915,
+      "mean_pct": 0.064,
+      "t": 0.7,
+      "p": 0.48145,
+      "up_rate": 0.4862
+     },
+     "test": {
+      "n": 8390,
+      "mean_pct": -0.051,
+      "t": -0.56,
+      "p": 0.57221,
+      "up_rate": 0.4652
+     }
+    }
+   },
+   "가짜:거래량 부족 돌파 뒤 점진 하락": {
+    "n": 7430,
+    "mean_pct": 0.027,
+    "t": 0.4,
+    "p": 0.69259,
+    "up_rate": 0.4834,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 3045,
+      "mean_pct": 0.021,
+      "t": 0.25,
+      "p": 0.80424,
+      "up_rate": 0.4762
+     },
+     "valid": {
+      "n": 2171,
+      "mean_pct": 0.127,
+      "t": 0.92,
+      "p": 0.35511,
+      "up_rate": 0.4988
+     },
+     "test": {
+      "n": 2214,
+      "mean_pct": -0.064,
+      "t": -0.46,
+      "p": 0.6467,
+      "up_rate": 0.4783
+     }
+    }
+   },
+   "가짜:돌파 직후 강한 음봉 복귀": {
+    "n": 3884,
+    "mean_pct": -0.153,
+    "t": -1.35,
+    "p": 0.17698,
+    "up_rate": 0.4537,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 1497,
+      "mean_pct": -0.02,
+      "t": -0.13,
+      "p": 0.89715,
+      "up_rate": 0.4663
+     },
+     "valid": {
+      "n": 1106,
+      "mean_pct": -0.243,
+      "t": -1.23,
+      "p": 0.21713,
+      "up_rate": 0.4539
+     },
+     "test": {
+      "n": 1281,
+      "mean_pct": -0.231,
+      "t": -0.97,
+      "p": 0.33175,
+      "up_rate": 0.4387
+     }
+    }
+   },
+   "가짜:돌파선 아래로 종가 복귀": {
+    "n": 11954,
+    "mean_pct": 0.05,
+    "t": 0.75,
+    "p": 0.4539,
+    "up_rate": 0.4754,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4640,
+      "mean_pct": 0.092,
+      "t": 0.94,
+      "p": 0.34729,
+      "up_rate": 0.4795
+     },
+     "valid": {
+      "n": 3485,
+      "mean_pct": 0.027,
+      "t": 0.25,
+      "p": 0.79908,
+      "up_rate": 0.4789
+     },
+     "test": {
+      "n": 3829,
+      "mean_pct": 0.021,
+      "t": 0.15,
+      "p": 0.88463,
+      "up_rate": 0.4672
+     }
+    }
+   },
+   "가짜:하락 장악형으로 상승 무효화": {
+    "n": 3802,
+    "mean_pct": 0.013,
+    "t": 0.12,
+    "p": 0.90083,
+    "up_rate": 0.4813,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 1583,
+      "mean_pct": -0.184,
+      "t": -1.58,
+      "p": 0.11402,
+      "up_rate": 0.4694
+     },
+     "valid": {
+      "n": 1153,
+      "mean_pct": 0.353,
+      "t": 1.69,
+      "p": 0.09124,
+      "up_rate": 0.5152
+     },
+     "test": {
+      "n": 1066,
+      "mean_pct": -0.063,
+      "t": -0.31,
+      "p": 0.75705,
+      "up_rate": 0.4625
+     }
+    }
+   },
+   "거래량 1.0~1.5배": {
+    "n": 13667,
+    "mean_pct": -0.036,
+    "t": -0.54,
+    "p": 0.58992,
+    "up_rate": 0.4802,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 5546,
+      "mean_pct": -0.276,
+      "t": -3.3,
+      "p": 0.00097,
+      "up_rate": 0.4657
+     },
+     "valid": {
+      "n": 4028,
+      "mean_pct": 0.27,
+      "t": 2.23,
+      "p": 0.02571,
+      "up_rate": 0.5047
+     },
+     "test": {
+      "n": 4093,
+      "mean_pct": -0.013,
+      "t": -0.09,
+      "p": 0.92918,
+      "up_rate": 0.4757
+     }
+    }
+   },
+   "거래량 1.0배 미만": {
+    "n": 14804,
+    "mean_pct": -0.093,
+    "t": -1.42,
+    "p": 0.15665,
+    "up_rate": 0.4832,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 6219,
+      "mean_pct": -0.128,
+      "t": -1.75,
+      "p": 0.08044,
+      "up_rate": 0.4829
+     },
+     "valid": {
+      "n": 4265,
+      "mean_pct": 0.101,
+      "t": 0.73,
+      "p": 0.46444,
+      "up_rate": 0.5001
+     },
+     "test": {
+      "n": 4320,
+      "mean_pct": -0.233,
+      "t": -1.59,
+      "p": 0.11144,
+      "up_rate": 0.4669
+     }
+    }
+   },
+   "거래량 1.5배+": {
+    "n": 11911,
+    "mean_pct": -0.15,
+    "t": -1.57,
+    "p": 0.11682,
+    "up_rate": 0.4649,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4746,
+      "mean_pct": -0.107,
+      "t": -0.88,
+      "p": 0.3803,
+      "up_rate": 0.4764
+     },
+     "valid": {
+      "n": 3378,
+      "mean_pct": -0.082,
+      "t": -0.47,
+      "p": 0.64135,
+      "up_rate": 0.4748
+     },
+     "test": {
+      "n": 3787,
+      "mean_pct": -0.265,
+      "t": -1.27,
+      "p": 0.20347,
+      "up_rate": 0.4415
+     }
+    }
+   },
+   "꼬리만 돌파": {
+    "n": 59196,
+    "mean_pct": -0.112,
+    "t": -3.47,
+    "p": 0.00051,
+    "up_rate": 0.4696,
+    "p_holm": 0.0102,
+    "by_split": {
+     "dev": {
+      "n": 23768,
+      "mean_pct": -0.094,
+      "t": -2.27,
+      "p": 0.02319,
+      "up_rate": 0.4737
+     },
+     "valid": {
+      "n": 17084,
+      "mean_pct": -0.057,
+      "t": -0.92,
+      "p": 0.35683,
+      "up_rate": 0.4766
+     },
+     "test": {
+      "n": 18344,
+      "mean_pct": -0.186,
+      "t": -2.8,
+      "p": 0.00516,
+      "up_rate": 0.4576
+     }
+    }
+   },
+   "꼬리만 이탈": {
+    "n": 54671,
+    "mean_pct": -0.035,
+    "t": -1.13,
+    "p": 0.25991,
+    "up_rate": 0.4755,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 21898,
+      "mean_pct": -0.053,
+      "t": -1.18,
+      "p": 0.23744,
+      "up_rate": 0.4788
+     },
+     "valid": {
+      "n": 16579,
+      "mean_pct": -0.019,
+      "t": -0.35,
+      "p": 0.72517,
+      "up_rate": 0.4812
+     },
+     "test": {
+      "n": 16194,
+      "mean_pct": -0.028,
+      "t": -0.42,
+      "p": 0.67393,
+      "up_rate": 0.4652
+     }
+    }
+   },
+   "돌파(전체)": {
+    "n": 40382,
+    "mean_pct": -0.091,
+    "t": -1.74,
+    "p": 0.0825,
+    "up_rate": 0.4768,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 16511,
+      "mean_pct": -0.172,
+      "t": -2.92,
+      "p": 0.00351,
+      "up_rate": 0.4753
+     },
+     "valid": {
+      "n": 11671,
+      "mean_pct": 0.106,
+      "t": 1.08,
+      "p": 0.28111,
+      "up_rate": 0.4944
+     },
+     "test": {
+      "n": 12200,
+      "mean_pct": -0.169,
+      "t": -1.41,
+      "p": 0.15857,
+      "up_rate": 0.462
+     }
+    }
+   },
+   "리테스트 성공": {
+    "n": 7019,
+    "mean_pct": -0.063,
+    "t": -0.77,
+    "p": 0.44294,
+    "up_rate": 0.4888,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 2934,
+      "mean_pct": -0.218,
+      "t": -2.0,
+      "p": 0.04509,
+      "up_rate": 0.4778
+     },
+     "valid": {
+      "n": 2042,
+      "mean_pct": 0.052,
+      "t": 0.4,
+      "p": 0.69281,
+      "up_rate": 0.5064
+     },
+     "test": {
+      "n": 2043,
+      "mean_pct": 0.043,
+      "t": 0.22,
+      "p": 0.82216,
+      "up_rate": 0.487
+     }
+    }
+   },
+   "압축+거래량 돌파": {
+    "n": 4189,
+    "mean_pct": 0.018,
+    "t": 0.14,
+    "p": 0.89017,
+    "up_rate": 0.4817,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 1774,
+      "mean_pct": 0.154,
+      "t": 1.13,
+      "p": 0.25692,
+      "up_rate": 0.4882
+     },
+     "valid": {
+      "n": 1160,
+      "mean_pct": -0.203,
+      "t": -0.81,
+      "p": 0.4192,
+      "up_rate": 0.4888
+     },
+     "test": {
+      "n": 1255,
+      "mean_pct": 0.032,
+      "t": 0.1,
+      "p": 0.92119,
+      "up_rate": 0.4661
+     }
+    }
+   },
+   "이탈 실패(회복)": {
+    "n": 27166,
+    "mean_pct": -0.066,
+    "t": -1.26,
+    "p": 0.20824,
+    "up_rate": 0.4765,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 10349,
+      "mean_pct": -0.093,
+      "t": -0.9,
+      "p": 0.36914,
+      "up_rate": 0.4761
+     },
+     "valid": {
+      "n": 8464,
+      "mean_pct": -0.011,
+      "t": -0.16,
+      "p": 0.87017,
+      "up_rate": 0.4818
+     },
+     "test": {
+      "n": 8353,
+      "mean_pct": -0.088,
+      "t": -0.98,
+      "p": 0.32622,
+      "up_rate": 0.4716
+     }
+    }
+   },
+   "지지 이탈 확인 + 거래량": {
+    "n": 9811,
+    "mean_pct": -0.141,
+    "t": -1.61,
+    "p": 0.10821,
+    "up_rate": 0.475,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4112,
+      "mean_pct": -0.158,
+      "t": -1.25,
+      "p": 0.21147,
+      "up_rate": 0.4822
+     },
+     "valid": {
+      "n": 2847,
+      "mean_pct": -0.173,
+      "t": -0.95,
+      "p": 0.34057,
+      "up_rate": 0.4686
+     },
+     "test": {
+      "n": 2852,
+      "mean_pct": -0.085,
+      "t": -0.53,
+      "p": 0.59388,
+      "up_rate": 0.4709
+     }
+    }
+   },
+   "지지 이탈 확인 · 거래량 미달": {
+    "n": 23129,
+    "mean_pct": 0.025,
+    "t": 0.49,
+    "p": 0.6256,
+    "up_rate": 0.4854,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 7957,
+      "mean_pct": 0.052,
+      "t": 0.87,
+      "p": 0.38514,
+      "up_rate": 0.4933
+     },
+     "valid": {
+      "n": 7762,
+      "mean_pct": -0.092,
+      "t": -1.08,
+      "p": 0.2808,
+      "up_rate": 0.4803
+     },
+     "test": {
+      "n": 7410,
+      "mean_pct": 0.119,
+      "t": 1.02,
+      "p": 0.30579,
+      "up_rate": 0.4822
+     }
+    }
+   },
+   "지지 이탈(확인 전)": {
+    "n": 37492,
+    "mean_pct": 0.02,
+    "t": 0.42,
+    "p": 0.67407,
+    "up_rate": 0.4819,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 14102,
+      "mean_pct": -0.018,
+      "t": -0.29,
+      "p": 0.77407,
+      "up_rate": 0.4859
+     },
+     "valid": {
+      "n": 11802,
+      "mean_pct": 0.03,
+      "t": 0.39,
+      "p": 0.69902,
+      "up_rate": 0.4877
+     },
+     "test": {
+      "n": 11588,
+      "mean_pct": 0.057,
+      "t": 0.51,
+      "p": 0.61215,
+      "up_rate": 0.4711
+     }
+    }
+   },
+   "확인된 돌파(눌림 후 재상승)": {
+    "n": 11089,
+    "mean_pct": -0.013,
+    "t": -0.15,
+    "p": 0.88372,
+    "up_rate": 0.481,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4683,
+      "mean_pct": -0.123,
+      "t": -1.04,
+      "p": 0.29977,
+      "up_rate": 0.473
+     },
+     "valid": {
+      "n": 3134,
+      "mean_pct": -0.086,
+      "t": -0.48,
+      "p": 0.62881,
+      "up_rate": 0.4805
+     },
+     "test": {
+      "n": 3272,
+      "mean_pct": 0.214,
+      "t": 1.16,
+      "p": 0.24629,
+      "up_rate": 0.493
+     }
+    }
+   },
+   "후속 확인 + 거래량": {
+    "n": 5319,
+    "mean_pct": -0.129,
+    "t": -0.92,
+    "p": 0.35748,
+    "up_rate": 0.4672,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 2145,
+      "mean_pct": -0.176,
+      "t": -1.08,
+      "p": 0.28184,
+      "up_rate": 0.4709
+     },
+     "valid": {
+      "n": 1518,
+      "mean_pct": -0.164,
+      "t": -0.67,
+      "p": 0.50423,
+      "up_rate": 0.4809
+     },
+     "test": {
+      "n": 1656,
+      "mean_pct": -0.036,
+      "t": -0.11,
+      "p": 0.91188,
+      "up_rate": 0.4499
+     }
+    }
+   },
+   "후속 확인 · 거래량 미달": {
+    "n": 13233,
+    "mean_pct": -0.054,
+    "t": -0.73,
+    "p": 0.46796,
+    "up_rate": 0.4861,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 5373,
+      "mean_pct": -0.174,
+      "t": -2.16,
+      "p": 0.03051,
+      "up_rate": 0.4778
+     },
+     "valid": {
+      "n": 3910,
+      "mean_pct": 0.292,
+      "t": 2.14,
+      "p": 0.03222,
+      "up_rate": 0.512
+     },
+     "test": {
+      "n": 3950,
+      "mean_pct": -0.233,
+      "t": -1.35,
+      "p": 0.17694,
+      "up_rate": 0.4719
+     }
+    }
+   }
+  },
+  "h10": {
+   "가짜 돌파(전체)": {
+    "n": 27013,
+    "mean_pct": -0.083,
+    "t": -1.41,
+    "p": 0.15724,
+    "up_rate": 0.4697,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 10765,
+      "mean_pct": -0.083,
+      "t": -1.02,
+      "p": 0.30807,
+      "up_rate": 0.468
+     },
+     "valid": {
+      "n": 7915,
+      "mean_pct": -0.044,
+      "t": -0.36,
+      "p": 0.71947,
+      "up_rate": 0.4852
+     },
+     "test": {
+      "n": 8333,
+      "mean_pct": -0.119,
+      "t": -1.1,
+      "p": 0.27063,
+      "up_rate": 0.4573
+     }
+    }
+   },
+   "가짜:거래량 부족 돌파 뒤 점진 하락": {
+    "n": 7407,
+    "mean_pct": -0.107,
+    "t": -1.13,
+    "p": 0.26016,
+    "up_rate": 0.4773,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 3045,
+      "mean_pct": -0.071,
+      "t": -0.57,
+      "p": 0.57188,
+      "up_rate": 0.4791
+     },
+     "valid": {
+      "n": 2171,
+      "mean_pct": 0.116,
+      "t": 0.6,
+      "p": 0.54684,
+      "up_rate": 0.4965
+     },
+     "test": {
+      "n": 2191,
+      "mean_pct": -0.38,
+      "t": -2.01,
+      "p": 0.04464,
+      "up_rate": 0.4555
+     }
+    }
+   },
+   "가짜:돌파 직후 강한 음봉 복귀": {
+    "n": 3881,
+    "mean_pct": -0.146,
+    "t": -0.98,
+    "p": 0.32825,
+    "up_rate": 0.4623,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 1497,
+      "mean_pct": -0.251,
+      "t": -1.26,
+      "p": 0.20744,
+      "up_rate": 0.4542
+     },
+     "valid": {
+      "n": 1106,
+      "mean_pct": 0.003,
+      "t": 0.01,
+      "p": 0.9927,
+      "up_rate": 0.4937
+     },
+     "test": {
+      "n": 1278,
+      "mean_pct": -0.152,
+      "t": -0.55,
+      "p": 0.5813,
+      "up_rate": 0.4444
+     }
+    }
+   },
+   "가짜:돌파선 아래로 종가 복귀": {
+    "n": 11933,
+    "mean_pct": -0.007,
+    "t": -0.08,
+    "p": 0.9374,
+    "up_rate": 0.4701,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4640,
+      "mean_pct": 0.089,
+      "t": 0.72,
+      "p": 0.4738,
+      "up_rate": 0.475
+     },
+     "valid": {
+      "n": 3485,
+      "mean_pct": -0.192,
+      "t": -1.23,
+      "p": 0.21847,
+      "up_rate": 0.4746
+     },
+     "test": {
+      "n": 3808,
+      "mean_pct": 0.045,
+      "t": 0.23,
+      "p": 0.81565,
+      "up_rate": 0.4601
+     }
+    }
+   },
+   "가짜:하락 장악형으로 상승 무효화": {
+    "n": 3792,
+    "mean_pct": -0.206,
+    "t": -1.42,
+    "p": 0.15527,
+    "up_rate": 0.4615,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 1583,
+      "mean_pct": -0.448,
+      "t": -2.92,
+      "p": 0.00355,
+      "up_rate": 0.439
+     },
+     "valid": {
+      "n": 1153,
+      "mean_pct": 0.058,
+      "t": 0.2,
+      "p": 0.84234,
+      "up_rate": 0.4874
+     },
+     "test": {
+      "n": 1056,
+      "mean_pct": -0.133,
+      "t": -0.39,
+      "p": 0.6933,
+      "up_rate": 0.4669
+     }
+    }
+   },
+   "거래량 1.0~1.5배": {
+    "n": 13630,
+    "mean_pct": 0.076,
+    "t": 0.77,
+    "p": 0.43963,
+    "up_rate": 0.4833,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 5546,
+      "mean_pct": -0.262,
+      "t": -2.24,
+      "p": 0.02518,
+      "up_rate": 0.4708
+     },
+     "valid": {
+      "n": 4028,
+      "mean_pct": 0.511,
+      "t": 2.54,
+      "p": 0.01104,
+      "up_rate": 0.5102
+     },
+     "test": {
+      "n": 4056,
+      "mean_pct": 0.108,
+      "t": 0.55,
+      "p": 0.57958,
+      "up_rate": 0.4736
+     }
+    }
+   },
+   "거래량 1.0배 미만": {
+    "n": 14740,
+    "mean_pct": -0.112,
+    "t": -1.17,
+    "p": 0.244,
+    "up_rate": 0.478,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 6219,
+      "mean_pct": -0.279,
+      "t": -2.6,
+      "p": 0.00935,
+      "up_rate": 0.4665
+     },
+     "valid": {
+      "n": 4265,
+      "mean_pct": 0.226,
+      "t": 1.17,
+      "p": 0.24187,
+      "up_rate": 0.5053
+     },
+     "test": {
+      "n": 4256,
+      "mean_pct": -0.207,
+      "t": -0.94,
+      "p": 0.34663,
+      "up_rate": 0.4673
+     }
+    }
+   },
+   "거래량 1.5배+": {
+    "n": 11898,
+    "mean_pct": -0.138,
+    "t": -1.04,
+    "p": 0.29925,
+    "up_rate": 0.4562,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4746,
+      "mean_pct": -0.175,
+      "t": -1.01,
+      "p": 0.31384,
+      "up_rate": 0.4627
+     },
+     "valid": {
+      "n": 3378,
+      "mean_pct": -0.18,
+      "t": -0.71,
+      "p": 0.47526,
+      "up_rate": 0.4615
+     },
+     "test": {
+      "n": 3774,
+      "mean_pct": -0.054,
+      "t": -0.19,
+      "p": 0.84658,
+      "up_rate": 0.4433
+     }
+    }
+   },
+   "꼬리만 돌파": {
+    "n": 59090,
+    "mean_pct": -0.163,
+    "t": -3.4,
+    "p": 0.00067,
+    "up_rate": 0.4675,
+    "p_holm": 0.0134,
+    "by_split": {
+     "dev": {
+      "n": 23768,
+      "mean_pct": -0.207,
+      "t": -2.97,
+      "p": 0.00299,
+      "up_rate": 0.4697
+     },
+     "valid": {
+      "n": 17084,
+      "mean_pct": -0.032,
+      "t": -0.33,
+      "p": 0.74411,
+      "up_rate": 0.4772
+     },
+     "test": {
+      "n": 18238,
+      "mean_pct": -0.229,
+      "t": -2.7,
+      "p": 0.00697,
+      "up_rate": 0.4556
+     }
+    }
+   },
+   "꼬리만 이탈": {
+    "n": 54579,
+    "mean_pct": -0.087,
+    "t": -1.7,
+    "p": 0.08899,
+    "up_rate": 0.4673,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 21898,
+      "mean_pct": -0.152,
+      "t": -2.12,
+      "p": 0.03416,
+      "up_rate": 0.4683
+     },
+     "valid": {
+      "n": 16579,
+      "mean_pct": -0.026,
+      "t": -0.27,
+      "p": 0.78852,
+      "up_rate": 0.4779
+     },
+     "test": {
+      "n": 16102,
+      "mean_pct": -0.063,
+      "t": -0.61,
+      "p": 0.54471,
+      "up_rate": 0.455
+     }
+    }
+   },
+   "돌파(전체)": {
+    "n": 40268,
+    "mean_pct": -0.056,
+    "t": -0.79,
+    "p": 0.43194,
+    "up_rate": 0.4733,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 16511,
+      "mean_pct": -0.243,
+      "t": -3.16,
+      "p": 0.00157,
+      "up_rate": 0.4668
+     },
+     "valid": {
+      "n": 11671,
+      "mean_pct": 0.207,
+      "t": 1.42,
+      "p": 0.15699,
+      "up_rate": 0.4943
+     },
+     "test": {
+      "n": 12086,
+      "mean_pct": -0.053,
+      "t": -0.35,
+      "p": 0.72829,
+      "up_rate": 0.4619
+     }
+    }
+   },
+   "리테스트 성공": {
+    "n": 7001,
+    "mean_pct": 0.085,
+    "t": 0.71,
+    "p": 0.47606,
+    "up_rate": 0.4798,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 2934,
+      "mean_pct": -0.138,
+      "t": -0.81,
+      "p": 0.41766,
+      "up_rate": 0.4683
+     },
+     "valid": {
+      "n": 2042,
+      "mean_pct": 0.174,
+      "t": 0.78,
+      "p": 0.43514,
+      "up_rate": 0.4878
+     },
+     "test": {
+      "n": 2025,
+      "mean_pct": 0.317,
+      "t": 1.37,
+      "p": 0.16927,
+      "up_rate": 0.4884
+     }
+    }
+   },
+   "압축+거래량 돌파": {
+    "n": 4188,
+    "mean_pct": -0.035,
+    "t": -0.21,
+    "p": 0.83341,
+    "up_rate": 0.4635,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 1774,
+      "mean_pct": 0.095,
+      "t": 0.52,
+      "p": 0.60174,
+      "up_rate": 0.4769
+     },
+     "valid": {
+      "n": 1160,
+      "mean_pct": -0.599,
+      "t": -1.89,
+      "p": 0.05827,
+      "up_rate": 0.45
+     },
+     "test": {
+      "n": 1254,
+      "mean_pct": 0.304,
+      "t": 0.81,
+      "p": 0.41698,
+      "up_rate": 0.4569
+     }
+    }
+   },
+   "이탈 실패(회복)": {
+    "n": 27098,
+    "mean_pct": -0.093,
+    "t": -1.25,
+    "p": 0.21182,
+    "up_rate": 0.4686,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 10349,
+      "mean_pct": -0.261,
+      "t": -2.29,
+      "p": 0.02204,
+      "up_rate": 0.4648
+     },
+     "valid": {
+      "n": 8464,
+      "mean_pct": 0.122,
+      "t": 0.91,
+      "p": 0.36203,
+      "up_rate": 0.4816
+     },
+     "test": {
+      "n": 8285,
+      "mean_pct": -0.102,
+      "t": -0.74,
+      "p": 0.45936,
+      "up_rate": 0.4602
+     }
+    }
+   },
+   "지지 이탈 확인 + 거래량": {
+    "n": 9806,
+    "mean_pct": -0.173,
+    "t": -1.4,
+    "p": 0.16205,
+    "up_rate": 0.4713,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4112,
+      "mean_pct": -0.289,
+      "t": -1.66,
+      "p": 0.09661,
+      "up_rate": 0.4725
+     },
+     "valid": {
+      "n": 2847,
+      "mean_pct": -0.048,
+      "t": -0.19,
+      "p": 0.84555,
+      "up_rate": 0.4826
+     },
+     "test": {
+      "n": 2847,
+      "mean_pct": -0.132,
+      "t": -0.56,
+      "p": 0.57781,
+      "up_rate": 0.4584
+     }
+    }
+   },
+   "지지 이탈 확인 · 거래량 미달": {
+    "n": 23094,
+    "mean_pct": -0.005,
+    "t": -0.06,
+    "p": 0.95555,
+    "up_rate": 0.4778,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 7957,
+      "mean_pct": 0.08,
+      "t": 0.74,
+      "p": 0.45921,
+      "up_rate": 0.4916
+     },
+     "valid": {
+      "n": 7762,
+      "mean_pct": 0.004,
+      "t": 0.03,
+      "p": 0.97337,
+      "up_rate": 0.478
+     },
+     "test": {
+      "n": 7375,
+      "mean_pct": -0.107,
+      "t": -0.46,
+      "p": 0.64747,
+      "up_rate": 0.4626
+     }
+    }
+   },
+   "지지 이탈(확인 전)": {
+    "n": 37462,
+    "mean_pct": -0.027,
+    "t": -0.38,
+    "p": 0.70527,
+    "up_rate": 0.4735,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 14102,
+      "mean_pct": -0.039,
+      "t": -0.43,
+      "p": 0.67034,
+      "up_rate": 0.479
+     },
+     "valid": {
+      "n": 11802,
+      "mean_pct": -0.019,
+      "t": -0.16,
+      "p": 0.87219,
+      "up_rate": 0.4777
+     },
+     "test": {
+      "n": 11558,
+      "mean_pct": -0.019,
+      "t": -0.12,
+      "p": 0.90463,
+      "up_rate": 0.4624
+     }
+    }
+   },
+   "확인된 돌파(눌림 후 재상승)": {
+    "n": 11079,
+    "mean_pct": 0.152,
+    "t": 1.23,
+    "p": 0.21967,
+    "up_rate": 0.4857,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4683,
+      "mean_pct": 0.049,
+      "t": 0.32,
+      "p": 0.75203,
+      "up_rate": 0.4849
+     },
+     "valid": {
+      "n": 3134,
+      "mean_pct": 0.258,
+      "t": 0.93,
+      "p": 0.35117,
+      "up_rate": 0.4876
+     },
+     "test": {
+      "n": 3262,
+      "mean_pct": 0.199,
+      "t": 0.83,
+      "p": 0.40659,
+      "up_rate": 0.485
+     }
+    }
+   },
+   "후속 확인 + 거래량": {
+    "n": 5312,
+    "mean_pct": -0.105,
+    "t": -0.55,
+    "p": 0.58463,
+    "up_rate": 0.449,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 2145,
+      "mean_pct": -0.121,
+      "t": -0.57,
+      "p": 0.56667,
+      "up_rate": 0.4522
+     },
+     "valid": {
+      "n": 1518,
+      "mean_pct": -0.119,
+      "t": -0.36,
+      "p": 0.72068,
+      "up_rate": 0.4625
+     },
+     "test": {
+      "n": 1649,
+      "mean_pct": -0.07,
+      "t": -0.15,
+      "p": 0.88017,
+      "up_rate": 0.4324
+     }
+    }
+   },
+   "후속 확인 · 거래량 미달": {
+    "n": 13171,
+    "mean_pct": -0.032,
+    "t": -0.3,
+    "p": 0.7626,
+    "up_rate": 0.4837,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 5373,
+      "mean_pct": -0.225,
+      "t": -1.86,
+      "p": 0.06251,
+      "up_rate": 0.4727
+     },
+     "valid": {
+      "n": 3910,
+      "mean_pct": 0.429,
+      "t": 2.11,
+      "p": 0.03482,
+      "up_rate": 0.513
+     },
+     "test": {
+      "n": 3888,
+      "mean_pct": -0.229,
+      "t": -0.97,
+      "p": 0.33171,
+      "up_rate": 0.4694
+     }
+    }
+   }
+  },
+  "h20": {
+   "가짜 돌파(전체)": {
+    "n": 26922,
+    "mean_pct": -0.197,
+    "t": -2.19,
+    "p": 0.02872,
+    "up_rate": 0.4651,
+    "p_holm": 0.54568,
+    "by_split": {
+     "dev": {
+      "n": 10765,
+      "mean_pct": -0.285,
+      "t": -2.31,
+      "p": 0.02107,
+      "up_rate": 0.4601
+     },
+     "valid": {
+      "n": 7915,
+      "mean_pct": -0.04,
+      "t": -0.22,
+      "p": 0.824,
+      "up_rate": 0.4869
+     },
+     "test": {
+      "n": 8242,
+      "mean_pct": -0.234,
+      "t": -1.32,
+      "p": 0.18665,
+      "up_rate": 0.4507
+     }
+    }
+   },
+   "가짜:거래량 부족 돌파 뒤 점진 하락": {
+    "n": 7384,
+    "mean_pct": -0.208,
+    "t": -1.44,
+    "p": 0.14967,
+    "up_rate": 0.4687,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 3045,
+      "mean_pct": -0.346,
+      "t": -2.0,
+      "p": 0.04572,
+      "up_rate": 0.4627
+     },
+     "valid": {
+      "n": 2171,
+      "mean_pct": 0.088,
+      "t": 0.29,
+      "p": 0.76799,
+      "up_rate": 0.5071
+     },
+     "test": {
+      "n": 2168,
+      "mean_pct": -0.311,
+      "t": -1.03,
+      "p": 0.30414,
+      "up_rate": 0.4387
+     }
+    }
+   },
+   "가짜:돌파 직후 강한 음봉 복귀": {
+    "n": 3874,
+    "mean_pct": -0.149,
+    "t": -0.69,
+    "p": 0.49133,
+    "up_rate": 0.4623,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 1497,
+      "mean_pct": -0.448,
+      "t": -1.6,
+      "p": 0.11049,
+      "up_rate": 0.4516
+     },
+     "valid": {
+      "n": 1106,
+      "mean_pct": 0.126,
+      "t": 0.28,
+      "p": 0.77731,
+      "up_rate": 0.4864
+     },
+     "test": {
+      "n": 1271,
+      "mean_pct": -0.037,
+      "t": -0.09,
+      "p": 0.93061,
+      "up_rate": 0.454
+     }
+    }
+   },
+   "가짜:돌파선 아래로 종가 복귀": {
+    "n": 11885,
+    "mean_pct": -0.183,
+    "t": -1.38,
+    "p": 0.16789,
+    "up_rate": 0.4644,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4640,
+      "mean_pct": -0.011,
+      "t": -0.06,
+      "p": 0.95336,
+      "up_rate": 0.4659
+     },
+     "valid": {
+      "n": 3485,
+      "mean_pct": -0.263,
+      "t": -1.18,
+      "p": 0.23678,
+      "up_rate": 0.4732
+     },
+     "test": {
+      "n": 3760,
+      "mean_pct": -0.321,
+      "t": -1.11,
+      "p": 0.26759,
+      "up_rate": 0.4543
+     }
+    }
+   },
+   "가짜:하락 장악형으로 상승 무효화": {
+    "n": 3779,
+    "mean_pct": -0.272,
+    "t": -1.31,
+    "p": 0.1893,
+    "up_rate": 0.4634,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 1583,
+      "mean_pct": -0.818,
+      "t": -3.58,
+      "p": 0.00034,
+      "up_rate": 0.446
+     },
+     "valid": {
+      "n": 1153,
+      "mean_pct": 0.235,
+      "t": 0.66,
+      "p": 0.51105,
+      "up_rate": 0.4909
+     },
+     "test": {
+      "n": 1043,
+      "mean_pct": -0.003,
+      "t": -0.01,
+      "p": 0.99532,
+      "up_rate": 0.4593
+     }
+    }
+   },
+   "거래량 1.0~1.5배": {
+    "n": 13597,
+    "mean_pct": 0.062,
+    "t": 0.42,
+    "p": 0.67229,
+    "up_rate": 0.4841,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 5546,
+      "mean_pct": -0.237,
+      "t": -1.29,
+      "p": 0.19707,
+      "up_rate": 0.4737
+     },
+     "valid": {
+      "n": 4028,
+      "mean_pct": 0.455,
+      "t": 1.59,
+      "p": 0.11181,
+      "up_rate": 0.505
+     },
+     "test": {
+      "n": 4023,
+      "mean_pct": 0.082,
+      "t": 0.27,
+      "p": 0.78602,
+      "up_rate": 0.4775
+     }
+    }
+   },
+   "거래량 1.0배 미만": {
+    "n": 14697,
+    "mean_pct": -0.045,
+    "t": -0.3,
+    "p": 0.76205,
+    "up_rate": 0.477,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 6219,
+      "mean_pct": -0.355,
+      "t": -2.13,
+      "p": 0.03303,
+      "up_rate": 0.4645
+     },
+     "valid": {
+      "n": 4265,
+      "mean_pct": 0.562,
+      "t": 1.76,
+      "p": 0.07768,
+      "up_rate": 0.5076
+     },
+     "test": {
+      "n": 4213,
+      "mean_pct": -0.2,
+      "t": -0.66,
+      "p": 0.51023,
+      "up_rate": 0.4643
+     }
+    }
+   },
+   "거래량 1.5배+": {
+    "n": 11882,
+    "mean_pct": -0.203,
+    "t": -1.02,
+    "p": 0.3093,
+    "up_rate": 0.4518,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4746,
+      "mean_pct": -0.299,
+      "t": -1.34,
+      "p": 0.18181,
+      "up_rate": 0.4566
+     },
+     "valid": {
+      "n": 3378,
+      "mean_pct": -0.14,
+      "t": -0.36,
+      "p": 0.7204,
+      "up_rate": 0.4627
+     },
+     "test": {
+      "n": 3758,
+      "mean_pct": -0.137,
+      "t": -0.31,
+      "p": 0.75703,
+      "up_rate": 0.4359
+     }
+    }
+   },
+   "꼬리만 돌파": {
+    "n": 58877,
+    "mean_pct": -0.216,
+    "t": -2.73,
+    "p": 0.00642,
+    "up_rate": 0.4657,
+    "p_holm": 0.1284,
+    "by_split": {
+     "dev": {
+      "n": 23768,
+      "mean_pct": -0.3,
+      "t": -2.52,
+      "p": 0.0119,
+      "up_rate": 0.4647
+     },
+     "valid": {
+      "n": 17084,
+      "mean_pct": 0.137,
+      "t": 0.88,
+      "p": 0.37675,
+      "up_rate": 0.4827
+     },
+     "test": {
+      "n": 18025,
+      "mean_pct": -0.44,
+      "t": -3.36,
+      "p": 0.00079,
+      "up_rate": 0.4508
+     }
+    }
+   },
+   "꼬리만 이탈": {
+    "n": 54327,
+    "mean_pct": -0.042,
+    "t": -0.51,
+    "p": 0.61014,
+    "up_rate": 0.4706,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 21898,
+      "mean_pct": -0.236,
+      "t": -1.95,
+      "p": 0.05108,
+      "up_rate": 0.4684
+     },
+     "valid": {
+      "n": 16579,
+      "mean_pct": 0.118,
+      "t": 0.8,
+      "p": 0.42136,
+      "up_rate": 0.4845
+     },
+     "test": {
+      "n": 15850,
+      "mean_pct": 0.06,
+      "t": 0.38,
+      "p": 0.7015,
+      "up_rate": 0.4592
+     }
+    }
+   },
+   "돌파(전체)": {
+    "n": 40176,
+    "mean_pct": -0.055,
+    "t": -0.52,
+    "p": 0.60406,
+    "up_rate": 0.4719,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 16511,
+      "mean_pct": -0.299,
+      "t": -2.32,
+      "p": 0.0203,
+      "up_rate": 0.4653
+     },
+     "valid": {
+      "n": 11671,
+      "mean_pct": 0.322,
+      "t": 1.43,
+      "p": 0.15252,
+      "up_rate": 0.4937
+     },
+     "test": {
+      "n": 11994,
+      "mean_pct": -0.086,
+      "t": -0.41,
+      "p": 0.68145,
+      "up_rate": 0.4598
+     }
+    }
+   },
+   "리테스트 성공": {
+    "n": 6995,
+    "mean_pct": 0.06,
+    "t": 0.36,
+    "p": 0.72042,
+    "up_rate": 0.4733,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 2934,
+      "mean_pct": -0.265,
+      "t": -1.25,
+      "p": 0.21177,
+      "up_rate": 0.4594
+     },
+     "valid": {
+      "n": 2042,
+      "mean_pct": 0.252,
+      "t": 0.79,
+      "p": 0.43134,
+      "up_rate": 0.4936
+     },
+     "test": {
+      "n": 2019,
+      "mean_pct": 0.336,
+      "t": 0.95,
+      "p": 0.34112,
+      "up_rate": 0.473
+     }
+    }
+   },
+   "압축+거래량 돌파": {
+    "n": 4182,
+    "mean_pct": -0.101,
+    "t": -0.47,
+    "p": 0.64126,
+    "up_rate": 0.4558,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 1774,
+      "mean_pct": -0.015,
+      "t": -0.06,
+      "p": 0.95159,
+      "up_rate": 0.4679
+     },
+     "valid": {
+      "n": 1160,
+      "mean_pct": -0.778,
+      "t": -1.78,
+      "p": 0.07526,
+      "up_rate": 0.4405
+     },
+     "test": {
+      "n": 1248,
+      "mean_pct": 0.407,
+      "t": 0.87,
+      "p": 0.38557,
+      "up_rate": 0.4527
+     }
+    }
+   },
+   "이탈 실패(회복)": {
+    "n": 26929,
+    "mean_pct": -0.101,
+    "t": -0.98,
+    "p": 0.32696,
+    "up_rate": 0.4713,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 10349,
+      "mean_pct": -0.294,
+      "t": -1.74,
+      "p": 0.08138,
+      "up_rate": 0.4678
+     },
+     "valid": {
+      "n": 8464,
+      "mean_pct": 0.244,
+      "t": 1.35,
+      "p": 0.17858,
+      "up_rate": 0.491
+     },
+     "test": {
+      "n": 8116,
+      "mean_pct": -0.214,
+      "t": -1.2,
+      "p": 0.23161,
+      "up_rate": 0.4552
+     }
+    }
+   },
+   "지지 이탈 확인 + 거래량": {
+    "n": 9738,
+    "mean_pct": -0.291,
+    "t": -1.68,
+    "p": 0.0939,
+    "up_rate": 0.4631,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4112,
+      "mean_pct": -0.56,
+      "t": -2.26,
+      "p": 0.02403,
+      "up_rate": 0.4611
+     },
+     "valid": {
+      "n": 2847,
+      "mean_pct": 0.065,
+      "t": 0.18,
+      "p": 0.85841,
+      "up_rate": 0.4823
+     },
+     "test": {
+      "n": 2779,
+      "mean_pct": -0.259,
+      "t": -0.89,
+      "p": 0.37279,
+      "up_rate": 0.4466
+     }
+    }
+   },
+   "지지 이탈 확인 · 거래량 미달": {
+    "n": 22867,
+    "mean_pct": -0.107,
+    "t": -0.8,
+    "p": 0.42402,
+    "up_rate": 0.4744,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 7957,
+      "mean_pct": -0.171,
+      "t": -1.12,
+      "p": 0.26397,
+      "up_rate": 0.4761
+     },
+     "valid": {
+      "n": 7762,
+      "mean_pct": 0.064,
+      "t": 0.3,
+      "p": 0.76055,
+      "up_rate": 0.4901
+     },
+     "test": {
+      "n": 7148,
+      "mean_pct": -0.223,
+      "t": -0.69,
+      "p": 0.49084,
+      "up_rate": 0.4555
+     }
+    }
+   },
+   "지지 이탈(확인 전)": {
+    "n": 37157,
+    "mean_pct": -0.108,
+    "t": -1.12,
+    "p": 0.26356,
+    "up_rate": 0.471,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 14102,
+      "mean_pct": -0.304,
+      "t": -2.49,
+      "p": 0.01271,
+      "up_rate": 0.4665
+     },
+     "valid": {
+      "n": 11802,
+      "mean_pct": 0.069,
+      "t": 0.42,
+      "p": 0.67341,
+      "up_rate": 0.4881
+     },
+     "test": {
+      "n": 11253,
+      "mean_pct": -0.049,
+      "t": -0.23,
+      "p": 0.82045,
+      "up_rate": 0.4588
+     }
+    }
+   },
+   "확인된 돌파(눌림 후 재상승)": {
+    "n": 11055,
+    "mean_pct": 0.203,
+    "t": 1.24,
+    "p": 0.21639,
+    "up_rate": 0.4853,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 4683,
+      "mean_pct": -0.009,
+      "t": -0.05,
+      "p": 0.95996,
+      "up_rate": 0.4811
+     },
+     "valid": {
+      "n": 3134,
+      "mean_pct": 0.425,
+      "t": 1.18,
+      "p": 0.23723,
+      "up_rate": 0.5073
+     },
+     "test": {
+      "n": 3238,
+      "mean_pct": 0.294,
+      "t": 0.83,
+      "p": 0.40907,
+      "up_rate": 0.47
+     }
+    }
+   },
+   "후속 확인 + 거래량": {
+    "n": 5306,
+    "mean_pct": -0.221,
+    "t": -0.82,
+    "p": 0.40979,
+    "up_rate": 0.4508,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 2145,
+      "mean_pct": -0.484,
+      "t": -1.98,
+      "p": 0.04757,
+      "up_rate": 0.4513
+     },
+     "valid": {
+      "n": 1518,
+      "mean_pct": -0.089,
+      "t": -0.2,
+      "p": 0.84445,
+      "up_rate": 0.469
+     },
+     "test": {
+      "n": 1643,
+      "mean_pct": 0.0,
+      "t": 0.0,
+      "p": 0.99996,
+      "up_rate": 0.4334
+     }
+    }
+   },
+   "후속 확인 · 거래량 미달": {
+    "n": 13135,
+    "mean_pct": 0.022,
+    "t": 0.15,
+    "p": 0.88435,
+    "up_rate": 0.4874,
+    "p_holm": 1.0,
+    "by_split": {
+     "dev": {
+      "n": 5373,
+      "mean_pct": -0.201,
+      "t": -1.09,
+      "p": 0.27399,
+      "up_rate": 0.474
+     },
+     "valid": {
+      "n": 3910,
+      "mean_pct": 0.69,
+      "t": 2.32,
+      "p": 0.02023,
+      "up_rate": 0.5194
+     },
+     "test": {
+      "n": 3852,
+      "mean_pct": -0.346,
+      "t": -1.2,
+      "p": 0.23,
+      "up_rate": 0.4735
+     }
+    }
+   }
+  }
+ },
+ "event_study_note": "t+1 시가 매수 → t+H 종가, 같은 날 같은 시장 평균을 뺀 초과수익(비용 전), (시장,연월) 군집 t, Holm 보정",
+ "sell_signals": {
+  "SELL": {
+   "n": 46704,
+   "mean_pct": 0.032,
+   "t": 0.73,
+   "p": 0.46644,
+   "up_rate": 0.4754,
+   "p_holm": 0.46644,
+   "by_split": {
+    "dev": {
+     "n": 18398,
+     "mean_pct": 0.049,
+     "t": 0.87,
+     "p": 0.38562,
+     "up_rate": 0.4814
+    },
+    "valid": {
+     "n": 14092,
+     "mean_pct": 0.025,
+     "t": 0.26,
+     "p": 0.79202,
+     "up_rate": 0.485
+    },
+    "test": {
+     "n": 14214,
+     "mean_pct": 0.018,
+     "t": 0.21,
+     "p": 0.83469,
+     "up_rate": 0.4583
+    }
+   },
+   "false_signal_rate_vs_market": 0.4754
+  },
+  "STRONG SELL": {
+   "n": 2036,
+   "mean_pct": -0.686,
+   "t": -3.43,
+   "p": 0.00059,
+   "up_rate": 0.4347,
+   "p_holm": 0.00118,
+   "by_split": {
+    "dev": {
+     "n": 812,
+     "mean_pct": -0.716,
+     "t": -2.74,
+     "p": 0.00623,
+     "up_rate": 0.4261
+    },
+    "valid": {
+     "n": 576,
+     "mean_pct": -0.777,
+     "t": -1.93,
+     "p": 0.05345,
+     "up_rate": 0.4375
+    },
+    "test": {
+     "n": 648,
+     "mean_pct": -0.565,
+     "t": -1.41,
+     "p": 0.15892,
+     "up_rate": 0.4429
+    }
+   },
+   "false_signal_rate_vs_market": 0.4347
+  }
+ },
+ "fake_breakout_detection": {
+  "dev": {
+   "돌파 시점: 위험 '높음' 표시": {
+    "n": 17097,
+    "base_failure_rate": 0.5553,
+    "flagged_share": 0.3853,
+    "precision": 0.6123,
+    "recall": 0.4249,
+    "specificity": 0.6641,
+    "failure_rate_unflagged": 0.5196
+   },
+   "돌파 시점: 거래량 1.5배 미달": {
+    "n": 17097,
+    "base_failure_rate": 0.5553,
+    "flagged_share": 0.7037,
+    "precision": 0.5911,
+    "recall": 0.7491,
+    "specificity": 0.3529,
+    "failure_rate_unflagged": 0.4703
+   },
+   "돌파 시점: 거래량 1.0배 미만": {
+    "n": 17097,
+    "base_failure_rate": 0.5553,
+    "flagged_share": 0.3717,
+    "precision": 0.6127,
+    "recall": 0.4102,
+    "specificity": 0.6763,
+    "failure_rate_unflagged": 0.5213
+   },
+   "돌파 시점: 긴 윗꼬리": {
+    "n": 17097,
+    "base_failure_rate": 0.5553,
+    "flagged_share": 0.1578,
+    "precision": 0.5767,
+    "recall": 0.1639,
+    "specificity": 0.8498,
+    "failure_rate_unflagged": 0.5513
+   },
+   "다음 봉 확인 실패(다음 봉 뒤부터 측정)": {
+    "n": 13668,
+    "base_failure_rate": 0.4573,
+    "flagged_share": 0.4342,
+    "precision": 0.5766,
+    "recall": 0.5475,
+    "specificity": 0.6612,
+    "failure_rate_unflagged": 0.3657
+   }
+  },
+  "valid": {
+   "돌파 시점: 위험 '높음' 표시": {
+    "n": 11910,
+    "base_failure_rate": 0.5672,
+    "flagged_share": 0.3781,
+    "precision": 0.6376,
+    "recall": 0.425,
+    "specificity": 0.6834,
+    "failure_rate_unflagged": 0.5244
+   },
+   "돌파 시점: 거래량 1.5배 미달": {
+    "n": 11910,
+    "base_failure_rate": 0.5672,
+    "flagged_share": 0.7059,
+    "precision": 0.6059,
+    "recall": 0.7541,
+    "specificity": 0.3573,
+    "failure_rate_unflagged": 0.4742
+   },
+   "돌파 시점: 거래량 1.0배 미만": {
+    "n": 11910,
+    "base_failure_rate": 0.5672,
+    "flagged_share": 0.3633,
+    "precision": 0.6374,
+    "recall": 0.4083,
+    "specificity": 0.6956,
+    "failure_rate_unflagged": 0.5271
+   },
+   "돌파 시점: 긴 윗꼬리": {
+    "n": 11910,
+    "base_failure_rate": 0.5672,
+    "flagged_share": 0.1561,
+    "precision": 0.6111,
+    "recall": 0.1682,
+    "specificity": 0.8597,
+    "failure_rate_unflagged": 0.559
+   },
+   "다음 봉 확인 실패(다음 봉 뒤부터 측정)": {
+    "n": 9556,
+    "base_failure_rate": 0.475,
+    "flagged_share": 0.4229,
+    "precision": 0.589,
+    "recall": 0.5243,
+    "specificity": 0.6689,
+    "failure_rate_unflagged": 0.3915
+   }
+  },
+  "test": {
+   "돌파 시점: 위험 '높음' 표시": {
+    "n": 12092,
+    "base_failure_rate": 0.5537,
+    "flagged_share": 0.3689,
+    "precision": 0.6162,
+    "recall": 0.4106,
+    "specificity": 0.6828,
+    "failure_rate_unflagged": 0.5171
+   },
+   "돌파 시점: 거래량 1.5배 미달": {
+    "n": 12092,
+    "base_failure_rate": 0.5537,
+    "flagged_share": 0.6853,
+    "precision": 0.5967,
+    "recall": 0.7386,
+    "specificity": 0.3808,
+    "failure_rate_unflagged": 0.4599
+   },
+   "돌파 시점: 거래량 1.0배 미만": {
+    "n": 12092,
+    "base_failure_rate": 0.5537,
+    "flagged_share": 0.351,
+    "precision": 0.6162,
+    "recall": 0.3906,
+    "specificity": 0.6982,
+    "failure_rate_unflagged": 0.5199
+   },
+   "돌파 시점: 긴 윗꼬리": {
+    "n": 12092,
+    "base_failure_rate": 0.5537,
+    "flagged_share": 0.1658,
+    "precision": 0.594,
+    "recall": 0.1779,
+    "specificity": 0.8492,
+    "failure_rate_unflagged": 0.5457
+   },
+   "다음 봉 확인 실패(다음 봉 뒤부터 측정)": {
+    "n": 9546,
+    "base_failure_rate": 0.4525,
+    "flagged_share": 0.4217,
+    "precision": 0.579,
+    "recall": 0.5396,
+    "specificity": 0.6757,
+    "failure_rate_unflagged": 0.3603
+   }
+  }
+ }
+}

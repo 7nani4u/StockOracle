@@ -104,7 +104,7 @@
 ## 10. 실행 방법
 
 ```powershell
-python -m pytest -q
+python -m pytest tests -q
 ```
 
 ```powershell
