@@ -2942,5 +2942,538 @@
     "failure_rate_unflagged": 0.3603
    }
   }
+ },
+ "vs_existing": {
+  "exit": "손절=신호 종가−2ATR, 목표=진입+2ATR, 20봉(진입 시점만 비교)",
+  "tickers": 348,
+  "results": {
+   "신규 돌파 매수": {
+    "dev": {
+     "trades": 1298,
+     "avg_net_pct": -0.0,
+     "win_rate": 0.5308,
+     "profit_factor": 1.0,
+     "excess_h10": {
+      "n": 2711,
+      "mean_pct": -0.215,
+      "t": -1.41,
+      "p": 0.15822,
+      "up_rate": 0.4589
+     }
+    },
+    "valid": {
+     "trades": 792,
+     "avg_net_pct": -0.602,
+     "win_rate": 0.4684,
+     "profit_factor": 0.824,
+     "excess_h10": {
+      "n": 1499,
+      "mean_pct": -0.174,
+      "t": -0.71,
+      "p": 0.48033,
+      "up_rate": 0.4663
+     }
+    },
+    "test": {
+     "trades": 761,
+     "avg_net_pct": -0.554,
+     "win_rate": 0.4915,
+     "profit_factor": 0.851,
+     "excess_h10": {
+      "n": 1424,
+      "mean_pct": -0.193,
+      "t": -0.52,
+      "p": 0.60331,
+      "up_rate": 0.4445
+     }
+    }
+   },
+   "기존 HybridTurtle AUTO_YES": {
+    "dev": {
+     "trades": 6614,
+     "avg_net_pct": -0.065,
+     "win_rate": 0.5254,
+     "profit_factor": 0.974,
+     "excess_h10": {
+      "n": 10412,
+      "mean_pct": -0.101,
+      "t": -1.31,
+      "p": 0.18962,
+      "up_rate": 0.4762
+     }
+    },
+    "valid": {
+     "trades": 3983,
+     "avg_net_pct": -0.273,
+     "win_rate": 0.5087,
+     "profit_factor": 0.912,
+     "excess_h10": {
+      "n": 5885,
+      "mean_pct": 0.004,
+      "t": 0.02,
+      "p": 0.98552,
+      "up_rate": 0.4833
+     }
+    },
+    "test": {
+     "trades": 4522,
+     "avg_net_pct": -0.114,
+     "win_rate": 0.5153,
+     "profit_factor": 0.964,
+     "excess_h10": {
+      "n": 6740,
+      "mean_pct": 0.149,
+      "t": 0.75,
+      "p": 0.45587,
+      "up_rate": 0.4723
+     }
+    }
+   },
+   "무작위 시점": {
+    "dev": {
+     "trades": 7038,
+     "avg_net_pct": 0.177,
+     "win_rate": 0.5303,
+     "profit_factor": 1.063,
+     "excess_h10": {
+      "n": 8149,
+      "mean_pct": -0.077,
+      "t": -1.35,
+      "p": 0.17736,
+      "up_rate": 0.4673
+     }
+    },
+    "valid": {
+     "trades": 5527,
+     "avg_net_pct": -0.534,
+     "win_rate": 0.4919,
+     "profit_factor": 0.864,
+     "excess_h10": {
+      "n": 6419,
+      "mean_pct": 0.125,
+      "t": 0.65,
+      "p": 0.51351,
+      "up_rate": 0.4907
+     }
+    },
+    "test": {
+     "trades": 6697,
+     "avg_net_pct": -0.092,
+     "win_rate": 0.5172,
+     "profit_factor": 0.975,
+     "excess_h10": {
+      "n": 8313,
+      "mean_pct": 0.226,
+      "t": 1.06,
+      "p": 0.28981,
+      "up_rate": 0.4705
+     }
+    }
+   },
+   "기존 박스 실행 플랜 매수": {
+    "dev": {
+     "trades": 2235,
+     "avg_net_pct": 0.531,
+     "win_rate": 0.5503,
+     "profit_factor": 1.203,
+     "excess_h10": {
+      "n": 2526,
+      "mean_pct": 0.089,
+      "t": 0.51,
+      "p": 0.60865,
+      "up_rate": 0.4699
+     }
+    },
+    "valid": {
+     "trades": 1567,
+     "avg_net_pct": -0.161,
+     "win_rate": 0.4971,
+     "profit_factor": 0.958,
+     "excess_h10": {
+      "n": 1801,
+      "mean_pct": -0.02,
+      "t": -0.09,
+      "p": 0.93097,
+      "up_rate": 0.4775
+     }
+    },
+    "test": {
+     "trades": 1701,
+     "avg_net_pct": -0.13,
+     "win_rate": 0.5121,
+     "profit_factor": 0.967,
+     "excess_h10": {
+      "n": 2032,
+      "mean_pct": 0.038,
+      "t": 0.16,
+      "p": 0.87255,
+      "up_rate": 0.4547
+     }
+    }
+   },
+   "기존 VCP PASS": {
+    "dev": {
+     "trades": 301,
+     "avg_net_pct": 1.275,
+     "win_rate": 0.5581,
+     "profit_factor": 1.361,
+     "excess_h10": {
+      "n": 291,
+      "mean_pct": 0.377,
+      "t": 0.63,
+      "p": 0.5255,
+      "up_rate": 0.4467
+     }
+    },
+    "valid": {
+     "trades": 309,
+     "avg_net_pct": -0.467,
+     "win_rate": 0.5113,
+     "profit_factor": 0.909,
+     "excess_h10": {
+      "n": 312,
+      "mean_pct": 0.528,
+      "t": 0.69,
+      "p": 0.49126,
+      "up_rate": 0.5064
+     }
+    },
+    "test": {
+     "trades": 347,
+     "avg_net_pct": -0.812,
+     "win_rate": 0.4697,
+     "profit_factor": 0.842,
+     "excess_h10": {
+      "n": 352,
+      "mean_pct": -0.224,
+      "t": -0.31,
+      "p": 0.75992,
+      "up_rate": 0.4261
+     }
+    }
+   },
+   "기존 모멘텀 지속 PASS": {
+    "dev": {
+     "trades": 231,
+     "avg_net_pct": 0.352,
+     "win_rate": 0.5671,
+     "profit_factor": 1.039,
+     "excess_h10": {
+      "n": 188,
+      "mean_pct": 0.809,
+      "t": 0.63,
+      "p": 0.52988,
+      "up_rate": 0.4947
+     }
+    },
+    "valid": {
+     "trades": 188,
+     "avg_net_pct": -0.601,
+     "win_rate": 0.4574,
+     "profit_factor": 0.929,
+     "excess_h10": {
+      "n": 187,
+      "mean_pct": 1.3,
+      "t": 0.75,
+      "p": 0.45145,
+      "up_rate": 0.4652
+     }
+    },
+    "test": {
+     "trades": 306,
+     "avg_net_pct": 0.116,
+     "win_rate": 0.5098,
+     "profit_factor": 1.016,
+     "excess_h10": {
+      "n": 328,
+      "mean_pct": 1.89,
+      "t": 1.35,
+      "p": 0.17612,
+      "up_rate": 0.503
+     }
+    }
+   }
+  }
+ },
+ "walk_forward": {
+  "sensitivity": {
+   "rv1.0_t2_atr": {
+    "dev": {
+     "trades": 2881,
+     "avg_net_pct": 0.078,
+     "win_rate": 0.3676
+    },
+    "valid": {
+     "trades": 1964,
+     "avg_net_pct": -0.133,
+     "win_rate": 0.3396
+    },
+    "test": {
+     "trades": 1894,
+     "avg_net_pct": -0.138,
+     "win_rate": 0.3379
+    }
+   },
+   "rv1.0_t2_fixed": {
+    "dev": {
+     "trades": 2840,
+     "avg_net_pct": -0.007,
+     "win_rate": 0.3662
+    },
+    "valid": {
+     "trades": 1761,
+     "avg_net_pct": -0.27,
+     "win_rate": 0.3345
+    },
+    "test": {
+     "trades": 1636,
+     "avg_net_pct": -0.208,
+     "win_rate": 0.3282
+    }
+   },
+   "rv1.0_t3_atr": {
+    "dev": {
+     "trades": 2231,
+     "avg_net_pct": 0.184,
+     "win_rate": 0.372
+    },
+    "valid": {
+     "trades": 1476,
+     "avg_net_pct": -0.142,
+     "win_rate": 0.3408
+    },
+    "test": {
+     "trades": 1423,
+     "avg_net_pct": -0.127,
+     "win_rate": 0.3275
+    }
+   },
+   "rv1.0_t3_fixed": {
+    "dev": {
+     "trades": 2215,
+     "avg_net_pct": 0.075,
+     "win_rate": 0.3675
+    },
+    "valid": {
+     "trades": 1342,
+     "avg_net_pct": -0.219,
+     "win_rate": 0.3368
+    },
+    "test": {
+     "trades": 1231,
+     "avg_net_pct": -0.263,
+     "win_rate": 0.3258
+    }
+   },
+   "rv1.5_t2_atr": {
+    "dev": {
+     "trades": 1256,
+     "avg_net_pct": 0.023,
+     "win_rate": 0.3607
+    },
+    "valid": {
+     "trades": 823,
+     "avg_net_pct": -0.019,
+     "win_rate": 0.3293
+    },
+    "test": {
+     "trades": 829,
+     "avg_net_pct": -0.061,
+     "win_rate": 0.3197
+    }
+   },
+   "rv1.5_t2_fixed": {
+    "dev": {
+     "trades": 1197,
+     "avg_net_pct": -0.053,
+     "win_rate": 0.3567
+    },
+    "valid": {
+     "trades": 711,
+     "avg_net_pct": -0.402,
+     "win_rate": 0.308
+    },
+    "test": {
+     "trades": 643,
+     "avg_net_pct": -0.199,
+     "win_rate": 0.3064
+    }
+   },
+   "rv1.5_t3_atr": {
+    "dev": {
+     "trades": 1012,
+     "avg_net_pct": 0.176,
+     "win_rate": 0.3725
+    },
+    "valid": {
+     "trades": 607,
+     "avg_net_pct": -0.252,
+     "win_rate": 0.3328
+    },
+    "test": {
+     "trades": 615,
+     "avg_net_pct": -0.243,
+     "win_rate": 0.2992
+    }
+   },
+   "rv1.5_t3_fixed": {
+    "dev": {
+     "trades": 969,
+     "avg_net_pct": 0.017,
+     "win_rate": 0.3612
+    },
+    "valid": {
+     "trades": 534,
+     "avg_net_pct": -0.487,
+     "win_rate": 0.3146
+    },
+    "test": {
+     "trades": 488,
+     "avg_net_pct": -0.311,
+     "win_rate": 0.2971
+    }
+   },
+   "rv2.0_t2_atr": {
+    "dev": {
+     "trades": 630,
+     "avg_net_pct": 0.037,
+     "win_rate": 0.3397
+    },
+    "valid": {
+     "trades": 414,
+     "avg_net_pct": 0.09,
+     "win_rate": 0.343
+    },
+    "test": {
+     "trades": 433,
+     "avg_net_pct": 0.1,
+     "win_rate": 0.3256
+    }
+   },
+   "rv2.0_t2_fixed": {
+    "dev": {
+     "trades": 574,
+     "avg_net_pct": -0.179,
+     "win_rate": 0.331
+    },
+    "valid": {
+     "trades": 339,
+     "avg_net_pct": -0.406,
+     "win_rate": 0.3068
+    },
+    "test": {
+     "trades": 314,
+     "avg_net_pct": 0.17,
+     "win_rate": 0.3185
+    }
+   },
+   "rv2.0_t3_atr": {
+    "dev": {
+     "trades": 511,
+     "avg_net_pct": 0.483,
+     "win_rate": 0.3757
+    },
+    "valid": {
+     "trades": 298,
+     "avg_net_pct": -0.164,
+     "win_rate": 0.3423
+    },
+    "test": {
+     "trades": 317,
+     "avg_net_pct": -0.317,
+     "win_rate": 0.2808
+    }
+   },
+   "rv2.0_t3_fixed": {
+    "dev": {
+     "trades": 474,
+     "avg_net_pct": 0.246,
+     "win_rate": 0.3629
+    },
+    "valid": {
+     "trades": 246,
+     "avg_net_pct": -0.813,
+     "win_rate": 0.2967
+    },
+    "test": {
+     "trades": 242,
+     "avg_net_pct": -0.176,
+     "win_rate": 0.2851
+    }
+   }
+  },
+  "by_year": {
+   "2018": {
+    "config": "rv2.0_t3_fixed",
+    "past_avg_net_pct": 0.379,
+    "oos_trades": 84,
+    "oos_avg_net_pct": -1.224,
+    "default_avg_net_pct": -1.0
+   },
+   "2019": {
+    "config": "rv2.0_t3_fixed",
+    "past_avg_net_pct": -0.032,
+    "oos_trades": 108,
+    "oos_avg_net_pct": 0.004,
+    "default_avg_net_pct": 0.049
+   },
+   "2020": {
+    "config": "rv1.0_t3_fixed",
+    "past_avg_net_pct": -0.204,
+    "oos_trades": 362,
+    "oos_avg_net_pct": 0.358,
+    "default_avg_net_pct": 0.138
+   },
+   "2021": {
+    "config": "rv2.0_t3_atr",
+    "past_avg_net_pct": 1.396,
+    "oos_trades": 88,
+    "oos_avg_net_pct": -0.537,
+    "default_avg_net_pct": -0.428
+   },
+   "2022": {
+    "config": "rv2.0_t3_atr",
+    "past_avg_net_pct": 1.417,
+    "oos_trades": 87,
+    "oos_avg_net_pct": -0.727,
+    "default_avg_net_pct": -0.599
+   },
+   "2023": {
+    "config": "rv1.5_t2_atr",
+    "past_avg_net_pct": -0.35,
+    "oos_trades": 334,
+    "oos_avg_net_pct": 0.466,
+    "default_avg_net_pct": -0.245
+   },
+   "2024": {
+    "config": "rv2.0_t2_atr",
+    "past_avg_net_pct": 0.302,
+    "oos_trades": 164,
+    "oos_avg_net_pct": -0.002,
+    "default_avg_net_pct": 0.151
+   },
+   "2025": {
+    "config": "rv1.5_t2_atr",
+    "past_avg_net_pct": 0.499,
+    "oos_trades": 306,
+    "oos_avg_net_pct": 0.113,
+    "default_avg_net_pct": -0.028
+   },
+   "2026": {
+    "config": "rv1.5_t2_atr",
+    "past_avg_net_pct": 0.316,
+    "oos_trades": 244,
+    "oos_avg_net_pct": -0.965,
+    "default_avg_net_pct": -0.882
+   }
+  },
+  "oos_selected": {
+   "trades": 1777,
+   "avg_net_pct": -0.073
+  },
+  "oos_default": {
+   "trades": 2029,
+   "avg_net_pct": -0.285
+  }
  }
 }
