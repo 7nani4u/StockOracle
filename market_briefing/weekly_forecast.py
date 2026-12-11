@@ -32,6 +32,8 @@ import tempfile
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any, Callable
 
 import numpy as np
@@ -251,26 +253,25 @@ def default_fetcher(now: _dt.datetime, force: bool = False) -> dict:
     minutes = now.hour * 60 + now.minute
     gl_ttl = 300.0 if 4 * 60 + 30 <= minutes <= 9 * 60 else 900.0
     bundle: dict[str, Any] = {"kr": {}, "globals": {}, "quotes": {}, "errors": [], "stale": []}
-    for code in INDEXES:
-        data, note, stale = ix.fetch_kr_index_daily(code, count=3000, ttl=kr_ttl, force=force)
-        bundle["kr"][code] = data
-        if note:
-            bundle["errors"].append(note)
-        if stale:
-            bundle["stale"].append(code)
-    for key in ix.GLOBAL_SYMBOLS:
-        data, note, stale = ix.fetch_global_daily(key, period="15y", ttl=gl_ttl, force=force)
-        bundle["globals"][key] = data
-        if note:
-            bundle["errors"].append(note)
-        if stale:
-            bundle["stale"].append(key)
-    if phase in ("open", "closed"):
+    # 서로 의존하지 않는 7~9개 시계열을 동시에 받는다(예전: 차례대로 — 합계가 곧 대기 시간).
+    # 모두 끝난 뒤에 계산하므로 모델 입력은 이전과 같다.
+    jobs: dict[tuple[str, str], Any] = {}
+    with ThreadPoolExecutor(max_workers=9, thread_name_prefix="wkf-fetch") as pool:
         for code in INDEXES:
-            data, note, _ = ix.fetch_kr_index_quote(code, ttl=60.0, force=force)
-            bundle["quotes"][code] = data
-            if note:
-                bundle["errors"].append(note)
+            jobs[("kr", code)] = pool.submit(ix.fetch_kr_index_daily, code, count=3000, ttl=kr_ttl, force=force)
+        for key in ix.GLOBAL_SYMBOLS:
+            jobs[("globals", key)] = pool.submit(ix.fetch_global_daily, key, period="15y", ttl=gl_ttl, force=force)
+        if phase in ("open", "closed"):
+            for code in INDEXES:
+                jobs[("quotes", code)] = pool.submit(ix.fetch_kr_index_quote, code, ttl=60.0, force=force)
+    # 제출 순서대로 합쳐 경고·stale 목록의 순서를 유지한다.
+    for (group, key), future in jobs.items():
+        data, note, stale = future.result()
+        bundle[group][key] = data
+        if note:
+            bundle["errors"].append(note)
+        if stale and group != "quotes":
+            bundle["stale"].append(key)
     return bundle
 
 
@@ -781,7 +782,12 @@ def build_weekly_payload(force: bool = False, fetcher: Callable[..., dict] | Non
         force = False      # 짧은 간격 강제 새로고침은 캐시된 수집 결과를 재사용(외부 API 보호)
     if force:
         _LAST_FORCE["at"] = time.monotonic()
+    requested_at = time.monotonic()
     with _BUILD_LOCK:
+        # 락을 기다리는 동안 다른 요청이 새로 만들었으면 그 결과를 쓴다(같은 계산을 줄 서서 반복하지 않는다).
+        if fetcher is None and _PAYLOAD_CACHE["payload"] is not None and _PAYLOAD_CACHE["key"] == cache_key \
+                and _PAYLOAD_CACHE["at"] > requested_at:
+            return copy.deepcopy(_PAYLOAD_CACHE["payload"])
         try:
             payload = _build(now, force, fetcher or default_fetcher)
         except Exception as exc:
@@ -791,6 +797,58 @@ def build_weekly_payload(force: bool = False, fetcher: Callable[..., dict] | Non
         _PAYLOAD_CACHE.update({"at": time.monotonic(), "payload": payload, "key": cache_key})
         _LAST_GOOD_PAYLOAD["payload"] = payload
     return copy.deepcopy(payload)
+
+
+# ── 화면 요청 응답 시간 제한 ──────────────────────────────────────────────
+
+SERVE_WAIT_WITH_PREVIOUS = 4.0   # 오늘 계산해 둔 결과가 있으면 이만큼만 기다리고 먼저 보여준다
+SERVE_WAIT_COLD = 18.0           # 보여줄 결과가 없을 때의 최대 대기(넘으면 '계산 중' 응답)
+_SERVE_LOCK = threading.Lock()
+_SERVE_FUTURES: dict[bool, Any] = {}
+_SERVE_POOL: ThreadPoolExecutor | None = None
+
+
+def _previous_same_day(now: _dt.datetime) -> dict | None:
+    """오늘 날짜로 만든 마지막 정상 결과. 어제 결과는 '오늘' 표시가 어긋나므로 쓰지 않는다."""
+    good = _LAST_GOOD_PAYLOAD.get("payload")
+    if good is None:
+        state, _ = load_state()
+        good = state.get("last_payload")
+    return good if good and good.get("today") == now.date().isoformat() else None
+
+
+def serve_weekly_payload(force: bool = False, now: _dt.datetime | None = None) -> dict:
+    """화면 요청용 — 계산은 build_weekly_payload 그대로 두고 **응답 대기만** 제한한다.
+
+    입력을 줄이거나 빼고 계산하지 않는다(원장의 첫 예측은 나중에 바뀌지 않아야 한다). 계산이 늦으면
+    오늘 만든 이전 결과를 '오래된 데이터'로 돌려주거나, 없으면 pending 을 돌려주고 계산은 계속한다.
+    동시에 들어온 요청은 계산 하나를 함께 기다린다.
+    """
+    global _SERVE_POOL
+    current = (now or now_kst()).astimezone(KST)
+    if not force and _PAYLOAD_CACHE["payload"] is not None and _PAYLOAD_CACHE["key"] == current.date().isoformat() \
+            and time.monotonic() - _PAYLOAD_CACHE["at"] < _payload_ttl(current):
+        return copy.deepcopy(_PAYLOAD_CACHE["payload"])
+    with _SERVE_LOCK:
+        future = _SERVE_FUTURES.get(force)
+        if future is None or future.done():
+            if _SERVE_POOL is None:
+                _SERVE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="wkf-serve")
+            future = _SERVE_FUTURES[force] = _SERVE_POOL.submit(build_weekly_payload, force, None, now)
+    previous = _previous_same_day(current)
+    try:
+        return copy.deepcopy(future.result(
+            timeout=SERVE_WAIT_WITH_PREVIOUS if previous else SERVE_WAIT_COLD))
+    except FutureTimeout:
+        pass
+    refresh = {"next_refresh_seconds": 60, "policy": "계산 중 재확인"}
+    if previous:
+        out = copy.deepcopy(previous)
+        out.update({"data_stale": True, "pending": True, "stale_reason": "새 계산이 진행 중",
+                    "stale_since": previous.get("generated_at"), "refresh": refresh})
+        return out
+    return {"ok": False, "pending": True, "error": "주간 예측을 계산하고 있습니다",
+            "generated_at": current.isoformat(), "refresh": refresh}
 
 
 def _stale_payload(reason: str, now: _dt.datetime) -> dict:

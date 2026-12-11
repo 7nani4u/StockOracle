@@ -18,20 +18,32 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 
-try:
-    from sklearn.metrics import (
-        roc_auc_score, accuracy_score, balanced_accuracy_score,
-        precision_score, recall_score, f1_score, confusion_matrix, classification_report,
-    )
-    _HAS_SKLEARN = True
-except Exception:
-    _HAS_SKLEARN = False
-
 from .ml_features import FEATURE_COLS, walk_forward_splits, chronological_label_frame, purged_training_rows
+
+_HAS_SKLEARN: bool | None = None
+_SKLEARN_METRICS = ("roc_auc_score", "accuracy_score", "balanced_accuracy_score", "precision_score",
+                    "recall_score", "f1_score", "confusion_matrix", "classification_report")
+
+
+def _load_sklearn() -> bool:
+    """scikit-learn 지표는 처음 평가할 때 가져온다.
+
+    market_briefing 패키지가 이 모듈을 함께 불러오므로, 여기서 바로 import 하면 평가를 하지 않는
+    서버의 첫 요청까지 1초 남짓 늦어진다(2026-12-11 측정).
+    """
+    global _HAS_SKLEARN
+    if _HAS_SKLEARN is None:
+        try:
+            from sklearn import metrics
+            globals().update({name: getattr(metrics, name) for name in _SKLEARN_METRICS})
+            _HAS_SKLEARN = True
+        except Exception:
+            _HAS_SKLEARN = False
+    return _HAS_SKLEARN
 
 
 def _safe_auc(y_true, y_proba) -> float:
-    if not _HAS_SKLEARN:
+    if not _load_sklearn():
         return float("nan")
     try:
         if len(set(y_true)) < 2:
@@ -59,7 +71,7 @@ def evaluate_predictions(
         "n": int(len(y_true)),
         "auc": _safe_auc(y_true, y_proba),
     }
-    if not _HAS_SKLEARN:
+    if not _load_sklearn():
         result["note"] = "sklearn not installed - metrics unavailable"
         return result
     try:
@@ -213,7 +225,7 @@ def walk_forward_evaluate(
 
 
 def classification_summary(y_true, y_pred) -> str:
-    if not _HAS_SKLEARN:
+    if not _load_sklearn():
         return "sklearn not available"
     try:
         return classification_report(y_true, y_pred, target_names=["DOWN", "UP"], zero_division=0)

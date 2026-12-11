@@ -20,6 +20,9 @@ from .labels import SECTOR_EMOJI
 _BASE_URL = "https://markets.hankyung.com"
 _INDUSTRY_PAGE = f"{_BASE_URL}/index-info/industry"
 _TIMEOUT = (2.5, 6)
+# 토큰 탐색은 페이지→번들을 차례로 읽는다. 요청마다의 제한만 있으면 합계가 수십 초가 될 수 있어 전체 상한을 둔다.
+_DISCOVERY_BUDGET = 12.0
+_FORCE_MIN_INTERVAL = 20.0
 _TOKEN_TTL = 6 * 60 * 60
 _SUMMARY_TTL = 5 * 60
 _STOCKS_TTL = 5 * 60
@@ -82,6 +85,20 @@ def _extract_public_token(script: str) -> str | None:
     return None
 
 
+def refresh_after_seconds(now: datetime | None = None) -> int:
+    """화면 자동 갱신 간격: 국내 정규장 5분, 그 외 15분(CDN 캐시 정책과 같은 기준)."""
+    current = (now or datetime.now(_KST)).astimezone(_KST)
+    hours = current.hour + current.minute / 60.0
+    return 300 if current.weekday() < 5 and 9.0 <= hours < 15.5 else 900
+
+
+def _bounded_timeout(deadline: float) -> tuple[float, float]:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.5:
+        raise RuntimeError("한국경제 인증 정보 탐색 시간 초과")
+    return (min(_TIMEOUT[0], remaining), min(_TIMEOUT[1], remaining))
+
+
 def _discover_public_token(force: bool = False) -> str:
     global _TOKEN_CACHE
     now = time.monotonic()
@@ -99,7 +116,8 @@ def _discover_public_token(force: bool = False) -> str:
             if not force and _TOKEN_CACHE[0] and _TOKEN_CACHE[1] > now:
                 return _TOKEN_CACHE[0]
 
-        page = _SESSION.get(_INDUSTRY_PAGE, timeout=_TIMEOUT)
+        deadline = time.monotonic() + _DISCOVERY_BUDGET
+        page = _SESSION.get(_INDUSTRY_PAGE, timeout=_bounded_timeout(deadline))
         page.raise_for_status()
         sources = re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', page.text, re.I)
         # 1) manifest 기반: CSP 변경 시 /_nuxt/ 직접 경로 없이도 빌드 매니페스트에서 추적
@@ -117,7 +135,7 @@ def _discover_public_token(force: bool = False) -> str:
         # manifest가 있으면 내부 스크립트 목록을 재귀적으로 수집
         for m_url in manifest_urls:
             try:
-                m_resp = _SESSION.get(m_url, timeout=_TIMEOUT)
+                m_resp = _SESSION.get(m_url, timeout=_bounded_timeout(deadline))
                 m_resp.raise_for_status()
                 # manifest JSON 또는 JS 내 URL 추출
                 extra = re.findall(r'"/_nuxt/[^"]+\.js"', m_resp.text)
@@ -136,7 +154,7 @@ def _discover_public_token(force: bool = False) -> str:
         # Nuxt 공통 번들은 보통 문서 끝쪽에 있으므로 역순으로 확인한다.
         for url in reversed(nuxt_urls):
             try:
-                response = _SESSION.get(url, timeout=_TIMEOUT)
+                response = _SESSION.get(url, timeout=_bounded_timeout(deadline))
                 response.raise_for_status()
                 token = _extract_public_token(response.text)
                 if token:
@@ -191,6 +209,9 @@ def fetch_kospi_industry_summary(force: bool = False) -> dict:
     now = time.monotonic()
     with _LOCK:
         cached, expires = _SUMMARY_CACHE
+        # 수동 새로고침을 연타해도 원본은 20초에 한 번만 호출한다.
+        if force and cached is not None and expires - now > _SUMMARY_TTL - _FORCE_MIN_INTERVAL:
+            force = False
         if not force and cached is not None and expires > now:
             return {**cached, "performance": {"cache_hit": True, "total_ms": 0.0}}
         stale = cached if not force else None
