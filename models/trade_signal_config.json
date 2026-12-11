@@ -1,0 +1,22 @@
+{
+  "_comment": "돌파·이탈 매매 분석 설정. 여기 적은 값만 market_briefing/trade_config.py 의 기본값을 덮어씁니다. 전체 키 목록과 출처는 그 파일을 보세요. 값을 바꾸면 scripts/backtest_trade_signals.py 로 다시 측정하세요.",
+  "defaults": {
+    "ideal_band_pct": 2.0,
+    "max_band_pct": 4.0,
+    "band_mode": "fixed",
+    "rvol_min": 1.5,
+    "min_touches": 2,
+    "buy_score": 60,
+    "strong_buy_score": 80,
+    "weight_trend": 20,
+    "weight_volume": 20,
+    "weight_breakout": 25,
+    "weight_level": 10,
+    "weight_entry": 15,
+    "weight_risk": 10
+  },
+  "markets": {
+    "KRX": {},
+    "US": {}
+  }
+}
