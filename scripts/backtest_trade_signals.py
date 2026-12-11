@@ -202,7 +202,14 @@ def simulate(bars: bs.Bars, atr: np.ndarray, t: int, plan: dict, cfg: TradeConfi
                     hit_t1 = True
             if remaining <= 1e-9:
                 remaining, reason, done = 0.0, "all_targets", True
-        value = (proceeds + remaining * c[j]) / entry
+        if not done and j >= last:
+            if j < start + MAX_HOLD - 1:
+                return {"status": "censored"}
+            proceeds += remaining * c[j] * (1 - slip)
+            remaining, reason, done = 0.0, exit_next or "timeout", True
+        # 비용을 자본에서 차감한 평가액으로 연결한다. 마지막 일간 수익률에서
+        # 단순히 비용을 빼면 복리 경로와 거래 순수익이 일치하지 않는다.
+        value = (proceeds + remaining * c[j]) / entry - COST[market] / 100
         path.append((bars.dates[j], value / previous_value - 1.0))
         previous_value = value
         if done:
@@ -214,15 +221,8 @@ def simulate(bars: bs.Bars, atr: np.ndarray, t: int, plan: dict, cfg: TradeConfi
         peak = max(peak, float(c[j]))
         if peak >= entry + cfg.trail_activate_r * risk:
             stop = max(stop, peak - cfg.trail_atr * float(atr[j]))
-        if j >= last:
-            if j < start + MAX_HOLD - 1:
-                return {"status": "censored"}
-            proceeds += remaining * c[j] * (1 - slip)
-            remaining, reason = 0.0, exit_next or "timeout"
-            break
         j += 1
     net = proceeds / entry - 1.0 - COST[market] / 100
-    path[-1] = (path[-1][0], path[-1][1] - COST[market] / 100)
     return {"status": "filled", "net": float(net), "r": float(net / (risk / entry)) if risk > 0 else None,
             "risk_pct": float(risk / entry * 100), "entry_date": bars.dates[start], "exit_date": bars.dates[j],
             "exit_index": j, "hold": j - start + 1, "reason": reason, "hit_t1": hit_t1, "path": path}
@@ -287,6 +287,8 @@ def service_trades(result: bs.ScanResult, cfg: TradeConfig, market: str, ticker:
             if trade["status"] == "filled":
                 busy[variant] = trade["exit_index"]
                 out[variant].append({**meta, **trade})
+            elif trade["status"] == "censored":
+                busy[variant] = len(bars) - 1
     out["orders"] = dict(out["orders"])
     return out
 
@@ -576,7 +578,7 @@ def portfolio_stats(trades: list, calendar: list, slots: int = 20) -> dict:
         return {}
     returns = np.array([sum(daily[d]) / max(slots, len(daily[d])) if d in daily else 0.0 for d in calendar])
     equity = np.cumprod(1 + returns)
-    peak = np.maximum.accumulate(equity)
+    peak = np.maximum.accumulate(np.r_[1.0, equity])[1:]
     years = len(calendar) / 252
     std = returns.std(ddof=1) if len(returns) > 1 else 0.0
     return {
