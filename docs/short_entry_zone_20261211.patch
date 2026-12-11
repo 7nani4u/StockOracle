@@ -1,0 +1,3274 @@
+diff --git a/.gitignore b/.gitignore
+index 0b205af..044880f 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -12,6 +12,7 @@ datasets/technique_research_cache/
+ datasets/weekly_forecast_cache/
+ datasets/prune_cache/
+ datasets/pattern_study_cache/
++datasets/short_entry_cache/
+ datasets/training_features.parquet
+ datasets/weekly_forecast_state.json*
+ tmp/
+diff --git a/api/index.py b/api/index.py
+index 9a47001..b0ba8da 100644
+--- a/api/index.py
++++ b/api/index.py
+@@ -18015,6 +18015,28 @@ def _scan_last_bar_date(hist) -> str:
+     return stamp.date().isoformat() if hasattr(stamp, "date") else str(stamp)[:10]
+ 
+ 
++def _attach_short_entry(response: Dict, daily: Dict, symbol: str, in_progress: bool,
++                        execution_quality: Dict | None) -> None:
++    """단기 대체 진입 블록을 응답에 붙인다. 어떤 실패도 기존 분석 응답에는 영향을 주지 않는다."""
++    try:
++        from market_briefing.short_entry_data import build_for_response, us_now
++
++        helpers = _load_forecast_helpers()
++        local = us_now()
++        today = local.date()
++        # 공식 휴장 달력은 앱의 캐시된 값을 쓴다(조기 폐장 시각 포함).
++        early_close = ((_build_market_calendar_year("US", today.year).get("early_closes") or {})
++                       .get(today.isoformat()) or {}).get("close") or ""
++        block = build_for_response(
++            response, daily, yf_module=yf, sigma_fn=helpers["blended_daily_sigma"],
++            is_trading_day=lambda day: _is_scheduled_session("US", day), early_close=early_close,
++            in_progress=in_progress, execution_quality=execution_quality, now=local)
++        if block is not None:
++            response["short_entry"] = block
++    except Exception as exc:
++        _log_route_issue(symbol, "short_entry", exc)
++
++
+ def route(path: str, params: Dict) -> Dict:
+     if path == "/api/technique-validation":
+         from market_briefing.technique_prune import pruning_report
+@@ -19303,6 +19325,10 @@ def route(path: str, params: Dict) -> Dict:
+         from market_briefing.box_prediction import apply_box_prediction
+         response = apply_box_prediction(response, _box_source_dd, in_progress=_volume_in_progress)
+         response = apply_prediction_price_contract(response, _price_anchor)
++        # 🎯 단기 대체 진입 구간(미국): 1차 탐색 구간이 4거래일 안에 쓰기 어려울 때만 산출한다. 기존 값은 바꾸지 않고
++        # 'short_entry' 블록만 덧붙인다. 끄려면 STOCKORACLE_SHORT_ENTRY=0.
++        if market == "US":
++            _attach_short_entry(response, _box_source_dd, sym, _volume_in_progress, execution_quality)
+         if str(params.get("lite") or "").lower() in {"1", "true", "yes"}:
+             response = _compact_stock_response(response)
+         else:
+@@ -21189,6 +21215,21 @@ input::placeholder{color:#484f58}
+ .buy-card.recommended{background:#0d2d1a;border-color:#1a4730}
+ .buy-card.conservative{background:#0a1f3a;border-color:#15356b}
+ .buy-bands-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px}
++/* 🎯 단기 최적 매수 구간 · 대체 진입 전략 */
++.buy-card.se-card{background:#0a1f3a;border-color:#15356b;min-width:0}
++.se-status{font-size:11px;font-weight:900;border:1px solid;border-radius:999px;padding:2px 10px;white-space:nowrap}
++.se-price{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
++.se-price>div{background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:8px 10px;min-width:0}
++.se-price-label{display:block;font-size:10px;color:#8b949e;margin-bottom:3px}
++.se-price-value{font-size:15px;font-weight:800;overflow-wrap:anywhere}
++.se-price-sub{display:block;font-size:9.5px;color:#8b949e;margin-top:2px}
++.se-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
++.se-block{margin-top:9px}
++.se-block-title{font-size:11px;font-weight:800;color:#cdd9e5;margin-bottom:3px}
++.se-none{font-size:12px;color:#cdd9e5;line-height:1.6;margin:8px 0;word-break:keep-all}
++.se-foot{font-size:9px;color:#6e7681;line-height:1.6;margin-top:9px;padding-top:7px;border-top:1px solid #21262d;overflow-wrap:anywhere}
++@media(max-width:900px){.se-price{grid-template-columns:repeat(2,minmax(0,1fr))}.se-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
++@media(max-width:480px){.se-grid{grid-template-columns:1fr}.se-price>div:first-child,.se-price>div:last-child{grid-column:1/-1}}
+ @media(max-width:900px){.buy-bands-row{grid-template-columns:repeat(2,1fr)}}
+ @media(max-width:600px){.buy-bands-row{grid-template-columns:1fr}}
+ .buy-band-card{background:#0d1117;border-radius:8px;padding:10px 12px;box-sizing:border-box;min-width:0;overflow:hidden}
+@@ -21263,16 +21304,8 @@ input::placeholder{color:#484f58}
+ .bxp-q{font-size:11px;font-weight:800;color:#e6edf3;margin-bottom:4px}
+ .bxp-a{font-size:11px;color:#cdd9e5;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere}
+ .bxp-warn{font-size:10px;color:#d29922;margin-top:8px;line-height:1.55}
+-.bxp-details{margin-top:10px;border-top:1px solid #21262d;padding-top:8px}
+-.bxp-details summary{cursor:pointer;font-size:11px;color:#58a6ff;font-weight:700}
+-.bxp-details ul{font-size:10px;color:#8b949e;line-height:1.55;margin:6px 0;padding-left:16px}
+-.bxp-note,.bxp-alt{font-size:10px;color:#8b949e;line-height:1.55;margin:6px 0}
+-.bxp-alt b,.bxp-note b{color:#cdd9e5}
+-.bxp-boxes{width:100%;border-collapse:collapse;font-size:10px;margin:6px 0}
+-.bxp-boxes th,.bxp-boxes td{padding:3px 5px;border-bottom:1px solid #21262d;text-align:left;color:#cdd9e5;white-space:nowrap}
+-.bxp-boxes th{color:#6e7681;font-weight:600}
+ @media(max-width:900px){.bxp-table{grid-template-columns:1fr}.bxp-qa-grid{grid-template-columns:1fr}}
+-@media(max-width:480px){.bxp-row{grid-template-columns:88px minmax(0,1fr)}.bxp-boxes{display:block;overflow-x:auto}.bxp-headline{font-size:13px}}
++@media(max-width:480px){.bxp-row{grid-template-columns:88px minmax(0,1fr)}.bxp-headline{font-size:13px}}
+ @media(max-width:480px){
+   .box-tactics{padding:10px 10px}
+   .box-tactics-chips{grid-template-columns:repeat(2,minmax(0,1fr))}
+@@ -25508,33 +25541,9 @@ function renderPredictionSections(d, isKrx) {
+     </section>`;
+   }
+ 
+-  const fc = p.forecast || null;
+-  // ── 파동 방향·적중률 (스크린샷-2 계약) : 어떤 종목에서도 항상 표시 ──
+-  const wave = (fc && fc.wave) || p.wave_analysis || null;
+-  const waveHtml = (() => {
+-    if (!wave) return '';
+-    const wKey = wave.direction_key || 'neutral';
+-    const wColor = wKey === 'up' ? '#3fb950' : wKey === 'down' ? '#f85149' : '#d29922';
+-    const wLabel = _escPrediction(wave.label || wave.direction || '중립');
+-    const wReason = _escPrediction(wave.reason || wave.note || '');
+-    const hasRate = _isFiniteNumber(wave.hit_rate_pct);
+-    const wRate = hasRate ? `${Number(wave.hit_rate_pct).toFixed(1)}% (${Number(wave.hits || 0)}/${Number(wave.total || 0)})` : `표본 부족 (${Number(wave.total || 0)}건)`;
+-    const wBasis = `앞 ${Number(wave.forward_bars || 10)}봉·${Number(wave.threshold_pct != null ? wave.threshold_pct : 1)}% 기준 · N자·역N자 신호의 과거 방향 실현률`;
+-    return `<div id="prediction-wave-summary" data-direction="${_escPrediction(wKey)}" style="background:#0d1117;border:1px solid #30363d;border-radius:10px;padding:12px;margin-bottom:12px">
+-      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;align-items:center">
+-        <div style="font-size:12px;font-weight:800;color:#cdd9e5">🌊 파동 분석 · 매수 판단 보조</div>
+-        <span style="font-size:10px;color:#8b949e">방향 신뢰도와 목표가 신뢰도와 분리 산정</span>
+-      </div>
+-      <div class="prediction-status-grid" style="margin-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))">
+-        <div class="prediction-status-card"><div class="prediction-status-label">예측 방향</div><div class="prediction-status-value" style="color:${wColor}">${wLabel}</div><div class="prediction-status-detail">${wReason}</div></div>
+-        <div class="prediction-status-card"><div class="prediction-status-label">파동 적중률</div><div class="prediction-status-value" style="color:${hasRate ? wColor : '#8b949e'}">${_escPrediction(wRate)}</div><div class="prediction-status-detail">${_escPrediction(wBasis)}</div></div>
+-      </div>
+-      <div style="font-size:10px;color:#6e7681;margin-top:6px">과거 적중률은 미래 수익 보장이 아니라 구조·변동성 참고치입니다. 진입은 지지·거래량 확인과 함께 판단하세요.</div>
+-    </div>`;
+-  })();
+-  // 가격 앵커·시세 출처·데이터 품질·경고는 API 응답과 예측 계산에는 유지하되,
++  // 가격 앵커·시세 출처·데이터 품질·경고·파동 분석(wave_analysis)은 API 응답과 예측 계산에는 유지하되,
+   // 예측 탭에는 노출하지 않는다. 사용자가 보는 화면은 판단과 조건부 예측만 제공한다.
+-  overviewEl.innerHTML = `<div class="prediction-stack">${decisionHtml}${waveHtml}${stagesHtml}</div>`;
++  overviewEl.innerHTML = `<div class="prediction-stack">${decisionHtml}${stagesHtml}</div>`;
+ 
+   // ── ③/④ 조건부 시나리오: 시간축 명확화 + 중복 제거 ──
+   const horizonNote = _escPrediction(p.scenario_note || '');
+@@ -25649,7 +25658,7 @@ function renderForecast(d, isKrx) {
+       };
+       const _fbAgg = bp.aggressive && Array.isArray(bp.aggressive.range) ? bp.aggressive.range : (bp.aggressive_bands && bp.aggressive_bands[0] && bp.aggressive_bands[0].range);
+       const _fbRec = bp.recommended && Array.isArray(bp.recommended.range) ? bp.recommended.range : (bp.recommended_bands && bp.recommended_bands[0] && bp.recommended_bands[0].range);
+-      bpEl.innerHTML = `<div class="prediction-mini-list">박스권 상태: ${_escPrediction(horizontalStates[box.state] || box.state)} · 품질 점수 ${(box.confidence * 100).toFixed(0)}점 (승률 아님)<br>${_escPrediction(trendSummary)}${trend.scale_conflict ? ' · 큰 하락 박스와 충돌: 본 진입 대기' : ''}<br>${(box.evidence || []).map(_escPrediction).join(' · ')}</div><div class="buy-price-grid">${card(box.entries.exploration, '⚡ 1차 탐색 구간 · 소액 테스트', 'aggressive', _fbAgg)}${card(box.entries.main, '📍 2차 매수 구간 · 본 진입', 'recommended', _fbRec)}</div>`;
++      bpEl.innerHTML = `<div class="prediction-mini-list">박스권 상태: ${_escPrediction(horizontalStates[box.state] || box.state)} · 품질 점수 ${(box.confidence * 100).toFixed(0)}점 (승률 아님)<br>${_escPrediction(trendSummary)}${trend.scale_conflict ? ' · 큰 하락 박스와 충돌: 본 진입 대기' : ''}<br>${(box.evidence || []).map(_escPrediction).join(' · ')}</div><div class="buy-price-grid">${card(box.entries.exploration, '⚡ 1차 탐색 구간 · 소액 테스트', 'aggressive', _fbAgg)}${renderShortEntryCard(d, isKrx)}${card(box.entries.main, '📍 2차 매수 구간 · 본 진입', 'recommended', _fbRec)}</div>`;
+       if (entryGuideEl) entryGuideEl.innerHTML = '<b>진입 원칙:</b> 1차는 지지 영역 소액 탐색, 2차는 확정 일봉의 지지 반등 또는 박스 상승 전환 후 재시험 확인을 통한 본 진입입니다. 현재 시세 이격과 종합 위험 판단을 함께 확인합니다.';
+       if (buyRiskNotesEl) buyRiskNotesEl.innerHTML = '';
+     } else {
+@@ -26102,7 +26111,7 @@ function renderForecast(d, isKrx) {
+             ${aggBandsInner}
+           </div>`;
+ 
+-      const entryBandsHtml = `${aggBandsHtml}${recBandsHtml}`;
++      const entryBandsHtml = `${aggBandsHtml}${renderShortEntryCard(d, isKrx)}${recBandsHtml}`;
+       // ── 영상 OlMBqW3FBes: 박스 실행 플랜(중간선 자석·압력·속도·50:50 청산) ──
+       bpEl.innerHTML = stratBanner + sharedEntryHtml + `<div class="buy-price-grid">${entryBandsHtml}</div>`;
+       if (buyRiskNotesEl) {
+@@ -26335,13 +26344,106 @@ function renderForecast(d, isKrx) {
+   }
+ }
+ 
++// 🎯 단기 최적 매수 구간 · 대체 진입 전략(미국) — 데이터: d.short_entry (market_briefing/short_entry.py)
++// 1차 탐색 구간이 1~4거래일 안에 유효하면 서버가 active=false 를 주고 여기서는 아무것도 그리지 않는다.
++function renderShortEntryCard(d, isKrx) {
++  const s = d && d.short_entry;
++  if (isKrx || !s || !s.active) return '';
++  const esc = v => _escPrediction(v == null ? '' : String(v));
++  const px = x => _isFiniteNumber(x) ? fmt(x, isKrx) : '—';
++  const num = (x, digits) => _isFiniteNumber(x) ? Number(x).toFixed(digits) : '—';
++  const tone = ({ conditional: '#d29922', wait: '#f0883e' })[s.status] || '#8b949e';
++  const gradeColor = g => ({ '높음': '#3fb950', '보통': '#d29922', '낮음': '#f0883e' })[g] || '#8b949e';
++  const cell = (label, value, details, color) => `<div class="prediction-status-card"><div class="prediction-status-label">${label}</div><div class="prediction-status-value"${color ? ` style="color:${color}"` : ''}>${value}</div>${(details || []).filter(Boolean).map(t => `<div class="prediction-status-detail">${t}</div>`).join('')}</div>`;
++  const lines = (items, color) => (items || []).filter(Boolean).map(t => `<div class="buy-band-detail"${color ? ` style="color:${color}"` : ''}>• ${esc(t)}</div>`).join('');
++  const block = (title, body) => body ? `<div class="se-block"><div class="se-block-title">${title}</div>${body}</div>` : '';
++  const flow = s.flow || {};
++  const vol = s.volume || {};
++  const session = s.session || {};
++  const hasZone = Array.isArray(s.range) && s.range.length === 2;
++
++  const flowCell = cell('매수·매도 수급', esc(flow.label || '산출 불가'), [
++    _isFiniteNumber(flow.tick_imbalance_pct) ? `최근 ${esc(flow.tick_count)}체결 순매수 비중 ${Number(flow.tick_imbalance_pct) > 0 ? '+' : ''}${num(flow.tick_imbalance_pct, 0)}%` : '',
++    _isFiniteNumber(flow.book_ratio) ? `호가 잔량(체결 아님) 매수÷매도 ${num(flow.book_ratio, 2)}배 · ${esc(flow.book_note)}` : '호가 잔량 미확보',
++    esc(flow.estimate_trend || ''),
++    flow.measured ? `${esc(flow.source)} · ${esc(flow.as_of || '')}${flow.session && flow.session !== 'regular' ? ' · 정규장 아닌 체결' : ''}${flow.stale ? ' · 지연' : ''}` : '실측 체결이 아닌 추정치',
++  ], flow.label && flow.label.indexOf('매수') === 0 ? '#3fb950' : flow.label && flow.label.indexOf('매도') === 0 ? '#f85149' : '');
++  const strength = _isFiniteNumber(flow.strength_pct) ? flow.strength_pct : flow.recent_strength_pct;
++  const strengthCell = cell('체결강도', _isFiniteNumber(strength) ? `${num(strength, 1)}%` : '산출 불가', [
++    _isFiniteNumber(flow.strength_pct) ? `${esc(flow.strength_note || '')} (100% 초과 = 매수 체결 우위)` : '',
++    _isFiniteNumber(flow.recent_strength_pct) ? `최근 ${esc(flow.tick_count)}체결 ${num(flow.recent_strength_pct, 0)}% = 매수 주도÷매도 주도` : esc(flow.recent_note || ''),
++    _isFiniteNumber(flow.recent_strength_pct) ? esc(flow.recent_note || '') : '',
++    _isFiniteNumber(strength) ? '' : '체결 구분 데이터 없음 — 만들어 넣지 않습니다',
++  ]);
++  const volumeCell = cell('거래량 상태', esc(vol.label || '산출 불가'), [
++    _isFiniteNumber(vol.ratio) ? `${num(vol.ratio, 2)}배 · ${esc(vol.basis)}` : '',
++    _isFiniteNumber(vol.up_down_ratio) ? `20일 상승일÷하락일 거래량 ${num(vol.up_down_ratio, 2)}배` : '',
++    _isFiniteNumber(vol.avg_dollar_volume) ? `20일 평균 거래대금 $${(Number(vol.avg_dollar_volume) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 1 })}M` : '',
++  ]);
++
++  let main = '';
++  if (hasZone) {
++    const days = Array.isArray(s.expected_days) && s.expected_days.length === 2 ? s.expected_days : null;
++    const daysText = !days ? '산출 불가' : days[0] === days[1] ? `${esc(days[0])}거래일` : `${esc(days[0])}~${esc(days[1])}거래일`;
++    const reach = s.reach || {};
++    const rebound = s.rebound || {};
++    const conf = s.confidence || {};
++    const target = s.target || {};
++    main = `<div class="se-price">
++        <div><span class="se-price-label">매수 가격 범위</span><span class="se-price-value" style="color:${tone}">${fmtRange(s.range[0], s.range[1], isKrx).replace('~', '~<wbr>')}</span></div>
++        <div><span class="se-price-label">중심 매수 참고 가격</span><span class="se-price-value">${px(s.center)}</span></div>
++        <div><span class="se-price-label">가격 범위 폭</span><span class="se-price-value">${num(s.width_pct, 2)}%</span><span class="se-price-sub">이 종목 상한 ${num(s.max_width_pct, 2)}%</span></div>
++        <div><span class="se-price-label">현재가</span><span class="se-price-value">${px(s.price)}</span></div>
++      </div>
++      <div class="se-grid">
++        ${cell('예상 기간', daysText, ['닿는 경우의 예상 시점(미국 거래일)'])}
++        ${cell('가격 도달 가능성', esc(reach.grade || '산출 불가'), [esc(reach.history || ''), esc(reach.basis || '')], gradeColor(reach.grade))}
++        ${cell('반등 가능성', esc(rebound.grade || '산출 불가'), [esc(rebound.basis || '')], gradeColor(rebound.grade))}
++        ${cell('예측 신뢰도', esc(conf.grade || '산출 불가'), [esc((conf.reasons || []).slice(0, 3).join(' · '))], gradeColor(conf.grade))}
++        ${flowCell}
++        ${strengthCell}
++        ${volumeCell}
++        ${cell('매수 판단 상태', esc(s.status_label || '—'), [esc(session.label ? `${session.label} · ${session.as_of || ''}` : '')], tone)}
++        ${cell('무효화 가격', px(s.invalidation), [`이 가격 아래면 이 구간은 취소`, _isFiniteNumber(target.price) ? `첫 저항 ${px(target.price)}(${esc(target.basis || '')})${_isFiniteNumber(s.reward_risk) ? ` · 손익비 ${num(s.reward_risk, 1)}:1(비용 ${num(s.cost_pct, 2)}% 반영)` : ''}` : ''], '#f85149')}
++      </div>`;
++  } else {
++    main = `<div class="se-none">${esc(s.summary || '')}</div>
++      ${s.status === 'unavailable' ? '' : `<div class="se-grid">${flowCell}${strengthCell}${volumeCell}</div>`}`;
++  }
++
++  const refined = s.refined_from;
++  const evidence = hasZone ? [
++    s.summary,
++    ...(s.evidence || []),
++    refined ? `주변 지지 근거가 ${fmt(refined.low, isKrx)}~${fmt(refined.high, isKrx)}(폭 ${num(refined.width_pct, 2)}%)로 넓어, 그 안의 세부 구간 중 근거와 도달 가능성이 가장 큰 연속 구간을 골랐습니다.` : '',
++    (flow.zone || {}).note,
++  ] : (s.no_zone_reasons || []);
++  const sources = (s.data_sources || []).map(x => `${esc(x.name)}: ${esc(x.source)} (${esc(x.as_of)}${x.session ? ' · ' + esc(x.session) : ''})`).join(' / ');
++  return `<div class="buy-card se-card" id="short-entry-card" data-status="${esc(s.status || '')}" style="padding:12px 14px">
++    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;gap:4px">
++      <div class="buy-label" style="margin-bottom:0;font-size:13px">🎯 단기 최적 매수 구간 · 대체 진입 전략</div>
++      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
++        <span style="font-size:10px;color:#8b949e">목표 1~${esc(s.horizon_sessions || 4)}거래일</span>
++        <span class="se-status" style="color:${tone};border-color:${tone}66;background:${tone}1a">${esc(s.status_label || '산출 불가')}</span>
++      </div>
++    </div>
++    ${block('표시 이유', lines(((s.trigger || {}).reasons || []).map(r => r.text)))}
++    ${main}
++    ${block('대기 사유', lines(s.wait_reasons, '#f0883e'))}
++    ${block(hasZone ? '핵심 판단 근거' : '구간을 만들지 않은 이유', lines(evidence))}
++    ${hasZone ? block('진입 조건', lines(s.conditions)) + block('취소 조건', lines(s.cancel)) + block('조건부 시나리오 대조', lines(s.scenario_check)) : ''}
++    ${block('주의', lines(s.cautions, '#d29922'))}
++    <div class="se-foot">${sources ? `${sources}<br>` : ''}${(s.data_gaps || []).length ? `미확보·미반영: ${(s.data_gaps || []).map(esc).join(' · ')}<br>` : ''}판단 보조용이며 체결·반등·수익을 보장하지 않습니다.</div>
++  </div>`;
++}
++
+ function renderBoxExecutionPlan(d, isKrx) {
+   const ep = d.box_range && d.box_range.execution_plan;
+   if (ep && ep.verdict) return renderBoxDecisionPlan(d, ep, isKrx);
+   return '';  // execution_plan 이 없는 응답에는 예전 중간선 자석·압력·속도 카드를 그리지 않는다
+ }
+ 
+-// 🧭 박스 실행 플랜 — 결론(판단·가격·대기·손절·취소)을 먼저, 근거는 접어서 보여준다.
++// 🧭 박스 실행 플랜 — 결론(판단·가격·대기·손절·취소)만 보여준다. 계산 근거는 API 응답에 남긴다.
+ // 데이터: box_range.execution_plan (market_briefing/box_plan.py, 영상 NOIOQP-7PPM 박스 계단 규칙)
+ function renderBoxDecisionPlan(d, ep, isKrx) {
+   const esc = v => _escPrediction(v == null ? '' : String(v));
+@@ -26411,32 +26513,21 @@ function renderBoxDecisionPlan(d, ep, isKrx) {
+   const warnings = (ep.warnings || []).map(w => `<div>⚠ ${esc(w)}</div>`).join('');
+   const qa = [['💡 지금 무엇을 해야 하나?', ep.action], ['⏳ 언제 매수할 수 있나?', ep.when], ['⚠️ 언제 계획을 취소하나?', ep.cancel]]
+     .filter(x => x[1]).map(x => `<div class="bxp-qa"><div class="bxp-q">${x[0]}</div><div class="bxp-a">${esc(x[1])}</div></div>`).join('');
+-  const seq = (d.box_range && d.box_range.box_sequence) || {};
+-  const relName = { up: '위로(상승)', down: '아래로(하락)', sideways: '겹침(횡보)', first: '시작' };
+-  const boxRows = (seq.boxes || []).slice(-5).map(b => `<tr><td>${esc(b.start_date || '-')} ~ ${esc(b.exit_date || b.end_date || '진행 중')}</td><td>${fmtRange(b.bottom, b.top, isKrx)}</td><td>${esc(relName[b.relation] || b.relation || '-')}</td><td>${b.exit === 'up' ? '상단 돌파' : b.exit === 'down' ? '하단 이탈' : '진행 중'}</td></tr>`).join('');
+-  const alt = ep.alternative || null;
+-  const altHtml = alt ? `<div class="bxp-alt"><b>대안 — ${esc(alt.label || '')}</b>: ${esc(alt.note || '')}${alt.stop && _isFiniteNumber(alt.stop.price) ? ` · 손절 ${px(alt.stop.price)}` : ''}${(alt.targets || []).length ? ` · 목표 ${(alt.targets || []).map(t => px(t.price)).join(' → ')}` : ''}${_isFiniteNumber(alt.rr) ? ` · 손익비 ${esc(alt.rr)}:1` : ''}</div>` : '';
+-  const big = ep.big_box || {};
+-  const src = (ep.sources || {}).video || {};
++  // 제목 옆 판단 배지와 같은 말을 반복하지 않도록 머리글의 '판단 — ' 접두어는 뗀다(단계명은 '대기 기준' 행에만).
++  const headline = String(v.headline || '');
++  const labelPrefix = `${v.label || ''} — `;
++  const headlineText = v.label && headline.startsWith(labelPrefix) ? headline.slice(labelPrefix.length) : headline;
+   return `<div class="box-tactics bxp" style="border-color:${tone}66">
+     <div class="bxp-head">
+       <div class="box-tactics-title">🧭 박스 실행 플랜</div>
+       <span class="bxp-verdict" style="color:${tone};background:${tone}1a;border-color:${tone}66">${esc(v.icon || '')} ${esc(v.label || '산출 불가')}</span>
+-      ${st.label ? `<span class="bxp-chip">${esc(st.label)}</span>` : ''}
+       ${sg.key && sg.key !== 'none' ? `<span class="bxp-chip">${esc(sg.label)}</span>` : ''}
+     </div>
+-    <div class="bxp-headline" style="border-left:3px solid ${tone}">${esc(v.headline || '')}</div>
++    ${headlineText ? `<div class="bxp-headline" style="border-left:3px solid ${tone}">${esc(headlineText)}</div>` : ''}
+     <div class="bxp-table"><div class="bxp-col">${left.join('')}</div><div class="bxp-col">${right.join('')}</div></div>
+     ${checks ? `<div class="bxp-checks">${checks}</div>` : ''}
+     <div class="bxp-qa-grid">${qa}</div>
+     ${warnings ? `<div class="bxp-warn">${warnings}</div>` : ''}
+-    <details class="bxp-details"><summary>계산 근거·세부 분석 보기</summary>
+-      ${(ep.evidence || []).length ? `<ul>${(ep.evidence || []).map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+-      ${big.label ? `<div class="bxp-note">${esc(big.label)}${big.note ? ' — ' + esc(big.note) : ''}</div>` : ''}
+-      ${altHtml}
+-      ${boxRows ? `<table class="bxp-boxes"><thead><tr><th>박스 기간</th><th>하단~상단</th><th>직전 대비</th><th>결과</th></tr></thead><tbody>${boxRows}</tbody></table>` : ''}
+-      <div class="bxp-note"><b>영상에서 확인한 원칙</b> (${esc(src.reviewed_on || '')} · ${esc(src.method || '')})<ul>${(src.stated || []).map(s => `<li>${esc(s)}</li>`).join('')}</ul>영상에 없는 것: ${esc((src.not_stated || []).join(' · '))}<br>보완 규칙: ${esc(((ep.sources || {}).supplements || []).join(' / '))}</div>
+-    </details>
+     <div class="box-tactics-foot">일봉 규칙 기반 판단이며 수익·도달을 보장하지 않습니다. 가격은 호가 단위로 맞춘 값이고 손익비는 수수료·세금 전입니다. 매 거래일 종가 마감 후 다시 계산됩니다.</div>
+   </div>`;
+ }
+diff --git a/market_briefing/short_entry.py b/market_briefing/short_entry.py
+new file mode 100644
+index 0000000..74056a9
+--- /dev/null
++++ b/market_briefing/short_entry.py
+@@ -0,0 +1,1109 @@
++"""🎯 단기 최적 매수 구간 · 대체 진입 전략 (미국 주식) — 순수 계산 모듈.
++
++「⚡ 1차 탐색 구간」의 예상 기간이 4거래일을 넘거나 단기 진입 가격·시점을 못 정할 때만 켜진다.
++네트워크 호출이 없다. 데이터 수집은 ``short_entry_data``, 연결·화면은 ``api/index.py``,
++과거 검증은 ``scripts/backtest_short_entry.py`` (결과: ``docs/short_entry_zone_20261211.md``).
++
++정직성 원칙
++  · 가격 도달 가능성 = 앱이 이미 검증해 쓰는 무추세 변동성 터치 모델(``forecast_model.touch_probability``).
++  · 지지 근거는 '계열' 단위(가격 구조·거래량 집중대·VWAP·이동평균·기존 분석 가격)로 한 번씩만 센다.
++    SMA·EMA·볼린저처럼 서로 종속인 지표를 여러 번 더해 근거가 많아 보이지 않게 한다. 앱이 이미 계산한 매수 단계·
++    지지 구간·시나리오 지지·피보나치·피벗은 같은 가격 자료에서 나온 값이라 한 계열이고, 다른 계열 가격의
++    복사본(같은 값)이면 아예 세지 않는다.
++  · 체결강도·호가 잔량은 과거 이력이 없어 검증할 수 없다 → 점수 가중에 넣지 않고 표시·대기 사유에만 쓴다.
++  · 과거 검증에서 이 구간 선택은 같은 깊이의 임의 가격과 반등률이 같았다. 그래서 신뢰도는 '낮음',
++    반등 가능성은 '산출 불가'(전체 비율만 안내)다. 쓸모는 단기에 닿을 만한 좁은 가격과 무효화 조건에 있다.
++  · 근거가 모자라면 가격을 만들지 않고 '유효 매수 구간 미확인' 을 돌려준다.
++"""
++
++from __future__ import annotations
++
++import json
++import math
++import os
++from dataclasses import asdict, dataclass, fields, replace
++from typing import Any, Dict, Iterable, List, Optional, Sequence
++
++from .forecast_model import touch_probability, touch_time_window
++
++VERSION = "short_entry_v1"
++TITLE = "🎯 단기 최적 매수 구간 · 대체 진입 전략"
++
++STATUS_LABELS = {
++    "conditional": "조건부 진입 검토",
++    "wait": "매수 대기",
++    "no_zone": "유효 매수 구간 미확인",
++    "unavailable": "산출 불가",
++}
++
++
++@dataclass(frozen=True)
++class ShortEntryConfig:
++    """매개변수·가중치. ``STOCKORACLE_SHORT_ENTRY_CONFIG`` (JSON) 로 항목별로 덮어쓴다."""
++
++    # ── 활성화 조건 ────────────────────────────────────────────────────
++    horizon_sessions: int = 4            # 목표 기간(미국 거래일)
++    low_reach_pct: float = 35.0          # 1차 기준 단계의 4거래일 도달 확률이 이보다 낮으면 '단기 도달 가능성 낮음'
++    # ── 후보 생성 ──────────────────────────────────────────────────────
++    swing_wing: int = 3                  # 스윙 고저점 판정 좌우 봉 수
++    swing_lookback: int = 60             # 일봉
++    profile_sessions: int = 20           # 가격대별 거래량에 쓰는 거래일 수(1시간봉)
++    profile_bin_atr: float = 0.10        # 가격대 폭(ATR 배수)
++    hvn_ratio: float = 1.30              # 평균 대비 거래량 집중
++    lvn_ratio: float = 0.50              # 평균 대비 거래량 공백
++    level_pad_atr: float = 0.05          # 구간 경계 근접 허용
++    # ── 범위 폭 제한 (7.2) — 폭(%) = (상한-하한)/중심×100 ───────────────
++    width_atr_k: float = 0.30            # ATR% 대비 최대 폭
++    width_hourly_k: float = 1.0          # 1시간봉 고저폭 중앙값 대비 최대 폭
++    width_min_pct: float = 0.20
++    width_max_pct: float = 2.50
++    width_spread_mult: float = 2.0       # 스프레드의 몇 배 아래로는 좁히지 않는다
++    width_min_ticks: int = 4
++    # ── 후보 선택 ──────────────────────────────────────────────────────
++    min_families: int = 2                # 서로 다른 지지 근거 계열 최소 수
++    scenario_sideways_support: int = 0   # 1 이면 '횡보 시나리오 하단'도 지지 근거로 센다(변동성 폭 값이라 기본 제외)
++    min_reach_pct: float = 25.0          # 중심가의 H거래일 도달 확률 하한
++    reach_power: float = 1.0             # 선택 점수 = 근거 점수 × 도달확률^p
++    volume_node_weight: float = 1.0      # 매물대 밀도(평균 초과분, 최대 1) 가중
++    family_weight_swing: float = 1.0
++    family_weight_volume: float = 1.0
++    family_weight_vwap: float = 1.0
++    family_weight_average: float = 1.0
++    family_weight_plan: float = 1.0
++    duplicate_tolerance_pct: float = 0.03  # '기존 분석 가격'이 다른 계열 가격과 이 안이면 복사본으로 본다
++    # ── 무효화·목표·반등 정의 ─────────────────────────────────────────
++    stop_atr: float = 0.50               # 무효화 = 구간 하단 − k×ATR
++    target_min_atr: float = 0.50         # 목표(첫 저항)는 중심가보다 최소 이만큼 위
++    min_rr: float = 1.0                  # (목표까지−비용)/(무효화까지+비용)
++    round_trip_cost_pct: float = 0.10    # 왕복 수수료·슬리피지(%). 실측 스프레드가 더 크면 스프레드를 쓴다
++    # ── 대기(위험) 판정 ───────────────────────────────────────────────
++    vix_stress: float = 30.0
++    vix_jump_pct: float = 25.0
++    index_drop_pct: float = -2.0
++    max_spread_pct: float = 0.50
++    min_dollar_volume: float = 2_000_000.0
++    # ── 수급 표시 기준 (검증 불가 — 가중이 아니라 라벨·대기 사유) ──────
++    strength_buy: float = 110.0
++    strength_sell: float = 90.0
++    book_buy_ratio: float = 1.2
++    min_tick_volume: float = 100.0
++    # ── 등급 ──────────────────────────────────────────────────────────
++    reach_high_pct: float = 60.0
++    reach_mid_pct: float = 35.0
++
++    def family_weights(self) -> Dict[str, float]:
++        return {name: getattr(self, f"family_weight_{name}")
++                for name in ("swing", "volume", "vwap", "average", "plan")}
++
++
++FAMILY_LABELS = {"swing": "가격 구조(저점·박스)", "volume": "거래량 집중대", "vwap": "VWAP",
++                 "average": "이동평균·밴드", "plan": "기존 분석 가격(매수 단계·시나리오·피보나치)"}
++
++# 과거 검증(scripts/backtest_short_entry.py, docs/short_entry_zone_20261211.md)의 요약 문장. 설정을 바꾸면 검증을
++# 다시 돌려 문장과 문서를 함께 고친다. 수치는 docs/backtests/short_entry_backtest_20261211.json 의 splits.all.
++REBOUND_EVIDENCE: Optional[Dict[str, Any]] = {
++    "basis": "과거 검증(미국 98종목, 2024-02~2026-11): 체결된 경우의 약 47%만 무효화보다 +0.5 ATR 반등이 먼저였습니다. "
++             "같은 깊이의 임의 가격(48%)과 차이가 없어 종목별 등급은 만들지 않습니다."}
++REACH_EVIDENCE: Optional[Dict[str, Any]] = {"grades": {
++    "높음": "과거 검증에서 이 등급은 4거래일 안에 약 77% 닿았습니다",
++    "보통": "과거 검증에서 이 등급은 4거래일 안에 약 45% 닿았습니다",
++    "낮음": "과거 검증에서 이 등급은 4거래일 안에 약 23% 닿았습니다"}}
++
++
++def load_config(env: Optional[Dict[str, str]] = None) -> ShortEntryConfig:
++    """환경변수의 JSON 덮어쓰기를 적용한 설정. 알 수 없는 키·타입 오류는 무시한다."""
++    config = ShortEntryConfig()
++    raw = (env if env is not None else os.environ).get("STOCKORACLE_SHORT_ENTRY_CONFIG")
++    if not raw:
++        return config
++    try:
++        data = json.loads(raw)
++    except (TypeError, ValueError):
++        return config
++    if not isinstance(data, dict):
++        return config
++    updates: Dict[str, Any] = {}
++    for field in fields(ShortEntryConfig):
++        if field.name not in data:
++            continue
++        number = _finite(data[field.name])
++        if number is None:
++            continue
++        updates[field.name] = int(number) if isinstance(getattr(config, field.name), int) else number
++    return replace(config, **updates)
++
++
++def enabled(env: Optional[Dict[str, str]] = None) -> bool:
++    return str((env if env is not None else os.environ).get("STOCKORACLE_SHORT_ENTRY", "1")) != "0"
++
++
++# ── 기본 도구 ──────────────────────────────────────────────────────────
++
++def _finite(value: Any) -> Optional[float]:
++    try:
++        number = float(value)
++    except (TypeError, ValueError, OverflowError):
++        return None
++    return number if math.isfinite(number) else None
++
++
++def _positive(value: Any) -> Optional[float]:
++    number = _finite(value)
++    return number if number is not None and number > 0 else None
++
++
++def tick_size(price: float) -> float:
++    """미국 주식 최소 호가 단위(SEC Rule 612): $1 이상 1센트, 미만 0.01센트."""
++    return 0.01 if price >= 1.0 else 0.0001
++
++
++def round_to_tick(price: float, mode: str = "nearest") -> float:
++    tick = tick_size(price)
++    units = price / tick
++    if mode == "floor":
++        units = math.floor(units + 1e-6)
++    elif mode == "ceil":
++        units = math.ceil(units - 1e-6)
++    else:
++        units = math.floor(units + 0.5)
++    return round(units * tick, 4)
++
++
++def _median(values: Sequence[float]) -> Optional[float]:
++    ordered = sorted(v for v in values if v is not None and math.isfinite(v))
++    if not ordered:
++        return None
++    middle = len(ordered) // 2
++    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2.0
++
++
++def _mean(values: Sequence[float]) -> Optional[float]:
++    clean = [v for v in values if v is not None and math.isfinite(v)]
++    return sum(clean) / len(clean) if clean else None
++
++
++def clean_daily(daily: Dict[str, Sequence[Any]]) -> Dict[str, list]:
++    """OHLC 가 모두 유효한 일봉만 남긴다. 거래량 결측·음수는 None."""
++    out: Dict[str, list] = {key: [] for key in ("Date", "Open", "High", "Low", "Close", "Volume")}
++    dates = list((daily or {}).get("Date") or [])
++    columns = {key: list((daily or {}).get(key) or []) for key in ("Open", "High", "Low", "Close", "Volume")}
++    for index, date in enumerate(dates):
++        row = {key: _positive(columns[key][index]) if index < len(columns[key]) else None
++               for key in ("Open", "High", "Low", "Close")}
++        if any(value is None for value in row.values()) or row["High"] < row["Low"]:
++            continue
++        volume = _finite(columns["Volume"][index]) if index < len(columns["Volume"]) else None
++        out["Date"].append(str(date)[:10])
++        for key in ("Open", "High", "Low", "Close"):
++            out[key].append(row[key])
++        out["Volume"].append(volume if volume is not None and volume >= 0 else None)
++    return out
++
++
++def clean_bars(bars: Iterable[Dict[str, Any]] | None) -> List[Dict[str, Any]]:
++    """장중 봉 {d, o, h, l, c, v} 중 값이 정상인 것만."""
++    result: List[Dict[str, Any]] = []
++    for bar in bars or []:
++        high, low, close = _positive(bar.get("h")), _positive(bar.get("l")), _positive(bar.get("c"))
++        volume = _finite(bar.get("v"))
++        if high is None or low is None or close is None or high < low or volume is None or volume < 0:
++            continue
++        result.append({"d": str(bar.get("d") or "")[:10], "o": _positive(bar.get("o")) or close,
++                       "h": high, "l": low, "c": close, "v": volume})
++    return result
++
++
++# ── 기존 분석 결과에서 필요한 부분만 추출 ───────────────────────────────
++
++def snapshot_from_response(response: Dict[str, Any]) -> Dict[str, Any]:
++    """/api/stock 응답에서 이 모듈이 읽는 값만 뽑는다. 서비스와 과거 검증이 같은 함수를 쓴다."""
++    response = response or {}
++    buy = response.get("buy_price") or {}
++    outlook = response.get("prediction_outlook") or {}
++    plan = ((response.get("box_range") or {}).get("execution_plan") or {})
++    bands = [{"band": band.get("band"),
++              "steps": [{key: step.get(key) for key in ("label", "price", "price_range", "days_min", "days_max")}
++                        for step in band.get("steps") or []]}
++             for band in buy.get("aggressive_bands") or [] if isinstance(band, dict)]
++    fib = buy.get("fib") if isinstance(buy.get("fib"), dict) else {}
++    box = plan.get("box") if isinstance(plan.get("box"), dict) else {}
++    pivots = response.get("pivot_points") if isinstance(response.get("pivot_points"), dict) else {}
++    return {
++        "buy_price": {
++            "aggressive_bands": bands,
++            "strategy_rec": {key: (buy.get("strategy_rec") or {}).get(key) for key in ("priority_band", "action_key")},
++            "support_zone": buy.get("support_zone"),
++            "fib": {key: fib.get(key) for key in ("f382", "f500", "f618")},
++        },
++        "pivot_points": {key: pivots.get(key) for key in ("S1", "S2")},
++        "scenarios": [{key: item.get(key) for key in ("key", "price_range", "probability", "expected_days", "checks")}
++                      for item in outlook.get("scenarios") or [] if isinstance(item, dict)],
++        "box": {key: box.get(key) for key in ("bottom", "mid", "top")},
++        "strategy_action": (buy.get("strategy_rec") or {}).get("action_key"),
++        "decision_key": (outlook.get("decision") or {}).get("key"),
++        "wave_direction": (outlook.get("wave_analysis") or {}).get("direction"),
++    }
++
++
++# ── 활성화 조건 ────────────────────────────────────────────────────────
++
++def evaluate_trigger(buy_price: Optional[Dict[str, Any]], price: float, sigma: Optional[float],
++                     config: ShortEntryConfig) -> Dict[str, Any]:
++    """1차 탐색 구간이 1~H거래일 목적에 맞는지 **내부 계산값**(단계의 days_min/max)으로 판정한다.
++
++    기준 단계는 화면에서 '우선 확인' 으로 표시되는 밴드의 1단계(가장 얕은 가격)다. 우선 밴드가 없으면 밴드 A.
++    가장 얕은 단계조차 H거래일 안에 닿기 어려우면 그 구간은 단기 매수에 쓸 수 없다.
++    """
++    horizon = config.horizon_sessions
++    buy_price = buy_price or {}
++    bands = [band for band in (buy_price.get("aggressive_bands") or []) if isinstance(band, dict)]
++    priority = (buy_price.get("strategy_rec") or {}).get("priority_band")
++    band = next((b for b in bands if b.get("band") == priority), None) or next(
++        (b for b in bands if b.get("band") == "A"), None) or (bands[0] if bands else None)
++    steps = list((band or {}).get("steps") or [])
++    step = steps[0] if steps else {}
++    price_range = step.get("price_range") if isinstance(step.get("price_range"), (list, tuple)) else None
++    if not price_range or len(price_range) != 2 or any(_positive(v) is None for v in price_range):
++        price_range = None
++    days_min, days_max = _finite(step.get("days_min")), _finite(step.get("days_max"))
++    reach = None
++    if price_range and sigma and price > 0:
++        upper = float(max(price_range))
++        probability = 1.0 if upper >= price else touch_probability(price, upper, sigma, horizon)
++        reach = None if probability is None else round(probability * 100.0, 1)
++    reasons: List[Dict[str, str]] = []
++    if price_range is None:
++        reasons.append({"key": "no_price", "text": "1차 탐색 구간의 유효한 매수 가격이 없습니다."})
++    elif days_min is None or days_max is None:
++        reasons.append({"key": "period_missing", "text": "1차 탐색 구간의 예상 기간이 산출되지 않았습니다."})
++    elif days_max > horizon:
++        reasons.append({"key": "period_over",
++                        "text": f"1차 탐색 구간 예상 기간 {int(days_min)}~{int(days_max)}거래일 — "
++                                f"상한이 {horizon}거래일을 넘습니다."})
++    if reach is not None and reach < config.low_reach_pct:
++        reasons.append({"key": "low_reach",
++                        "text": f"1차 구간은 {horizon}거래일 안에 닿을 가능성이 낮습니다(변동성 모델 기준)."})
++    return {
++        "active": bool(reasons),
++        "reasons": reasons,
++        "reference": {
++            "band": (band or {}).get("band"),
++            "range": [float(min(price_range)), float(max(price_range))] if price_range else None,
++            "days_min": None if days_min is None else int(days_min),
++            "days_max": None if days_max is None else int(days_max),
++            "reach_pct": reach,
++        },
++    }
++
++
++# ── 가격 구조 ──────────────────────────────────────────────────────────
++
++def swing_points(highs: Sequence[float], lows: Sequence[float], wing: int, lookback: int) -> tuple[list, list]:
++    """(저점 [(index, price)], 고점 [(index, price)]). 좌우 wing 봉이 모두 확정된 지점만."""
++    size = len(lows)
++    start = max(wing, size - lookback)
++    swing_lows, swing_highs = [], []
++    for i in range(start, size - wing):
++        window_low = lows[i - wing:i + wing + 1]
++        window_high = highs[i - wing:i + wing + 1]
++        if lows[i] == min(window_low) and window_low.index(lows[i]) == wing:
++            swing_lows.append((i, lows[i]))
++        if highs[i] == max(window_high) and window_high.index(highs[i]) == wing:
++            swing_highs.append((i, highs[i]))
++    return swing_lows, swing_highs
++
++
++def _sma(values: Sequence[float], window: int) -> Optional[float]:
++    return sum(values[-window:]) / window if len(values) >= window else None
++
++
++def _ema(values: Sequence[float], span: int) -> Optional[float]:
++    if len(values) < span:
++        return None
++    alpha = 2.0 / (span + 1.0)
++    ema = sum(values[:span]) / span
++    for value in values[span:]:
++        ema += alpha * (value - ema)
++    return ema
++
++
++def _bollinger_lower(values: Sequence[float], window: int = 20, width: float = 2.0) -> Optional[float]:
++    if len(values) < window:
++        return None
++    tail = values[-window:]
++    mean = sum(tail) / window
++    return mean - width * math.sqrt(sum((v - mean) ** 2 for v in tail) / window)
++
++
++def volume_profile(bars: Sequence[Dict[str, Any]], bin_size: float,
++                   hvn_ratio: float = 1.3, lvn_ratio: float = 0.5) -> Optional[Dict[str, Any]]:
++    """장중 봉 거래량을 각 봉의 고저 범위에 고르게 나눠 가격대별 분포를 만든다(체결가 분포의 근사치)."""
++    bars = [bar for bar in bars if bar["v"] > 0]
++    if len(bars) < 10 or bin_size <= 0:
++        return None
++    floor = math.floor(min(bar["l"] for bar in bars) / bin_size) * bin_size
++    top = max(bar["h"] for bar in bars)
++    count = max(1, min(2000, int(math.ceil((top - floor) / bin_size)) + 1))
++    bins = [0.0] * count
++    for bar in bars:
++        first = max(0, min(count - 1, int((bar["l"] - floor) / bin_size)))
++        last = max(first, min(count - 1, int((bar["h"] - floor) / bin_size)))
++        span = bar["h"] - bar["l"]
++        if span <= 0 or first == last:
++            bins[first] += bar["v"]
++            continue
++        for i in range(first, last + 1):
++            overlap = min(bar["h"], floor + (i + 1) * bin_size) - max(bar["l"], floor + i * bin_size)
++            if overlap > 0:
++                bins[i] += bar["v"] * overlap / span
++    total = sum(bins)
++    occupied = [v for v in bins if v > 0]
++    if total <= 0 or not occupied:
++        return None
++    mean = total / len(occupied)
++
++    def mid(i: int) -> float:
++        return floor + (i + 0.5) * bin_size
++
++    smooth = [(bins[max(0, i - 1)] + bins[i] + bins[min(count - 1, i + 1)]) / 3.0 for i in range(count)]
++    poc_index = max(range(count), key=lambda i: smooth[i])
++    hvn = [mid(i) for i in range(1, count - 1)
++           if smooth[i] >= hvn_ratio * mean and smooth[i] >= smooth[i - 1] and smooth[i] >= smooth[i + 1]]
++    lvn = [mid(i) for i in range(1, count - 1)
++           if smooth[i] <= lvn_ratio * mean and smooth[i] <= smooth[i - 1] and smooth[i] <= smooth[i + 1]]
++    # 70% 가치 구간: POC 에서 거래량이 큰 쪽으로 넓힌다.
++    low_i = high_i = poc_index
++    covered = bins[poc_index]
++    while covered < 0.70 * total and (low_i > 0 or high_i < count - 1):
++        below = bins[low_i - 1] if low_i > 0 else -1.0
++        above = bins[high_i + 1] if high_i < count - 1 else -1.0
++        if above >= below:
++            high_i += 1
++            covered += bins[high_i]
++        else:
++            low_i -= 1
++            covered += bins[low_i]
++    return {"floor": floor, "bin_size": bin_size, "bins": bins, "total": total, "mean_bin": mean,
++            "poc": mid(poc_index), "hvn": hvn, "lvn": lvn,
++            "value_area_low": floor + low_i * bin_size, "value_area_high": floor + (high_i + 1) * bin_size}
++
++
++def profile_density(profile: Optional[Dict[str, Any]], low: float, high: float) -> Optional[float]:
++    """구간의 단위 가격당 거래량 ÷ 분포 평균. 1.0 이면 평균, 1 초과면 거래가 몰린 가격대."""
++    if not profile or high <= low:
++        return None
++    floor, size, bins = profile["floor"], profile["bin_size"], profile["bins"]
++    volume = 0.0
++    first = max(0, int((low - floor) / size))
++    last = min(len(bins) - 1, int((high - floor) / size))
++    for i in range(first, last + 1):
++        overlap = min(high, floor + (i + 1) * size) - max(low, floor + i * size)
++        if overlap > 0:
++            volume += bins[i] * overlap / size
++    return (volume / ((high - low) / size)) / profile["mean_bin"]
++
++
++def anchored_vwap(bars: Sequence[Dict[str, Any]], anchor_date: str = "") -> Optional[float]:
++    """anchor_date(포함) 이후 장중 봉의 VWAP(대표가 (H+L+C)/3 × 거래량)."""
++    used = [bar for bar in bars if bar["v"] > 0 and (not anchor_date or bar["d"] >= anchor_date)]
++    volume = sum(bar["v"] for bar in used)
++    if volume <= 0:
++        return None
++    return sum((bar["h"] + bar["l"] + bar["c"]) / 3.0 * bar["v"] for bar in used) / volume
++
++
++def collect_levels(snapshot: Dict[str, Any], daily: Dict[str, list], bars: Sequence[Dict[str, Any]],
++                   price: float, atr: float, config: ShortEntryConfig) -> Dict[str, Any]:
++    """지지 후보(계열·라벨 포함)와 위쪽 저항, 가격대별 거래량을 한 번에 만든다."""
++    supports: List[Dict[str, Any]] = []
++    resistances: List[Dict[str, Any]] = []
++    ceiling = price + config.level_pad_atr * atr
++
++    def support(value: Any, family: str, label: str) -> None:
++        number = _positive(value)
++        if number is not None and number <= ceiling:
++            supports.append({"price": number, "family": family, "label": label})
++
++    def resistance(value: Any, label: str) -> None:
++        number = _positive(value)
++        if number is not None and number > price:
++            resistances.append({"price": number, "label": label})
++
++    closes, highs, lows, dates = daily["Close"], daily["High"], daily["Low"], daily["Date"]
++    swing_lows, swing_highs = swing_points(highs, lows, config.swing_wing, config.swing_lookback)
++    for index, value in swing_lows:
++        support(value, "swing", f"스윙 저점({dates[index][5:]})")
++    for index, value in swing_highs:
++        resistance(value, f"스윙 고점({dates[index][5:]})")
++        support(value, "swing", f"돌파한 이전 고점({dates[index][5:]})")
++    if lows:
++        support(lows[-1], "swing", "직전 거래일 저점")
++        support(min(lows[-5:]), "swing", "5일 저점")
++        support(min(lows[-20:]), "swing", "20일 저점")
++        resistance(highs[-1], "직전 거래일 고점")
++        resistance(max(highs[-20:]), "20일 고점")
++    for window in (20, 50):
++        value = _sma(closes, window)
++        support(value, "average", f"SMA{window}")
++        resistance(value, f"SMA{window}")
++    for span in (10, 20):
++        value = _ema(closes, span)
++        support(value, "average", f"EMA{span}")
++    support(_bollinger_lower(closes), "average", "볼린저 하단")
++
++    box = snapshot.get("box") or {}
++    support(box.get("bottom"), "swing", "박스 하단")
++    resistance(box.get("mid"), "박스 중간")
++    resistance(box.get("top"), "박스 상단")
++    support(box.get("top"), "swing", "돌파한 박스 상단")
++
++    sessions = sorted({bar["d"] for bar in bars if bar["d"]})
++    window_dates = set(sessions[-config.profile_sessions:])
++    recent_bars = [bar for bar in bars if bar["d"] in window_dates]
++    profile = volume_profile(recent_bars, max(config.profile_bin_atr * atr, tick_size(price)),
++                             config.hvn_ratio, config.lvn_ratio)
++    if profile:
++        support(profile["poc"], "volume", "최대 거래 가격(POC)")
++        resistance(profile["poc"], "POC")
++        for value in profile["hvn"]:
++            support(value, "volume", "거래 집중대(HVN)")
++            resistance(value, "거래 집중대(HVN)")
++        support(profile["value_area_low"], "volume", "가치 구간 하단(VAL)")
++        resistance(profile["value_area_high"], "가치 구간 상단(VAH)")
++    vwap_20 = anchored_vwap(recent_bars)
++    support(vwap_20, "vwap", f"{len(window_dates)}일 VWAP")
++    resistance(vwap_20, f"{len(window_dates)}일 VWAP")
++    if swing_lows and bars:
++        index, _ = min(swing_lows, key=lambda item: item[1])
++        support(anchored_vwap(bars, dates[index]), "vwap", f"저점({dates[index][5:]}) 앵커 VWAP")
++    gap_days = [(abs(daily["Open"][i] - closes[i - 1]) / atr, i)
++                for i in range(max(1, len(closes) - config.swing_lookback), len(closes))]
++    big_gap = max(gap_days, default=(0.0, 0))
++    if big_gap[0] >= 1.0 and bars and dates[big_gap[1]] >= min((bar["d"] for bar in bars), default="9"):
++        support(anchored_vwap(bars, dates[big_gap[1]]), "vwap", f"갭({dates[big_gap[1]][5:]}) 앵커 VWAP")
++
++    buy_price = snapshot.get("buy_price") or {}
++    for band in buy_price.get("aggressive_bands") or []:
++        for step in band.get("steps") or []:
++            support(step.get("price"), "plan", f"1차 밴드 {band.get('band')} {step.get('label')}")
++    support(buy_price.get("support_zone"), "plan", "기존 지지 구간")
++    fib = buy_price.get("fib") or {}
++    for key, label in (("f382", "38.2%"), ("f500", "50%"), ("f618", "61.8%")):
++        support(fib.get(key), "plan", f"피보나치 {label}")
++    pivots = snapshot.get("pivot_points") or {}
++    for key in ("S1", "S2"):
++        support(pivots.get(key) if not isinstance(pivots.get(key), dict) else None, "plan", f"피벗 {key}")
++
++    for scenario in snapshot.get("scenarios") or []:
++        price_range = scenario.get("price_range") or []
++        if len(price_range) != 2:
++            continue
++        key = scenario.get("key")
++        if key == "sideways":
++            # 횡보 범위의 하단은 지지선이 아니라 ±0.25σ√H 변동성 폭이라 근거 수에 넣지 않는다.
++            if config.scenario_sideways_support:
++                support(price_range[0], "plan", "횡보 시나리오 하단")
++            resistance(price_range[1], "횡보 시나리오 상단")
++        elif key == "downside":
++            support(price_range[1], "plan", "하락 시나리오 주요 지지")
++        elif key == "upside":
++            resistance(price_range[0], "상승 시나리오 목표 하단")
++
++    # 기존 분석 가격이 다른 계열의 값을 그대로 옮긴 것이면 근거를 두 번 세지 않는다.
++    primary = [item for item in supports if item["family"] != "plan"]
++    tolerance = config.duplicate_tolerance_pct / 100.0
++    supports = primary + [
++        item for item in supports if item["family"] == "plan"
++        and not any(abs(item["price"] - other["price"]) <= max(tick_size(price), other["price"] * tolerance)
++                    for other in primary)]
++
++    return {"supports": supports, "resistances": sorted(resistances, key=lambda item: item["price"]),
++            "profile": profile, "profile_sessions": len(window_dates),
++            "vwap_20": vwap_20}
++
++
++def scenario_floor(snapshot: Dict[str, Any]) -> Optional[float]:
++    """기존 하락 시나리오의 '손실 제한' 가격 — 이 아래 구간은 기존 예측의 무효화 영역이라 후보에서 뺀다."""
++    for scenario in snapshot.get("scenarios") or []:
++        if scenario.get("key") != "downside":
++            continue
++        for check in scenario.get("checks") or []:
++            if check.get("label") == "손실 제한":
++                return _positive(check.get("value"))
++    return None
++
++
++# ── 범위 폭·후보 탐색 ──────────────────────────────────────────────────
++
++def width_limit(price: float, atr: float, bars: Sequence[Dict[str, Any]], spread_pct: Optional[float],
++                config: ShortEntryConfig) -> Dict[str, Any]:
++    """종목별 동적 최대 폭(%). ATR·1시간 변동폭으로 상한을, 스프레드·호가 단위로 하한을 정한다."""
++    atr_pct = atr / price * 100.0
++    hourly = _median([(bar["h"] - bar["l"]) / bar["c"] * 100.0 for bar in bars if bar["v"] > 0])
++    cap = config.width_atr_k * atr_pct
++    if hourly:
++        cap = min(cap, config.width_hourly_k * hourly)
++    floor = max(config.width_min_pct, config.width_min_ticks * tick_size(price) / price * 100.0)
++    if spread_pct is not None and spread_pct >= 0:
++        floor = max(floor, config.width_spread_mult * spread_pct)
++    cap = min(cap, config.width_max_pct)
++    return {"cap_pct": round(max(cap, floor), 4), "floor_pct": round(floor, 4), "atr_pct": round(atr_pct, 3),
++            "hourly_range_pct": None if hourly is None else round(hourly, 3)}
++
++
++def _reach(price: float, level: float, sigma: float, horizon: int) -> float:
++    if level >= price:
++        return 1.0
++    probability = touch_probability(price, level, sigma, horizon)
++    return 0.0 if probability is None else probability
++
++
++def _target_for(center: float, atr: float, resistances: Sequence[Dict[str, Any]],
++                config: ShortEntryConfig) -> Dict[str, Any]:
++    threshold = center + config.target_min_atr * atr
++    for item in resistances:
++        if item["price"] >= threshold:
++            return {"price": item["price"], "basis": item["label"]}
++    return {"price": center + 2.0 * config.target_min_atr * atr, "basis": "위쪽 저항 없음 · ATR 기준"}
++
++
++def _evaluate_window(low: float, high: float, *, price: float, atr: float, sigma: float,
++                     levels: Dict[str, Any], floor_price: Optional[float],
++                     config: ShortEntryConfig, cost_pct: float) -> Dict[str, Any]:
++    pad = config.level_pad_atr * atr
++    weights = config.family_weights()
++    # 가중 0 인 계열은 근거 수에도 넣지 않는다(계열 끄기).
++    inside = [item for item in levels["supports"]
++              if weights.get(item["family"], 0) > 0 and low - pad <= item["price"] <= high + pad]
++    families = sorted({item["family"] for item in inside})
++    density = profile_density(levels["profile"], low, high)
++    support_score = sum(weights[name] for name in families)
++    if density is not None:
++        support_score += config.volume_node_weight * max(0.0, min(1.0, density - 1.0))
++    center = (low + high) / 2.0
++    reach = _reach(price, center, sigma, config.horizon_sessions)
++    stop = low - config.stop_atr * atr
++    if floor_price is not None and stop < floor_price < low:
++        stop = floor_price
++    target = _target_for(center, atr, levels["resistances"], config)
++    cost = center * cost_pct / 100.0
++    risk = center - stop
++    rr = (target["price"] - center - cost) / (risk + cost) if risk > 0 else None
++    return {"low": low, "high": high, "center": center, "inside": inside, "families": families,
++            "density": density, "support_score": support_score, "reach": reach,
++            "stop": stop, "target": target, "rr": rr,
++            "score": support_score * (reach ** config.reach_power)}
++
++
++def _passes(window: Dict[str, Any], floor_price: Optional[float], config: ShortEntryConfig) -> Optional[str]:
++    """후보 탈락 사유(없으면 None)."""
++    if len(window["families"]) < config.min_families:
++        return "evidence"
++    if window["reach"] * 100.0 < config.min_reach_pct:
++        return "reach"
++    if floor_price is not None and window["low"] < floor_price:
++        return "below_invalidation"
++    if window["rr"] is None or window["rr"] < config.min_rr:
++        return "reward_risk"
++    return None
++
++
++def search_zone(price: float, atr: float, sigma: float, levels: Dict[str, Any], limit: Dict[str, Any],
++                floor_price: Optional[float], config: ShortEntryConfig,
++                spread_pct: Optional[float] = None) -> Dict[str, Any]:
++    """최대 폭 안의 **연속** 구간을 가격 축에서 훑어 근거×도달가능성이 가장 큰 곳을 고른다.
++
++    지지 후보를 이어 붙인 덩어리가 최대 폭보다 넓어도 양 끝을 잘라내지 않는다. 덩어리 안의 모든 세부 구간을
++    거래량 밀도·근거 계열·도달 가능성으로 다시 평가해 하나를 고르고, 선택한 구간 안의 근거 위치에 맞춰 좁힌다.
++    """
++    ceiling = price + config.level_pad_atr * atr
++    cost_pct = max(config.round_trip_cost_pct, spread_pct or 0.0)
++    supports = sorted(levels["supports"], key=lambda item: item["price"])
++    # 폭(%) = (상한-하한)/중심 이 정확히 cap 이 되는 실제 폭 = cap×상한/(1+cap/2).
++    cap = limit["cap_pct"] / 100.0
++    span = cap / (1.0 + cap / 2.0)
++    tops = set()
++    for item in supports:
++        for offset in (0.0, 0.25, 0.5, 0.75, 1.0):
++            tops.add(min(ceiling, item["price"] * (1.0 + offset * cap)))
++    rejected: Dict[str, int] = {}
++    passing: List[Dict[str, Any]] = []
++    for top in sorted(tops, reverse=True):
++        window = _evaluate_window(top * (1.0 - span), top, price=price, atr=atr, sigma=sigma, levels=levels,
++                                  floor_price=floor_price, config=config, cost_pct=cost_pct)
++        reason = _passes(window, floor_price, config)
++        if reason:
++            rejected[reason] = rejected.get(reason, 0) + 1
++        else:
++            passing.append(window)
++    if not passing:
++        return {"window": None, "rejected": rejected, "alternatives": []}
++    best = max(passing, key=lambda w: (round(w["score"], 6), w["high"]))
++
++    # 근거가 있는 위치로 좁힌다(폭 하한은 지킨다).
++    pad = config.level_pad_atr * atr
++    prices = [item["price"] for item in best["inside"]] or [best["low"], best["high"]]
++    low = max(best["low"], min(prices) - pad)
++    high = min(best["high"], max(prices) + pad)
++    floor_width = (high + low) / 2.0 * limit["floor_pct"] / 100.0
++    if high - low < floor_width:
++        middle = (high + low) / 2.0
++        low, high = middle - floor_width / 2.0, middle + floor_width / 2.0
++    if high > ceiling:
++        low, high = low - (high - ceiling), ceiling
++    tightened = _evaluate_window(low, high, price=price, atr=atr, sigma=sigma, levels=levels,
++                                 floor_price=floor_price, config=config, cost_pct=cost_pct)
++    if _passes(tightened, floor_price, config) is None:
++        best = tightened
++
++    # 선택 구간 주변(±0.25 ATR)의 지지 근거가 최대 폭보다 넓게 흩어져 있었는지 기록(7.3 재분석 설명용).
++    nearby = [item["price"] for item in supports
++              if best["low"] - 0.25 * atr <= item["price"] <= best["high"] + 0.25 * atr]
++    best["refined_from"] = None
++    if nearby:
++        around_low, around_high = min(nearby), max(nearby)
++        around_pct = (around_high - around_low) / ((around_high + around_low) / 2.0) * 100.0
++        if around_pct > limit["cap_pct"] + 1e-9:
++            best["refined_from"] = {"low": around_low, "high": around_high, "width_pct": round(around_pct, 3)}
++
++    alternatives = []
++    for window in sorted(passing, key=lambda w: w["score"], reverse=True):
++        if all(window["high"] < other["low"] or window["low"] > other["high"] for other in [best] + alternatives):
++            alternatives.append(window)
++        if len(alternatives) >= 2:
++            break
++    return {"window": best, "rejected": rejected, "alternatives": alternatives}
++
++
++# ── 수급·거래량 ────────────────────────────────────────────────────────
++
++def estimate_pressure(bars: Sequence[Dict[str, Any]], sessions: int = 1) -> Optional[Dict[str, Any]]:
++    """장중 봉의 종가 위치로 나눈 **추정** 매수·매도 거래량(실제 체결 구분이 아니다)."""
++    dates = sorted({bar["d"] for bar in bars if bar["d"]})
++    if not dates:
++        return None
++    used = set(dates[-sessions:])
++    buy = sell = 0.0
++    for bar in bars:
++        if bar["d"] not in used or bar["v"] <= 0 or bar["h"] <= bar["l"]:
++            continue
++        share = (bar["c"] - bar["l"]) / (bar["h"] - bar["l"])
++        buy += bar["v"] * share
++        sell += bar["v"] * (1.0 - share)
++    if buy + sell <= 0:
++        return None
++    return {"buy_volume": buy, "sell_volume": sell, "delta": buy - sell,
++            "imbalance_pct": round((buy - sell) / (buy + sell) * 100.0, 1), "sessions": len(used),
++            "as_of": dates[-1]}
++
++
++def flow_summary(micro: Optional[Dict[str, Any]], bars: Sequence[Dict[str, Any]],
++                 config: ShortEntryConfig) -> Dict[str, Any]:
++    """체결(주도 체결량·체결강도)과 호가 잔량을 구분해 요약한다. 없으면 추정치라고 밝힌다."""
++    micro = micro or {}
++    estimate = estimate_pressure(bars)
++    out: Dict[str, Any] = {
++        "measured": False, "label": "산출 불가", "strength_pct": None, "strength_note": None,
++        "recent_strength_pct": None, "recent_note": None, "tick_imbalance_pct": None, "tick_count": None,
++        "book_ratio": None, "book_note": None, "source": None, "as_of": micro.get("as_of"),
++        "session": micro.get("session"), "stale": bool(micro.get("stale")), "estimate": estimate,
++    }
++    strength = _positive(micro.get("strength_pct"))
++    buy, sell = _finite(micro.get("tick_buy_volume")), _finite(micro.get("tick_sell_volume"))
++    if buy is not None and sell is not None and buy + sell > 0:
++        out["tick_count"] = int(_finite(micro.get("tick_count")) or 0)
++        out["tick_imbalance_pct"] = round((buy - sell) / (buy + sell) * 100.0, 1)
++        if buy + sell < config.min_tick_volume:
++            out["recent_note"] = "최근 체결 표본이 너무 작아 판정하지 않습니다."
++        elif sell <= 0:
++            out["recent_note"] = "최근 체결에 매도 주도 체결이 없어 체결강도를 계산할 수 없습니다."
++        else:
++            out["recent_strength_pct"] = round(buy / sell * 100.0, 2)
++            out["recent_note"] = micro.get("tick_trend_note")
++    if strength is not None:
++        out["strength_pct"] = round(strength, 2)
++        out["strength_note"] = micro.get("strength_basis") or "공급자 제공 체결강도"
++    judge = out["strength_pct"] if out["strength_pct"] is not None else out["recent_strength_pct"]
++    if judge is not None:
++        out["measured"] = True
++        out["source"] = micro.get("source")
++        out["label"] = ("매수세 우위" if judge >= config.strength_buy
++                        else "매도세 우위" if judge <= config.strength_sell else "중립")
++    elif estimate:
++        imbalance = estimate["imbalance_pct"]
++        side = "매수 우위" if imbalance >= 5 else "매도 우위" if imbalance <= -5 else "중립"
++        out["label"] = f"{side} (분봉 추정)"
++        out["source"] = "1시간봉 종가 위치 추정(실제 체결 구분 아님)"
++        out["as_of"] = estimate["as_of"]
++    book_buy, book_sell = _finite(micro.get("book_buy_quantity")), _finite(micro.get("book_sell_quantity"))
++    if book_buy is not None and book_sell is not None and book_buy > 0 and book_sell > 0:
++        ratio = book_buy / book_sell
++        out["book_ratio"] = round(ratio, 2)
++        out["book_note"] = ("매수 잔량 우위" if ratio >= config.book_buy_ratio
++                            else "매도 잔량 우위" if ratio <= 1.0 / config.book_buy_ratio else "잔량 균형")
++    longer = estimate_pressure(bars, sessions=5)
++    out["estimate_5d"] = longer
++    if estimate and longer and longer["sessions"] >= 3:
++        change = estimate["imbalance_pct"] - longer["imbalance_pct"]
++        out["estimate_trend"] = ("추정 매도 압력 완화" if change >= 10
++                                 else "추정 매도 압력 확대" if change <= -10 else "추정 매수·매도 비중 변화 작음")
++    return out
++
++
++def zone_flow(micro: Optional[Dict[str, Any]], low: float, high: float,
++              config: ShortEntryConfig) -> Dict[str, Any]:
++    """선택 구간 **안**의 실제 체결(주도 방향)과 매수 호가 잔량. 닿지 않았으면 그렇게 말한다."""
++    micro = micro or {}
++    out: Dict[str, Any] = {"tick_strength_pct": None, "tick_volume": None, "bid_quantity": None,
++                           "bid_share_pct": None}
++    buy = sell = 0.0
++    for tick in micro.get("ticks") or []:
++        price, volume, side = tick
++        if low <= price <= high:
++            if side == "BUY":
++                buy += volume
++            else:
++                sell += volume
++    if buy + sell >= config.min_tick_volume:
++        out["tick_volume"] = buy + sell
++        if sell > 0:
++            out["tick_strength_pct"] = round(buy / sell * 100.0, 2)
++    bids = [(price, quantity) for price, quantity in micro.get("book_bids") or []]
++    total = sum(quantity for _, quantity in bids)
++    inside = sum(quantity for price, quantity in bids if low <= price <= high)
++    if total > 0 and inside > 0:
++        out["bid_quantity"] = inside
++        out["bid_share_pct"] = round(inside / total * 100.0, 1)
++    parts = []
++    if out["tick_volume"]:
++        parts.append(f"구간 안 최근 체결강도 {out['tick_strength_pct']:.0f}%" if out["tick_strength_pct"] is not None
++                     else "구간 안 최근 체결은 매수 주도뿐")
++    if out["bid_quantity"]:
++        parts.append(f"구간 안 매수 잔량 {out['bid_quantity']:,.0f}주(표시 매수 호가의 {out['bid_share_pct']:.0f}%)")
++    out["note"] = " · ".join(parts) or "최근 체결·표시 호가가 이 구간까지 닿지 않아 방어 여부를 확인할 수 없습니다."
++    return out
++
++
++def volume_summary(daily: Dict[str, list], rvol: Optional[Dict[str, Any]]) -> Dict[str, Any]:
++    volumes = [v for v in daily["Volume"] if v is not None]
++    closes = daily["Close"]
++    out: Dict[str, Any] = {"label": "산출 불가", "ratio": None, "basis": None, "change_5d_pct": None,
++                           "up_down_ratio": None, "price_volume_corr": None, "avg_dollar_volume": None,
++                           "zero_volume_days": sum(1 for v in daily["Volume"][-20:] if not v)}
++    if len(volumes) < 21:
++        return out
++    avg20 = sum(volumes[-21:-1]) / 20.0
++    ratio, basis = None, None
++    if rvol and _positive(rvol.get("ratio")) is not None:
++        ratio, basis = float(rvol["ratio"]), rvol.get("basis")
++    elif avg20 > 0:
++        ratio, basis = volumes[-1] / avg20, "마지막 완료 거래일 ÷ 직전 20일 평균"
++    if ratio is not None:
++        word = "증가" if ratio >= 1.2 else "감소" if ratio < 0.8 else "수준"
++        out.update(ratio=round(ratio, 2), basis=basis,
++                   label=("평균 거래량 수준" if word == "수준" else f"평균 거래량 대비 {word}"))
++    if avg20 > 0:
++        out["change_5d_pct"] = round((sum(volumes[-5:]) / 5.0 / avg20 - 1.0) * 100.0, 1)
++    paired = [(closes[i] / closes[i - 1] - 1.0, daily["Volume"][i])
++              for i in range(max(1, len(closes) - 20), len(closes)) if daily["Volume"][i] is not None]
++    up = _mean([v for r, v in paired if r > 0])
++    down = _mean([v for r, v in paired if r < 0])
++    if up and down:
++        out["up_down_ratio"] = round(up / down, 2)
++    if len(paired) >= 10:
++        mean_r, mean_v = _mean([r for r, _ in paired]), _mean([v for _, v in paired])
++        cov = sum((r - mean_r) * (v - mean_v) for r, v in paired)
++        var_r = sum((r - mean_r) ** 2 for r, _ in paired)
++        var_v = sum((v - mean_v) ** 2 for _, v in paired)
++        if var_r > 0 and var_v > 0:
++            out["price_volume_corr"] = round(cov / math.sqrt(var_r * var_v), 2)
++    dollars = [closes[i] * daily["Volume"][i] for i in range(max(0, len(closes) - 20), len(closes))
++               if daily["Volume"][i] is not None]
++    if dollars:
++        out["avg_dollar_volume"] = round(sum(dollars) / len(dollars))
++    return out
++
++
++# ── 위험 판정 ──────────────────────────────────────────────────────────
++
++def risk_review(context: Dict[str, Any], snapshot: Dict[str, Any], flow: Dict[str, Any],
++                volume: Dict[str, Any], window: Optional[Dict[str, Any]], price: float, atr: float,
++                config: ShortEntryConfig) -> tuple[List[str], List[str]]:
++    """(대기로 전환하는 사유, 신뢰도만 낮추는 주의 사항)."""
++    wait: List[str] = []
++    caution: List[str] = []
++    ahead = _finite(context.get("earnings_sessions_ahead"))
++    if ahead is not None and 0 <= ahead <= config.horizon_sessions:
++        when = "오늘" if ahead == 0 else f"{int(ahead)}거래일 뒤"
++        wait.append(f"실적 발표 {when}({context.get('earnings_date')}) — 갭이 구간을 건너뛸 수 있습니다.")
++    if str(context.get("event_level")) == "high":
++        reasons = [r for r in context.get("event_reasons") or []][:2]
++        wait.append("중대 이벤트 위험: " + (" · ".join(reasons) or "뉴스·공시 확인 필요"))
++    if snapshot.get("strategy_action") == "wait_breakdown" or snapshot.get("decision_key") == "caution":
++        wait.append("기존 종합 판단이 '추가 하락 위험·매수 보류'입니다.")
++    vix, vix_change = _finite(context.get("vix")), _finite(context.get("vix_change5d_pct"))
++    spx5 = _finite((context.get("sp500") or {}).get("pct5d"))
++    if vix is not None and (vix >= config.vix_stress or (
++            vix_change is not None and spx5 is not None
++            and vix_change >= config.vix_jump_pct and spx5 <= config.index_drop_pct)):
++        move = "" if vix >= config.vix_stress else f" · 5일 {vix_change:+.0f}% · S&P 500 5일 {spx5:+.1f}%"
++        wait.append(f"시장 스트레스(VIX {vix:.1f}{move}) — 지수 급변 구간입니다.")
++    spread = _finite(context.get("spread_pct"))
++    if spread is not None and spread > config.max_spread_pct:
++        wait.append(f"호가 스프레드 {spread:.2f}% — 비정상적으로 넓습니다.")
++    dollar = _finite(volume.get("avg_dollar_volume"))
++    if dollar is not None and dollar < config.min_dollar_volume:
++        wait.append(f"20일 평균 거래대금 ${dollar:,.0f} — 유동성이 부족합니다.")
++    if volume.get("zero_volume_days"):
++        wait.append(f"최근 20일 중 거래 없는 날 {volume['zero_volume_days']}일 — 거래정지·비정상 유동성 확인 필요.")
++    if (window and flow.get("measured") and flow.get("label") == "매도세 우위"
++            and flow.get("session") == "regular" and not flow.get("stale")
++            and price <= window["high"] + 0.25 * atr):
++        wait.append("구간 부근에서 매도 주도 체결이 우위입니다 — 매도 압력 둔화를 기다립니다.")
++
++    for key, name in (("sp500", "S&P 500"), ("nasdaq", "NASDAQ")):
++        item = context.get(key) or {}
++        if item.get("above_sma50") is False:
++            caution.append(f"{name} 지수가 50일선 아래")
++    sector = context.get("sector") or {}
++    if sector.get("falling"):
++        caution.append(f"{sector.get('name') or '소속'} 섹터 ETF 5일 하락({sector.get('pct5d')}%)")
++    if snapshot.get("wave_direction") == "하락":
++        caution.append("파동 구조가 하락(역N자) 방향")
++    weights = {s.get("key"): _finite(s.get("probability")) for s in snapshot.get("scenarios") or []}
++    if (weights.get("downside") or 0) - (weights.get("upside") or 0) >= 10:
++        caution.append("조건부 시나리오에서 하락 비중이 상승보다 큼")
++    gap = _finite(context.get("extended_gap_pct"))
++    if gap is not None and atr > 0 and abs(gap) >= atr / price * 100.0:
++        caution.append(f"시간외 가격이 정규장 종가 대비 {gap:+.1f}% — 갭 위험")
++    return wait, caution
++
++
++def _grade_reach(reach: float, config: ShortEntryConfig) -> str:
++    pct = reach * 100.0
++    return "높음" if pct >= config.reach_high_pct else "보통" if pct >= config.reach_mid_pct else "낮음"
++
++
++def scenario_check(snapshot: Dict[str, Any], low: float, high: float, stop: float) -> List[str]:
++    """「조건부 시나리오와 무효화 조건」과 대조한 결과(범위를 평균내거나 그대로 가격으로 쓰지 않는다)."""
++    scenarios = {item.get("key"): item for item in snapshot.get("scenarios") or []}
++    lines: List[str] = []
++    center = (low + high) / 2.0
++    for key, name in (("sideways", "횡보"), ("downside", "하락"), ("upside", "상승")):
++        item = scenarios.get(key) or {}
++        price_range = item.get("price_range") or []
++        if len(price_range) != 2:
++            continue
++        bottom, top = sorted(float(v) for v in price_range)
++        if not bottom <= center <= top:
++            continue
++        weight = _finite(item.get("probability"))
++        share = "" if weight is None else f" · 시나리오 비중 {weight:.0f}%"
++        days = item.get("expected_days")
++        period = f" · 예상 {days[0]}~{days[1]}거래일" if isinstance(days, (list, tuple)) and len(days) == 2 else ""
++        lines.append(f"{name} 시나리오 범위 {_price_text(bottom)}~{_price_text(top)} 안{share}{period}")
++    if not lines:
++        lines.append("기존 시나리오 범위 밖의 가격대입니다.")
++    floor_price = scenario_floor(snapshot)
++    if floor_price is not None:
++        lines.append(f"기존 하락 시나리오 손실 제한 {_price_text(floor_price)} "
++                     + ("위에서 무효화" if stop >= floor_price - 1e-9 else "아래에 이 구간의 무효화 가격이 있음"))
++    return lines
++
++
++def rebound_assessment(evidence: Optional[Dict[str, Any]]) -> Dict[str, Any]:
++    """종목·구간별 반등 등급은 만들지 않는다 — 과거 검증에서 가려내지 못했다. 전체 비율만 안내한다."""
++    return {"grade": "산출 불가",
++            "basis": (evidence or {}).get("basis") or "도달 후 반등을 가려낼 검증 근거가 없습니다."}
++
++
++def _price_text(value: float) -> str:
++    return f"${value:,.4f}" if value < 1 else f"${value:,.2f}"
++
++
++def build_short_entry(*, price: float, atr: float, sigma: Optional[float], daily: Dict[str, Any],
++                      bars: Iterable[Dict[str, Any]] | None, snapshot: Dict[str, Any],
++                      context: Optional[Dict[str, Any]] = None, micro: Optional[Dict[str, Any]] = None,
++                      rebound_evidence: Optional[Dict[str, Any]] = None,
++                      reach_evidence: Optional[Dict[str, Any]] = None,
++                      config: Optional[ShortEntryConfig] = None) -> Dict[str, Any]:
++    """단기 대체 진입 판단. ``active`` 가 False 면 화면에 아무것도 그리지 않는다.
++
++    ``daily`` 는 완료된 일봉, ``bars`` 는 완료된 1시간봉({d,o,h,l,c,v}), ``snapshot`` 은 기존 분석 결과 일부다.
++    """
++    config = config or ShortEntryConfig()
++    context = context or {}
++    price_value, atr_value, sigma_value = _positive(price), _positive(atr), _positive(sigma)
++    base: Dict[str, Any] = {"version": VERSION, "title": TITLE, "horizon_sessions": config.horizon_sessions,
++                            "active": False, "market": "US"}
++    trigger = evaluate_trigger(snapshot.get("buy_price"), price_value or 0.0, sigma_value, config)
++    base["trigger"] = trigger
++    if not trigger["active"]:
++        base["reason"] = "1차 탐색 구간이 목표 기간 안에서 유효해 대체 구간을 만들지 않습니다."
++        return base
++    base["active"] = True
++
++    series = clean_daily(daily)
++    intraday = clean_bars(bars)
++
++    def finish(status: str, **extra: Any) -> Dict[str, Any]:
++        base.update(status=status, status_label=STATUS_LABELS[status], range=None, center=None, width_pct=None,
++                    expected_days=None, invalidation=None, target=None)
++        base.update(extra)
++        return base
++
++    missing = []
++    if price_value is None:
++        missing.append("현재가")
++    if atr_value is None or sigma_value is None:
++        missing.append("ATR·변동성")
++    if len(series["Close"]) < 60:
++        missing.append(f"일봉 60개(현재 {len(series['Close'])}개)")
++    if missing:
++        return finish("unavailable", summary="핵심 데이터가 부족합니다: " + ", ".join(missing),
++                      data_gaps=missing)
++    jump = max((abs(series["Close"][i] / series["Close"][i - 1] - 1.0)
++                for i in range(len(series["Close"]) - 20, len(series["Close"]))), default=0.0)
++    if atr_value > price_value * 0.25 or (intraday and not 0.7 <= price_value / intraday[-1]["c"] <= 1.4):
++        return finish("unavailable", summary="가격 불연속(분할·병합 반영 지연 또는 비정상 시세) 가능성이 있어 "
++                                             "계산하지 않았습니다.", data_gaps=["가격 연속성"])
++
++    levels = collect_levels(snapshot, series, intraday, price_value, atr_value, config)
++    floor_price = scenario_floor(snapshot)
++    if floor_price is not None and floor_price >= price_value:
++        floor_price = None
++    spread = _finite(context.get("spread_pct"))
++    limit = width_limit(price_value, atr_value, intraday, spread, config)
++    search = search_zone(price_value, atr_value, sigma_value, levels, limit, floor_price, config, spread)
++    window = search["window"]
++    flow = flow_summary(micro, intraday, config)
++    volume = volume_summary(series, context.get("rvol"))
++    wait, caution = risk_review(context, snapshot, flow, volume, window, price_value, atr_value, config)
++    if jump >= 0.35:
++        caution.append("최근 20일에 하루 35% 이상 급변 — 지지 가격의 연속성이 낮음")
++
++    data_gaps = []
++    if not intraday:
++        data_gaps.append("1시간봉 미확보 — 가격대별 거래량·VWAP 제외")
++    elif not levels["profile"]:
++        data_gaps.append("1시간봉 부족 — 가격대별 거래량 제외")
++    if not flow["measured"]:
++        data_gaps.append("체결강도·주도 체결량 미확보 — 분봉 추정만 표시")
++    if spread is None:
++        data_gaps.append("실시간 호가 스프레드 미확보")
++    data_gaps.extend(context.get("data_gaps") or [])
++
++    profile = levels["profile"]
++    base.update(
++        price=price_value,
++        max_width_pct=limit["cap_pct"], width_basis=limit,
++        flow=flow, volume=volume,
++        volume_profile=None if not profile else {
++            "poc": round(profile["poc"], 4), "value_area_low": round(profile["value_area_low"], 4),
++            "value_area_high": round(profile["value_area_high"], 4),
++            "hvn": [round(v, 4) for v in profile["hvn"]][:8], "lvn": [round(v, 4) for v in profile["lvn"]][:8],
++            "sessions": levels["profile_sessions"], "method": "1시간봉 거래량을 고저 범위에 분배한 근사치"},
++        wait_reasons=wait, cautions=caution, data_gaps=data_gaps, rejected=search["rejected"],
++    )
++
++    if window is None:
++        why = {"evidence": "서로 다른 지지 근거 2종 이상이 겹치는 좁은 가격대가 없습니다",
++               "reach": f"지지 근거가 있는 가격대는 {config.horizon_sessions}거래일 안에 닿기 어렵습니다",
++               "below_invalidation": "지지 근거가 기존 시나리오의 무효화 가격 아래에만 있습니다",
++               "reward_risk": "위쪽 저항까지의 폭이 무효화까지의 폭보다 작습니다"}
++        reasons = [why[key] for key, _ in sorted(search["rejected"].items(), key=lambda kv: -kv[1]) if key in why]
++        # 가격은 만들지 않는다. 대기 사유(실적·스프레드 등)가 있으면 상태는 '매수 대기'로 알린다.
++        return finish("wait" if wait else "no_zone", summary=(reasons[0] if reasons else "지지 후보가 없습니다") + ".",
++                      no_zone_reasons=reasons, confidence={"grade": "낮음", "reasons": reasons})
++
++    low = round_to_tick(window["low"], "ceil")
++    high = round_to_tick(window["high"], "floor")
++    if high <= low:
++        high = round(low + tick_size(low), 4)
++    center = round_to_tick((low + high) / 2.0)
++    width_pct = (high - low) / ((high + low) / 2.0) * 100.0
++    stop = round_to_tick(window["stop"], "floor")
++    target = round_to_tick(window["target"]["price"], "floor")
++    reach = _reach(price_value, center, sigma_value, config.horizon_sessions)
++    if high >= price_value >= low:
++        days = [1, 1]
++    elif center >= price_value:
++        days = [1, 1]
++    else:
++        days = list(touch_time_window(price_value, high, sigma_value, config.horizon_sessions)["days"])
++
++    flow["zone"] = zone_flow(micro, low, high, config)
++    inside = window["inside"]
++    by_family: Dict[str, Dict[str, Any]] = {}
++    for item in sorted(inside, key=lambda item: abs(item["price"] - center)):
++        by_family.setdefault(item["family"], item)
++    evidence = [f"{FAMILY_LABELS[name]}: {item['label']} {_price_text(item['price'])}"
++                for name, item in by_family.items()]
++    if window["density"] is not None:
++        sessions = levels["profile_sessions"]
++        evidence.append(f"이 가격대는 최근 {sessions}일 1시간봉 거래가 거의 없던 곳입니다" if window["density"] < 0.05
++                        else f"이 가격대의 거래량 밀도는 최근 {sessions}일 평균의 {window['density']:.1f}배")
++    if window["density"] is not None and window["density"] < 0.5:
++        caution.append("최근 거래가 드물었던 가격대(거래량 공백) — 지지력 근거가 약함")
++    headline_parts = [FAMILY_LABELS[name].split("(")[0] for name in window["families"][:3]]
++    summary = " · ".join(headline_parts) + f" 근거가 겹치는 가격대입니다({len(window['families'])}종)."
++    regular = flow.get("session") in (None, "regular") and not flow.get("stale")
++    if flow["measured"]:
++        summary += (f" 현재 체결은 {flow['label']}입니다." if regular
++                    else f" 최근 체결은 {flow['label']}이지만 정규장 수급이 아닙니다.")
++
++    rebound = rebound_assessment(rebound_evidence)
++    reach_grade = _grade_reach(reach, config)
++    confidence_reasons = ["과거 검증에서 구간 선택의 반등 우위가 확인되지 않음"]
++    if len(window["families"]) < 3:
++        confidence_reasons.append("겹치는 지지 근거가 3종 미만")
++    if window["density"] is None or window["density"] < 1.0:
++        confidence_reasons.append("거래량 집중 구간이 아님")
++    if not intraday:
++        confidence_reasons.append("장중 데이터 없음")
++    if not flow["measured"] or not regular:
++        confidence_reasons.append("정규장 실측 체결 없음")
++    confidence_reasons.extend(caution)
++    if wait:
++        confidence_reasons.append("대기 사유 있음")
++
++    status = "wait" if wait else "conditional"
++    conditions = []
++    if price_value > high:
++        conditions.append(f"가격이 {_price_text(high)} 이하로 내려와 구간에 닿을 것")
++    conditions.append(f"구간에 닿은 뒤 1시간봉 종가가 {_price_text(low)} 위를 지킬 것")
++    conditions.append("매도 압력 둔화(체결강도 100% 회복 또는 하락 거래량 감소)를 확인할 것"
++                      if flow["measured"] else "하락 거래량이 줄고 반등 봉이 나오는지 확인할 것")
++    cancel = [f"{_price_text(stop)} 아래로 내려가면 취소(무효화)",
++              f"{config.horizon_sessions}거래일 안에 닿지 않으면 다시 계산"]
++
++    return finish(
++        status,
++        scenario_check=scenario_check(snapshot, low, high, stop),
++        range=[low, high], center=center, width_pct=round(width_pct, 2), expected_days=days,
++        reach={"grade": reach_grade, "probability_pct": round(reach * 100.0),
++               "basis": f"{config.horizon_sessions}거래일 안에 중심가에 닿는지 — 무추세 변동성 모델(방향 예측 아님)",
++               "history": ((reach_evidence or {}).get("grades") or {}).get(reach_grade)},
++        rebound=rebound,
++        confidence={"grade": "낮음", "reasons": confidence_reasons},
++        invalidation=stop, target={"price": target, "basis": window["target"]["basis"]},
++        reward_risk=round(window["rr"], 2) if window["rr"] is not None else None,
++        cost_pct=round(max(config.round_trip_cost_pct, spread or 0.0), 3),
++        families=window["families"], evidence=evidence, summary=summary,
++        density=None if window["density"] is None else round(window["density"], 2),
++        refined_from=window.get("refined_from"),
++        conditions=conditions, cancel=cancel,
++        alternatives=[{"range": [round_to_tick(w["low"], "ceil"), round_to_tick(w["high"], "floor")],
++                       "families": w["families"], "reach_pct": round(w["reach"] * 100.0)}
++                      for w in search["alternatives"]],
++    )
++
++
++def config_dict(config: ShortEntryConfig) -> Dict[str, Any]:
++    return asdict(config)
++
++
++__all__ = ["ShortEntryConfig", "load_config", "enabled", "snapshot_from_response", "evaluate_trigger", "collect_levels",
++           "volume_profile", "profile_density", "anchored_vwap", "search_zone", "width_limit",
++           "flow_summary", "volume_summary", "estimate_pressure", "build_short_entry", "scenario_floor",
++           "round_to_tick", "tick_size", "clean_daily", "clean_bars", "TITLE", "VERSION"]
+diff --git a/market_briefing/short_entry_data.py b/market_briefing/short_entry_data.py
+new file mode 100644
+index 0000000..7234d1a
+--- /dev/null
++++ b/market_briefing/short_entry_data.py
+@@ -0,0 +1,527 @@
++"""단기 대체 진입 구간(short_entry)의 외부 데이터 수집 — 미국 주식.
++
++원천과 성격
++  · 1시간봉·지수·VIX : Yahoo(yfinance ``Ticker.history``). 지연 시세일 수 있다.
++  · 체결강도·주도 체결량·호가 잔량 : 토스증권 웹의 **비로그인(게스트) 공개 시세**. 비공식 API 라 예고 없이
++    바뀔 수 있고, 토스의 체결강도 산식은 공식 문서를 확인하지 못했다. 보내는 값은 종목 코드뿐이다.
++    끄려면 ``STOCKORACLE_TOSS_MICROSTRUCTURE=0``.
++
++모든 함수는 실패해도 예외를 밖으로 내지 않고 빈 값과 사유를 돌려준다. 계산은 ``short_entry`` 가 한다.
++"""
++
++from __future__ import annotations
++
++import datetime as _dt
++import math
++import os
++import threading
++import time
++from concurrent.futures import ThreadPoolExecutor
++from typing import Any, Callable, Dict, List, Optional
++from zoneinfo import ZoneInfo
++
++from . import short_entry as se
++
++US_TZ = ZoneInfo("America/New_York")
++SESSION_LABELS = {"pre": "프리마켓", "regular": "정규장", "after": "애프터마켓",
++                  "overnight": "야간(데이마켓)", "closed": "휴장"}
++
++TOSS_INIT_URL = "https://wts-api.tossinvest.com/api/v3/init"
++TOSS_SEARCH_URL = "https://wts-info-api.tossinvest.com/api/v3/search-all/wts-auto-complete"
++TOSS_DETAIL_URL = "https://wts-info-api.tossinvest.com/api/v4/stock-prices/detail"
++TOSS_TICKS_URL = "https://wts-info-api.tossinvest.com/api/v2/stock-prices/{code}/ticks"
++TOSS_QUOTES_URL = "https://wts-info-api.tossinvest.com/api/v2/stock-prices/{code}/quotes"
++TOSS_SOURCE = "토스증권 게스트 시세(비공식)"
++TOSS_TICK_LIMIT = 120          # 공급자 상한(그보다 크면 400)
++TOSS_STALE_SECONDS = 20 * 60
++
++_lock = threading.Lock()
++_cache: Dict[str, tuple] = {}
++
++
++def _cached(key: str, ttl: float, build: Callable[[], Any], keep: Callable[[Any], bool] = bool) -> Any:
++    now = time.monotonic()
++    with _lock:
++        hit = _cache.get(key)
++        if hit and now - hit[0] < ttl:
++            return hit[1]
++    value = build()
++    if keep(value):
++        with _lock:
++            if len(_cache) > 512:
++                _cache.clear()
++            _cache[key] = (now, value)
++    return value
++
++
++def clear_cache() -> None:
++    with _lock:
++        _cache.clear()
++    _toss.reset()
++
++
++def _number(value: Any) -> Optional[float]:
++    try:
++        number = float(value)
++    except (TypeError, ValueError, OverflowError):
++        return None
++    return number if math.isfinite(number) else None
++
++
++# ── 거래 시간 ──────────────────────────────────────────────────────────
++
++def us_now(now: Optional[_dt.datetime] = None) -> _dt.datetime:
++    """뉴욕 현지 시각(서머타임 자동 반영)."""
++    if now is None:
++        return _dt.datetime.now(US_TZ)
++    return now.replace(tzinfo=US_TZ) if now.tzinfo is None else now.astimezone(US_TZ)
++
++
++def us_session(now: _dt.datetime, is_trading_day: Optional[Callable[[_dt.date], bool]] = None,
++               early_close: str = "") -> str:
++    local = us_now(now)
++    day = local.date()
++
++    def trading(date: _dt.date) -> bool:
++        if date.weekday() >= 5:
++            return False
++        try:
++            return bool(is_trading_day(date)) if is_trading_day else True
++        except Exception:
++            return True
++
++    minutes = local.hour * 60 + local.minute
++    if not trading(day):
++        # 거래일 전날 20시 이후는 야간 거래 구간이다.
++        return "overnight" if minutes >= 20 * 60 and trading(day + _dt.timedelta(days=1)) else "closed"
++    close = 16 * 60
++    if early_close:
++        try:
++            hour, minute = str(early_close).split(":")[:2]
++            close = int(hour) * 60 + int(minute)
++        except ValueError:
++            pass
++    if minutes < 4 * 60:
++        return "overnight"
++    if minutes < 9 * 60 + 30:
++        return "pre"
++    if minutes < close:
++        return "regular"
++    if minutes < 20 * 60:
++        return "after"
++    return "overnight"
++
++
++def sessions_until(target: Any, today: _dt.date,
++                   is_trading_day: Optional[Callable[[_dt.date], bool]] = None) -> Optional[int]:
++    """today 다음 날부터 target 까지의 거래일 수(오늘이면 0). 지난 날짜·형식 오류는 None."""
++    try:
++        end = _dt.date.fromisoformat(str(target)[:10])
++    except ValueError:
++        return None
++    if end < today:
++        return None
++    count, day = 0, today
++    while day < end and count < 260:
++        day += _dt.timedelta(days=1)
++        trading = day.weekday() < 5
++        if trading and is_trading_day:
++            try:
++                trading = bool(is_trading_day(day))
++            except Exception:
++                pass
++        count += int(trading)
++    return count
++
++
++# ── Yahoo ─────────────────────────────────────────────────────────────
++
++def bars_from_frame(frame: Any, now: Optional[_dt.datetime] = None) -> List[Dict[str, Any]]:
++    """yfinance 1시간봉 DataFrame → 완료된 봉 목록. 아직 만들어지는 봉은 뺀다."""
++    if frame is None or getattr(frame, "empty", True):
++        return []
++    local_now = us_now(now)
++    bars: List[Dict[str, Any]] = []
++    for stamp, row in zip(frame.index, frame.to_dict("records")):
++        when = stamp.to_pydatetime() if hasattr(stamp, "to_pydatetime") else stamp
++        when = us_now(when)
++        end = min(when + _dt.timedelta(hours=1), when.replace(hour=16, minute=0, second=0, microsecond=0))
++        if end <= when:
++            end = when + _dt.timedelta(hours=1)
++        if end > local_now:
++            continue
++        values = {key: _number(row.get(name)) for key, name in
++                  (("o", "Open"), ("h", "High"), ("l", "Low"), ("c", "Close"), ("v", "Volume"))}
++        if any(values[key] is None or values[key] <= 0 for key in ("h", "l", "c")) or values["v"] is None:
++            continue
++        bars.append({"d": when.date().isoformat(), **values})
++    return bars
++
++
++def fetch_hourly_bars(symbol: str, yf_module: Any, now: Optional[_dt.datetime] = None) -> List[Dict[str, Any]]:
++    """최근 3개월 1시간봉(정규장). 실패하면 빈 목록."""
++    def load() -> Any:
++        try:
++            return yf_module.Ticker(symbol).history(period="3mo", interval="1h", auto_adjust=True,
++                                                    prepost=False, timeout=8)
++        except Exception:
++            return None
++
++    frame = _cached(f"hourly:{symbol}", 120, load, keep=lambda value: value is not None and not value.empty)
++    try:
++        return bars_from_frame(frame, now)
++    except Exception:
++        return []
++
++
++def intraday_rvol(bars: List[Dict[str, Any]], today: str, sessions: int = 20) -> Optional[Dict[str, Any]]:
++    """장중 상대 거래량: 오늘 완료 봉 누적 ÷ 직전 거래일들의 같은 봉 수 누적 평균."""
++    by_day: Dict[str, List[float]] = {}
++    for bar in bars:
++        by_day.setdefault(bar["d"], []).append(bar["v"])
++    current = by_day.get(today)
++    if not current:
++        return None
++    count = len(current)
++    previous = [sum(by_day[day][:count]) for day in sorted(by_day) if day < today and len(by_day[day]) >= count]
++    previous = previous[-sessions:]
++    if len(previous) < 5 or sum(previous) <= 0:
++        return None
++    return {"ratio": sum(current) / (sum(previous) / len(previous)),
++            "basis": f"오늘 {count}시간 누적 ÷ 직전 {len(previous)}일 같은 시간대"}
++
++
++def fetch_index_context(yf_module: Any) -> Dict[str, Any]:
++    """S&P 500·NASDAQ 5일 변화와 50일선 위치, VIX 수준."""
++    def load() -> Dict[str, Any]:
++        out: Dict[str, Any] = {}
++        for key, symbol in (("sp500", "^GSPC"), ("nasdaq", "^IXIC"), ("vix", "^VIX")):
++            try:
++                frame = yf_module.Ticker(symbol).history(period="6mo", interval="1d", timeout=8)
++                closes = [float(v) for v in frame["Close"].dropna().tolist()]
++            except Exception:
++                continue
++            if len(closes) < 6 or closes[-6] <= 0:
++                continue
++            change = (closes[-1] / closes[-6] - 1.0) * 100.0
++            if key == "vix":
++                out["vix"], out["vix_change5d_pct"] = round(closes[-1], 2), round(change, 2)
++                continue
++            above = closes[-1] >= sum(closes[-50:]) / 50 if len(closes) >= 50 else None
++            out[key] = {"pct5d": round(change, 2), "above_sma50": above}
++        return out
++
++    return _cached("index-context", 900, load, keep=lambda value: len(value) >= 3)
++
++
++# ── 토스 게스트 시세 ───────────────────────────────────────────────────
++
++class TossUnavailable(Exception):
++    pass
++
++
++class _TossGuest:
++    """게스트 세션 하나를 재사용한다. 거절되면 새 세션으로 한 번만 다시 시도한다."""
++
++    def __init__(self, factory: Optional[Callable[[], Any]] = None):
++        self.factory = factory
++        self._session: Any = None
++        self._session_lock = threading.Lock()
++
++    def reset(self) -> None:
++        with self._session_lock:
++            self._session = None
++
++    def _get_session(self) -> Any:
++        with self._session_lock:
++            if self._session is None:
++                if self.factory:
++                    session = self.factory()
++                else:
++                    from .toss_client import TossSession
++                    session = TossSession()
++                session.get(TOSS_INIT_URL, timeout=4)
++                self._session = session
++            return self._session
++
++    def call(self, method: str, url: str, **kwargs: Any) -> Any:
++        status = None
++        for attempt in range(2):
++            try:
++                response = self._get_session().request(method, url, timeout=4, **kwargs)
++            except Exception as exc:
++                raise TossUnavailable(type(exc).__name__) from exc
++            status = response.status_code
++            if status == 200:
++                try:
++                    return response.json().get("result")
++                except Exception as exc:
++                    raise TossUnavailable("응답 형식 변경") from exc
++            if status not in (400, 401, 403) or attempt:
++                break
++            self.reset()
++        raise TossUnavailable(f"HTTP {status}")
++
++
++_toss = _TossGuest()
++
++
++def toss_product_code(symbol: str, client: Optional[_TossGuest] = None) -> str:
++    """티커 → 토스 상품 코드. 심볼이 정확히 같은 항목만 쓴다."""
++    client = client or _toss
++    wanted = str(symbol).upper().replace("-", ".")
++
++    def load() -> str:
++        result = client.call("POST", TOSS_SEARCH_URL, json={
++            "query": wanted, "sections": [{"type": "PRODUCT", "option": {"addIntegratedSearchResult": True}}]})
++        for section in result or []:
++            for item in ((section or {}).get("data") or {}).get("items") or []:
++                if str(item.get("symbol") or "").upper().replace("-", ".") != wanted:
++                    continue
++                code = str(item.get("productCode") or "")
++                if code.startswith(("US", "NAS", "NYS", "AMX")):
++                    return code
++        return ""
++
++    return _cached(f"toss-code:{wanted}", 24 * 3600, load)
++
++
++def _parse_utc(value: Any) -> Optional[_dt.datetime]:
++    try:
++        stamp = _dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
++    except ValueError:
++        return None
++    return stamp.replace(tzinfo=_dt.timezone.utc) if stamp.tzinfo is None else stamp
++
++
++def parse_toss_microstructure(detail: Any, ticks: Any, quotes: Any, *, now: Optional[_dt.datetime] = None,
++                              is_trading_day: Optional[Callable[[_dt.date], bool]] = None) -> Dict[str, Any]:
++    """토스 응답 3종을 short_entry.flow_summary 가 읽는 형태로 바꾼다. 없는 값은 만들지 않는다."""
++    out: Dict[str, Any] = {"source": TOSS_SOURCE}
++    prices = ((detail or {}).get("prices") or []) if isinstance(detail, dict) else []
++    row = prices[0] if prices else {}
++    strength = _number(row.get("tradingStrength"))
++    if strength is not None and strength > 0:
++        out["strength_pct"] = strength
++        out["strength_basis"] = "토스증권 제공 체결강도"
++    stamp = _parse_utc(row.get("tradeDateTime") or (quotes or {}).get("dt"))
++    if stamp:
++        local = us_now(stamp)
++        session = us_session(local, is_trading_day)
++        out["as_of"] = local.strftime("%Y-%m-%d %H:%M ET")
++        out["session"] = session
++        age = (us_now(now) - local).total_seconds()
++        current = us_session(us_now(now), is_trading_day)
++        out["stale"] = bool(current in ("pre", "regular", "after") and age > TOSS_STALE_SECONDS)
++
++    rows = []
++    for tick in ticks or []:
++        price, volume = _number(tick.get("price")), _number(tick.get("volume"))
++        side = str(tick.get("tradeType") or "").upper()
++        if price and price > 0 and volume and volume > 0 and side in ("BUY", "SELL"):
++            rows.append((price, volume, side))
++    if rows:
++        buy = sum(v for _, v, s in rows if s == "BUY")
++        sell = sum(v for _, v, s in rows if s == "SELL")
++        out.update(tick_buy_volume=buy, tick_sell_volume=sell, tick_count=len(rows),
++                   ticks=[[p, v, s] for p, v, s in rows])
++        half = len(rows) // 2
++        if half >= 20:
++            def share(part: list) -> float:
++                total = sum(v for _, v, _ in part)
++                return sum(v for _, v, s in part if s == "BUY") / total * 100.0 if total else 50.0
++
++            change = share(rows[:half]) - share(rows[half:])   # 응답은 최신 순
++            out["tick_trend_note"] = ("최근 절반에서 매수 주도 비중 증가" if change >= 10
++                                      else "최근 절반에서 매도 주도 비중 증가" if change <= -10
++                                      else "최근 체결의 매수·매도 비중 변화 작음")
++
++    quotes = quotes if isinstance(quotes, dict) else {}
++    sides = {}
++    for key, price_key, quantity_key, total_key in (
++            ("buy", "buyPrices", "buyQuantities", "sumOfBuyQuantities"),
++            ("sell", "sellPrices", "sellQuantities", "sumOfSellQuantities")):
++        levels = [(_number(p), _number(q)) for p, q in
++                  zip(quotes.get(price_key) or [], quotes.get(quantity_key) or [])]
++        levels = [(p, q) for p, q in levels if p and p > 0 and q is not None and q > 0]
++        sides[key] = levels
++        total = _number(quotes.get(total_key))
++        if total is None and levels:
++            total = sum(q for _, q in levels)
++        if total is not None and total >= 0:
++            out[f"book_{key}_quantity"] = total
++    if sides["buy"]:
++        out["book_bids"] = [[p, q] for p, q in sides["buy"]]
++    if sides["buy"] and sides["sell"]:
++        bid, ask = max(p for p, _ in sides["buy"]), min(p for p, _ in sides["sell"])
++        if ask >= bid:
++            out["spread_pct"] = round((ask - bid) / ((ask + bid) / 2.0) * 100.0, 4)
++    return out
++
++
++def fetch_toss_microstructure(symbol: str, *, now: Optional[_dt.datetime] = None,
++                              is_trading_day: Optional[Callable[[_dt.date], bool]] = None,
++                              client: Optional[_TossGuest] = None) -> Dict[str, Any]:
++    if os.environ.get("STOCKORACLE_TOSS_MICROSTRUCTURE", "1") == "0":
++        return {"error": "토스 체결 데이터 사용 안 함(설정)"}
++    client = client or _toss
++
++    def load() -> Dict[str, Any]:
++        try:
++            code = toss_product_code(symbol, client)
++            if not code:
++                return {"error": "토스 종목 코드 미확인"}
++        except TossUnavailable as exc:
++            return {"error": f"토스 체결 데이터 조회 실패: {exc}"}
++        parts, errors = {}, []
++        for name, url, params in (
++                ("detail", TOSS_DETAIL_URL, {"productCodes": code, "localizedCurrency": "KRW"}),
++                ("ticks", TOSS_TICKS_URL.format(code=code), {"count": TOSS_TICK_LIMIT}),
++                ("quotes", TOSS_QUOTES_URL.format(code=code), None)):
++            try:
++                parts[name] = client.call("GET", url, params=params)
++            except TossUnavailable as exc:
++                errors.append(str(exc))
++        if not parts:
++            return {"error": "토스 체결 데이터 조회 실패: " + " · ".join(errors[:1])}
++        return parts
++
++    parts = _cached(f"toss-micro:{str(symbol).upper()}", 20, load, keep=lambda value: "error" not in value)
++    if "error" in parts:
++        return parts
++    try:
++        return parse_toss_microstructure(parts.get("detail"), parts.get("ticks"), parts.get("quotes"),
++                                         now=now, is_trading_day=is_trading_day)
++    except Exception as exc:
++        return {"error": f"토스 체결 데이터 해석 실패: {type(exc).__name__}"}
++
++
++
++# ── /api/stock 응답 연결 ───────────────────────────────────────────────
++
++def wilder_atr(daily: Dict[str, Any], length: int = 14) -> Optional[float]:
++    """완료 일봉의 Wilder ATR — api/index.add_indicators 의 ATR 과 같은 식."""
++    clean = se.clean_daily(daily)
++    highs, lows, closes = clean["High"], clean["Low"], clean["Close"]
++    if len(closes) < length:
++        return None
++    atr = None
++    for i in range(len(closes)):
++        true_range = highs[i] - lows[i]
++        if i:
++            true_range = max(true_range, abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
++        atr = true_range if atr is None else atr + (true_range - atr) / length
++    return atr if atr and atr > 0 else None
++
++
++def build_for_response(response: Dict[str, Any], daily: Dict[str, Any], *, yf_module: Any,
++                       sigma_fn: Callable[..., Any], is_trading_day: Optional[Callable[[_dt.date], bool]] = None,
++                       early_close: str = "", in_progress: bool = False,
++                       execution_quality: Optional[Dict[str, Any]] = None,
++                       now: Optional[_dt.datetime] = None, config: Any = None) -> Optional[Dict[str, Any]]:
++    """미국 종목 응답에 붙일 ``short_entry`` 블록. 대상이 아니면 None.
++
++    1차 탐색 구간이 활성화 조건에 걸리지 않으면 외부 조회를 하지 않는다.
++    """
++    if str(response.get("market") or "").upper() != "US" or not se.enabled():
++        return None
++    config = config or se.load_config()
++    symbol = str(response.get("symbol") or response.get("ticker") or "").upper()
++    price = _number(response.get("last_close"))
++
++    columns = ("Date", "Open", "High", "Low", "Close", "Volume")
++    series = {key: list((daily or {}).get(key) or []) for key in columns}
++    if in_progress:
++        series = {key: values[:-1] for key, values in series.items()}
++    closes = [v for v in (_number(c) for c in series["Close"]) if v and v > 0]
++    atr = wilder_atr(series)
++    sigma = None
++    if price and price > 0 and closes:
++        try:
++            sigma = (sigma_fn(closes, price, atr, atr is not None) or {}).get("sigma")
++        except Exception:
++            sigma = None
++    snapshot = se.snapshot_from_response(response)
++    trigger = se.evaluate_trigger(snapshot["buy_price"], price or 0.0, sigma, config)
++    if not trigger["active"]:
++        return {"version": se.VERSION, "title": se.TITLE, "market": "US", "active": False, "trigger": trigger}
++
++    local_now = us_now(now)
++    session = us_session(local_now, is_trading_day, early_close)
++    with ThreadPoolExecutor(max_workers=3) as pool:
++        bars_future = pool.submit(fetch_hourly_bars, symbol, yf_module, local_now)
++        micro_future = pool.submit(fetch_toss_microstructure, symbol, now=local_now,
++                                   is_trading_day=is_trading_day)
++        index_future = pool.submit(fetch_index_context, yf_module)
++
++        def result_of(future: Any, default: Any) -> Any:
++            try:
++                return future.result(timeout=15)
++            except Exception:
++                return default
++
++        bars = result_of(bars_future, [])
++        micro = result_of(micro_future, {"error": "토스 체결 데이터 시간 초과"})
++        index = result_of(index_future, {})
++
++    gaps: List[str] = []
++    if micro.get("error"):
++        gaps.append(micro["error"])
++        micro = {}
++    confidence = response.get("signal_confidence") or {}
++    earnings = confidence.get("earnings") or {}
++    event_risk = response.get("event_risk") or {}
++    earnings_date = earnings.get("earnings_date")
++    ahead = sessions_until(earnings_date, local_now.date(), is_trading_day) if earnings_date else None
++    if ahead is None:
++        days = _number(earnings.get("days_to_earnings"))
++        days = days if days is not None else _number(event_risk.get("days_to_earnings"))
++        if days is not None and days >= 0:
++            ahead = int(round(days * 5 / 7))
++    if ahead is None:
++        gaps.append("다음 실적 발표일 미확인")
++    if "sp500" not in index or "vix" not in index:
++        gaps.append("지수·VIX 일부 미확보")
++    gaps.append("거시 지표 발표 일정(FOMC·CPI 등)은 제공 원천이 없어 반영하지 않음")
++
++    spread = None
++    execution = execution_quality or {}
++    if session == "regular":
++        if micro.get("session") == "regular" and not micro.get("stale"):
++            spread = _number(micro.get("spread_pct"))
++        if spread is None and execution.get("available"):
++            spread = _number(execution.get("spread_pct"))
++
++    extended_gap = None
++    if session != "regular" and price and closes:
++        extended_gap = (price / closes[-1] - 1.0) * 100.0
++    context = {
++        "earnings_sessions_ahead": ahead, "earnings_date": earnings_date,
++        "event_level": event_risk.get("level"), "event_reasons": event_risk.get("reasons"),
++        "sector": (confidence.get("sector_relative") or {}).get("sector"),
++        "spread_pct": spread,
++        "rvol": intraday_rvol(bars, local_now.date().isoformat()) if session == "regular" else None,
++        "extended_gap_pct": extended_gap,
++        "data_gaps": gaps,
++        **index,
++    }
++    result = se.build_short_entry(
++        price=price, atr=atr, sigma=sigma, daily=series, bars=bars, snapshot=snapshot, context=context,
++        micro=micro, rebound_evidence=se.REBOUND_EVIDENCE, reach_evidence=se.REACH_EVIDENCE, config=config)
++    result["session"] = {"key": session, "label": SESSION_LABELS.get(session, session),
++                         "as_of": local_now.strftime("%Y-%m-%d %H:%M ET")}
++    result["data_sources"] = [
++        {"name": "현재가", "source": "앱 시세(지연 가능)", "as_of": str(response.get("session_name") or "—")},
++        {"name": "일봉(지지·변동성)", "source": "Yahoo Finance",
++         "as_of": str((series["Date"] or [""])[-1])[:10] + " 완료 봉"},
++        {"name": "1시간봉(가격대별 거래량·VWAP)", "source": "Yahoo Finance(지연 가능)",
++         "as_of": bars[-1]["d"] if bars else "미확보"},
++        {"name": "체결·호가", "source": micro.get("source") or "미확보", "as_of": micro.get("as_of") or "—",
++         "session": SESSION_LABELS.get(micro.get("session"), micro.get("session"))},
++    ]
++    return result
++
++
++__all__ = ["US_TZ", "SESSION_LABELS", "us_now", "us_session", "sessions_until", "bars_from_frame",
++           "fetch_hourly_bars", "intraday_rvol", "fetch_index_context", "toss_product_code",
++           "parse_toss_microstructure", "fetch_toss_microstructure", "clear_cache", "build_for_response"]
+diff --git a/scripts/backtest_short_entry.py b/scripts/backtest_short_entry.py
+new file mode 100644
+index 0000000..d39356c
+--- /dev/null
++++ b/scripts/backtest_short_entry.py
+@@ -0,0 +1,595 @@
++"""단기 대체 진입 구간(market_briefing/short_entry.py) 워크포워드 검증.
++
++무엇을 보나
++  각 종목·각 과거 거래일 t 에서 서비스와 같은 계산(점수 → 매수 구간 → 예측 요약 → 박스 플랜)을 t 까지의
++  일봉·1시간봉만으로 다시 만들고, 1차 탐색 구간이 활성화 조건에 걸린 경우에만 단기 구간을 산출한 뒤
++  t+1 이후의 1시간봉으로 결과를 본다.
++
++사전에 고정한 정의 (결과를 본 뒤 바꾸지 않는다)
++  · 주문: 구간 중심가 지정가, 다음 4거래일 유효. 갭으로 지정가 아래에서 시작하면 시가 체결.
++          체결 순간 시가가 무효화 가격 이하면 즉시 청산으로 본다.
++  · 도달: 4거래일 안에 저가가 구간 상단 이하.
++  · 반등 성공: 체결 후(체결일 + 이후 3거래일) 무효화보다 먼저 '체결가 + 0.5×ATR' 에 도달.
++          같은 봉에서 둘 다 닿으면 손절 우선. 체결 봉에서는 종가가 목표 이상일 때만 성공.
++  · 추가 하락(MAE): 같은 창에서 체결가 대비 최저가(ATR 배수).
++  · 순수익: 목표/무효화/창 종료 종가 청산 − 왕복 비용 0.10%. R = 순수익 ÷ (지정가−무효화).
++
++비교 기준
++  · existing : 기존 1차 우선 밴드 1단계 가격에 같은 규칙으로 주문
++  · random   : 신호들의 '현재가 대비 깊이(ATR)'를 무작위로 섞어 같은 폭에 주문(5회).
++               구간 선택이 '그 정도 낮은 지정가' 이상의 정보를 갖는지 반증하는 대조군.
++  · market   : 다음 거래일 시가 시장가 매수, 같은 손익 폭
++
++한계
++  · 과거 체결강도·호가·실적 일정·뉴스는 없다 → 이 항목은 검증 대상이 아니다.
++  · 종목군은 현재 상장 종목에서 골랐다(생존 편향). 1시간봉 내부 체결 순서는 알 수 없다.
++
++사용
++    python scripts/backtest_short_entry.py --download      # datasets/short_entry_cache/ 에 일봉 5년·1시간봉 730일
++    python scripts/backtest_short_entry.py --workers 10    # 검증 실행
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import math
++import os
++import pickle
++import sys
++import tempfile
++import time
++from concurrent.futures import ProcessPoolExecutor
++from dataclasses import replace
++from typing import Any, Dict, List, Optional
++
++REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++if REPO_ROOT not in sys.path:
++    sys.path.insert(0, REPO_ROOT)
++os.environ.setdefault("STOCKORACLE_PREDICTION_LOG", os.path.join(tempfile.gettempdir(), "stockoracle_audit_learning.jsonl"))
++os.environ.setdefault("STOCKORACLE_WEEKLY_STATE", os.path.join(tempfile.gettempdir(), "stockoracle_audit_weekly.json"))
++
++import numpy as np
++import pandas as pd
++
++from market_briefing import short_entry as se
++
++CACHE_DIR = os.path.join(REPO_ROOT, "datasets", "short_entry_cache")
++DEFAULT_OUT = os.path.join(REPO_ROOT, "docs", "backtests", "short_entry_backtest_20261211.json")
++WINDOW = 252            # route 가 쓰는 일봉 길이
++HOURLY_SESSIONS = 63    # 서비스가 받는 1시간봉(3개월)과 같은 길이
++FILL_SESSIONS = 4
++REBOUND_SESSIONS = 4    # 체결일 포함
++REBOUND_ATR = 0.5
++STOP_ATR = 0.5
++COST = 0.001            # 왕복 0.10%
++SPLIT_DATE = "2025-10-01"   # 이전 = 설정 선택용, 이후 = 확인용
++
++# 대형·중형, 저가·고가, 저변동·고변동을 섞은 미국 보통주. 결과를 보기 전에 고정했다.
++UNIVERSE = (
++    "AAPL MSFT NVDA AMZN GOOGL META TSLA AVGO JPM V UNH XOM LLY HD PG COST JNJ ORCL ABBV KO BAC WMT CVX CRM AMD "
++    "NFLX ADBE CSCO MCD WFC TXN DIS INTC PFE QCOM CAT GE IBM NOW UBER PLTR SOFI COIN MSTR SMCI RIVN LCID HOOD SNOW "
++    "CRWD NET DDOG ROKU SHOP XYZ PYPL AFRM UPST MARA RIOT DKNG SNAP PINS F T VALE NIO GRAB AAL CCL KEY HBAN PCG WBD "
++    "PLUG BLK AZO REGN MELI FICO TDG DUK SO ED WM CL KMB MO VZ BMY CVS MU DELL NKE SBUX BA GM MMM TGT LOW").split()
++CONTEXT_SYMBOLS = ["^GSPC", "^IXIC", "^VIX"]
++
++# 기본값에서 한 번에 하나만 바꾼다(전수 탐색은 하지 않는다).
++VARIANTS: Dict[str, Dict[str, Any]] = {
++    "default": {},
++    "width_k_0.20": {"width_atr_k": 0.20},
++    "width_k_0.45": {"width_atr_k": 0.45},
++    "width_k_0.70": {"width_atr_k": 0.70, "width_hourly_k": 2.0},
++    "min_families_1": {"min_families": 1},
++    "min_families_3": {"min_families": 3},
++    "reach_power_0.5": {"reach_power": 0.5},
++    "reach_power_2.0": {"reach_power": 2.0},
++    "min_reach_45": {"min_reach_pct": 45.0},
++    "no_volume_node_bonus": {"volume_node_weight": 0.0},
++    "with_sideways_low": {"scenario_sideways_support": 1},
++    **{f"without_{name}": {f"family_weight_{name}": 0.0}
++       for name in ("swing", "volume", "vwap", "average", "plan")},
++}
++
++
++def _name(ticker: str) -> str:
++    return ticker.replace("^", "_idx_")
++
++
++def download() -> None:
++    import yfinance as yf
++    os.makedirs(CACHE_DIR, exist_ok=True)
++    for interval, period, symbols in (("1d", "5y", UNIVERSE + CONTEXT_SYMBOLS), ("1h", "730d", UNIVERSE)):
++        for start in range(0, len(symbols), 30):
++            chunk = symbols[start:start + 30]
++            frame = yf.download(chunk, period=period, interval=interval, auto_adjust=False, group_by="ticker",
++                                threads=True, progress=False, timeout=30)
++            for symbol in chunk:
++                try:
++                    part = frame[symbol].dropna(subset=["Close"])
++                except KeyError:
++                    continue
++                part.to_csv(os.path.join(CACHE_DIR, f"{_name(symbol)}_{interval}.csv"))
++            print(f"[short-entry] {interval} {start + len(chunk)}/{len(symbols)}", flush=True)
++
++
++def load_daily(ticker: str) -> Optional[pd.DataFrame]:
++    """분할 반영(배당 미반영) 일봉 — 1시간봉과 같은 가격 기준."""
++    path = os.path.join(CACHE_DIR, f"{_name(ticker)}_1d.csv")
++    if not os.path.exists(path):
++        return None
++    frame = pd.read_csv(path, index_col=0)
++    frame.index = pd.to_datetime(pd.Index([str(v)[:10] for v in frame.index]))
++    frame = frame[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
++    return frame[~frame.index.duplicated(keep="last")].sort_index()
++
++
++def load_hourly(ticker: str) -> List[Dict[str, Any]]:
++    path = os.path.join(CACHE_DIR, f"{_name(ticker)}_1h.csv")
++    if not os.path.exists(path):
++        return []
++    frame = pd.read_csv(path).dropna(subset=["Open", "High", "Low", "Close"])
++    days = pd.to_datetime(frame["Datetime"], utc=True).dt.tz_convert("America/New_York").dt.strftime("%Y-%m-%d")
++    return [{"d": d, "o": float(o), "h": float(h), "l": float(l), "c": float(c), "v": float(v)}
++            for d, o, h, l, c, v in zip(days, frame["Open"], frame["High"], frame["Low"], frame["Close"],
++                                        frame["Volume"].fillna(0))]
++
++
++def _by_day(ticker: str) -> tuple:
++    grouped: Dict[str, List[Dict[str, Any]]] = {}
++    for bar in load_hourly(ticker):
++        grouped.setdefault(bar["d"], []).append(bar)
++    return sorted(grouped), grouped
++
++
++# ── 1단계: 시점별 기존 분석 재현 (비싼 부분, 캐시) ─────────────────────────
++
++def build_snapshots(ticker: str, stride: int, rebuild: bool = False) -> List[Dict[str, Any]]:
++    cache = os.path.join(CACHE_DIR, f"snap_{_name(ticker)}_s{stride}.pkl")
++    if os.path.exists(cache) and not rebuild:
++        with open(cache, "rb") as handle:
++            return pickle.load(handle)
++    daily = load_daily(ticker)
++    hourly_days, _ = _by_day(ticker)
++    if daily is None or len(daily) < WINDOW + 30 or len(hourly_days) < 100:
++        return []
++
++    from api import index as ix
++    from market_briefing.box_prediction import apply_box_prediction
++    from market_briefing.confidence_engine import build_signal_confidence
++    from market_briefing.correlation_engine import correlate_and_narrow
++    from market_briefing.stock_analyzer import enrich_with_hybrid
++    from scripts.audit_prediction_layers import _NO_EVENT, _NO_FLOW, _NO_LEARNING, _as_dd, regime_series
++
++    spx = load_daily("^GSPC")
++    vix = load_daily("^VIX")
++    regimes = regime_series(spx, ix.classify_index_regime).reindex(daily.index, method="ffill").fillna("NEUTRAL").tolist()
++    spx_close = spx["Close"]
++    spx_above = (spx_close > spx_close.rolling(50).mean()).reindex(daily.index, method="ffill").tolist()
++    spx_pct5 = (spx_close.pct_change(5) * 100).reindex(daily.index, method="ffill").tolist()
++    vix_level = vix["Close"].reindex(daily.index, method="ffill").tolist()
++
++    frame = ix.add_indicators(daily.copy(), market="US")
++    full = _as_dd(frame)
++    closes = frame["Close"].to_numpy(float)
++    dates = full["Date"]
++    first_allowed = hourly_days[se.ShortEntryConfig().profile_sessions]
++    helpers = ix._load_forecast_helpers()
++    snapshots: List[Dict[str, Any]] = []
++    for t in range(WINDOW, len(frame) - (FILL_SESSIONS + REBOUND_SESSIONS), stride):
++        if dates[t] < first_allowed:
++            continue
++        dd = {key: values[t - WINDOW + 1:t + 1] for key, values in full.items()}
++        last, prev = float(closes[t]), float(closes[t - 1])
++        pct = (last - prev) / prev * 100.0
++        atr = dd["ATR"][-1]
++        if atr is None or not math.isfinite(atr) or atr <= 0:
++            continue
++        regime = regimes[t]
++        try:
++            score, _steps, patterns, geo, ai = ix.analyze_score(dd, "US", "1y")
++            for pattern in geo:
++                signal = str(pattern.get("signal") or "")
++                direction = pattern.get("direction") or (
++                    "상승" if signal.startswith("매수") else "하락" if signal.startswith("매도") else "중립")
++                patterns.append({**pattern, "direction": direction,
++                                 "conf": int(round(float(pattern.get("completion_score") or pattern.get("conf") or 0)))})
++            patterns = ix._deduplicate_pattern_types(patterns)
++            hybrid = enrich_with_hybrid(
++                closes=[float(c) for c in dd["Close"] if c is not None],
++                highs=[float(c) for c in dd["High"] if c is not None],
++                lows=[float(c) for c in dd["Low"] if c is not None],
++                volumes=[float(c) for c in dd["Volume"] if c is not None],
++                open_prices=[float(c) for c in dd["Open"] if c is not None], market="US")
++            score = ix.finalize_rule_score(score, regime=regime, debt_healthy=None, flow_adjust=0,
++                                           hybrid=hybrid)["score"]
++            prob_up, prob_down = ix.calc_probability(score, dd, "US")
++            indicators = ix.calc_indicator_signals(dd, market="US")
++            pivots = ix.calc_pivot_points(dd, market="US")
++            weekly = ix.build_weekly_analysis_context(dd, "US")
++            buy = ix.calc_buy_price(dd, last, atr, score, indicators, "US", "1y", _NO_EVENT, _NO_LEARNING, regime,
++                                    prev, pct, arty_dd=dd, weekly_context=weekly)
++            valid = [c for c in dd["Close"] if c is not None]
++            pct5 = ((valid[-1] - valid[-6]) / valid[-6] * 100.0) if len(valid) >= 6 and valid[-6] else None
++            confidence = build_signal_confidence(
++                technical_score=float(score), ai_score=None,
++                market_score={"BULL": 70.0, "NEUTRAL": 50.0, "BEAR": 30.0}.get(regime, 50.0), symbol=ticker,
++                market="US", stock_pct5d=pct5, news_items=None, history_confidence=None,
++                include_macro=False, include_sector=False, include_earnings=False)
++            target = ix.calc_target_price(dd, last, atr, "1mo", "US", weekly_context=weekly)
++            target = ix._apply_signal_confidence_to_target(target, confidence, last, atr, "US")
++            if target:
++                target = ix._normalize_target_output(target, last, "US")
++            pullback = ix.calc_pullback_analysis(dd, last, atr, score, "US", target)
++            volumes = [v for v in dd["Volume"][-21:] if v is not None]
++            ratio = (volumes[-1] / (sum(volumes[:-1]) / 20)) if len(volumes) == 21 and sum(volumes[:-1]) > 0 else 1.0
++            corr = correlate_and_narrow(
++                symbol=ticker, market="US", dd=dd, last_price=last, atr=atr, score=score, prob_up_base=prob_up,
++                prob_down_base=prob_down, target_price=target, signal_confidence=confidence,
++                indicator_signals=indicators, candlestick_patterns=patterns, pullback_analysis=pullback,
++                investor_flow=_NO_FLOW, ml_prediction=None, regime=regime, pct_change=pct, volume_ratio=ratio,
++                candle_up=bool(last >= prev), rsi=float((indicators or {}).get("rsi", 50) or 50),
++                macd_gap=float((indicators or {}).get("macd", 0) or 0)
++                - float((indicators or {}).get("signal_line", 0) or 0), event_risk=_NO_EVENT)
++            if isinstance(corr, dict):
++                prob_up = float(corr.get("prob_up_corr", prob_up))
++                prob_down = float(corr.get("prob_down_corr", prob_down))
++                narrowed = corr.get("target_narrowed")
++                if narrowed and target is not None:
++                    target = ix._normalize_target_output(dict(
++                        target, min_price=narrowed.get("min_price", target.get("min_price")),
++                        max_price=narrowed.get("max_price", target.get("max_price"))), last, "US")
++            outlook = ix.build_prediction_outlook(
++                symbol=ticker, market="US", dd=dd, last_price=last, prev_close=prev, pct_change=pct, atr=atr,
++                regime=regime, score=score, prob_up=prob_up, prob_down=prob_down, pivot_points=pivots,
++                indicator_signals=indicators, buy_price=buy, target_price=target, pullback_analysis=pullback,
++                signal_confidence=confidence, investor_flow=_NO_FLOW, ai_strategy=ai, candlestick_patterns=patterns,
++                naver=None, us_enriched=None, toss_industry=None, event_risk=_NO_EVENT, period="1mo",
++                atr_is_observed=True, dynamic_rsi=None, quote_date=None, data_warnings=[])
++            response = {"market": "US", "last_close": last, "buy_price": buy, "risk_scenarios": {},
++                        "prediction_outlook": outlook, "event_risk": _NO_EVENT, "investor_flow": _NO_FLOW,
++                        "pivot_points": pivots}
++            apply_box_prediction(response, dd)
++            sigma = (helpers["blended_daily_sigma"](list(valid), last, atr, True) or {}).get("sigma")
++        except Exception as exc:  # 한 시점의 실패가 검증 전체를 멈추지 않게 한다
++            print(f"[short-entry] {ticker} {dates[t]} 건너뜀: {type(exc).__name__}: {str(exc)[:100]}", flush=True)
++            continue
++        snapshots.append({
++            "ticker": ticker, "date": dates[t], "t": t, "price": last, "atr": float(atr), "sigma": sigma,
++            "snapshot": se.snapshot_from_response(response),
++            "context": (buy.get("strategy_rec") or {}).get("context"),
++            "vix": vix_level[t], "spx_above_sma50": bool(spx_above[t]), "spx_pct5d": spx_pct5[t],
++        })
++    with open(cache, "wb") as handle:
++        pickle.dump(snapshots, handle)
++    return snapshots
++
++
++# ── 2단계: 구간 산출과 체결 시뮬레이션 ──────────────────────────────────
++
++def simulate(future: List[Dict[str, Any]], limit: float, stop: float, atr: float,
++             zone_high: float) -> Dict[str, Any]:
++    """future = t 다음 거래일부터의 1시간봉(7거래일 이상)."""
++    sessions: List[str] = []
++    for bar in future:
++        if not sessions or sessions[-1] != bar["d"]:
++            sessions.append(bar["d"])
++    fill_days = set(sessions[:FILL_SESSIONS])
++    reached = any(bar["l"] <= zone_high for bar in future if bar["d"] in fill_days)
++    fill_index = next((i for i, bar in enumerate(future) if bar["d"] in fill_days and bar["l"] <= limit), None)
++    out = {"reached": int(reached), "filled": int(fill_index is not None), "rebound": None, "mae_atr": None,
++           "ret": None, "r": None, "stopped": None, "fill_session": None}
++    if fill_index is None:
++        return out
++    first = future[fill_index]
++    fill = min(limit, first["o"])
++    start = sessions.index(first["d"])
++    window = set(sessions[start:start + REBOUND_SESSIONS])
++    target = fill + REBOUND_ATR * atr
++    exit_price, success, stopped, lowest, last_close = None, False, False, fill, fill
++    for index in range(fill_index, len(future)):
++        bar = future[index]
++        if bar["d"] not in window:
++            break
++        lowest = min(lowest, bar["l"])
++        last_close = bar["c"]
++        if exit_price is not None:
++            continue
++        if index == fill_index:
++            if fill <= stop:
++                exit_price, stopped = fill, True
++            elif bar["l"] <= stop:
++                exit_price, stopped = stop, True
++            elif bar["c"] >= target:
++                exit_price, success = target, True
++        elif bar["o"] <= stop:
++            exit_price, stopped = bar["o"], True
++        elif bar["l"] <= stop:
++            exit_price, stopped = stop, True
++        elif bar["h"] >= target:
++            exit_price, success = max(target, bar["o"]), True
++    if exit_price is None:
++        exit_price = last_close
++    ret = exit_price / fill - 1.0 - COST
++    risk = (limit - stop) / limit
++    out.update(rebound=int(success), stopped=int(stopped), mae_atr=(fill - lowest) / atr, ret=ret,
++               r=ret / risk if risk > 0 else None, fill_session=start + 1)
++    return out
++
++
++def evaluate_ticker(ticker: str, stride: int, rebuild: bool) -> List[Dict[str, Any]]:
++    snapshots = build_snapshots(ticker, stride, rebuild)
++    if not snapshots:
++        return []
++    daily = load_daily(ticker)
++    days, by_day = _by_day(ticker)
++    day_text = daily.index.strftime("%Y-%m-%d").tolist()
++    columns = {name: daily[name].to_numpy(float).tolist() for name in ("Open", "High", "Low", "Close", "Volume")}
++    default = se.ShortEntryConfig()
++    rows: List[Dict[str, Any]] = []
++    for item in snapshots:
++        t, date, price, atr, sigma = item["t"], item["date"], item["price"], item["atr"], item["sigma"]
++        position = int(np.searchsorted(days, date, side="right"))
++        if position < default.profile_sessions or position + FILL_SESSIONS + REBOUND_SESSIONS > len(days):
++            continue
++        bars = [bar for day in days[max(0, position - HOURLY_SESSIONS):position] for bar in by_day[day]]
++        future = [bar for day in days[position:position + FILL_SESSIONS + REBOUND_SESSIONS] for bar in by_day[day]]
++        start = t - WINDOW + 1
++        series = {name: values[start:t + 1] for name, values in columns.items()}
++        series["Date"] = day_text[start:t + 1]
++        context = {"vix": item["vix"], "sp500": {"pct5d": item["spx_pct5d"],
++                                                 "above_sma50": item["spx_above_sma50"]}}
++        base = {"ticker": ticker, "date": date, "price": price, "atr": atr, "context": item["context"],
++                "vix": item["vix"], "spx_above": item["spx_above_sma50"],
++                "wave": item["snapshot"].get("wave_direction"), "atr_pct": atr / price * 100.0}
++        trigger = se.evaluate_trigger(item["snapshot"]["buy_price"], price, sigma, default)
++        reasons = "|".join(r["key"] for r in trigger["reasons"])
++        for variant, overrides in VARIANTS.items():
++            result = se.build_short_entry(price=price, atr=atr, sigma=sigma, daily=series, bars=bars,
++                                          snapshot=item["snapshot"], context=context,
++                                          config=replace(default, **overrides))
++            row = {**base, "variant": variant, "triggered": int(result["active"]), "reasons": reasons,
++                   "status": result.get("status")}
++            if result["active"] and result.get("range"):
++                low, high = result["range"]
++                center = result["center"]
++                row.update(low=low, high=high, center=center, width_pct=result["width_pct"],
++                           max_width_pct=result["max_width_pct"], depth_atr=(price - center) / atr,
++                           p_reach=result["reach"]["probability_pct"], reach_grade=result["reach"]["grade"],
++                           families=len(result["families"]), family_list="|".join(result["families"]),
++                           density=result["density"], confidence=result["confidence"]["grade"],
++                           refined=int(bool(result.get("refined_from"))))
++                row.update(simulate(future, center, low - STOP_ATR * atr, atr, high))
++            rows.append(row)
++        # 기존 1차 구간 기준선 (활성화된 시점만)
++        reference = trigger["reference"]["range"]
++        if trigger["active"] and reference:
++            low, high = reference
++            center = (low + high) / 2.0
++            row = {**base, "variant": "existing_first_step", "triggered": 1, "reasons": reasons, "status": None,
++                   "low": low, "high": high, "center": center, "depth_atr": (price - center) / atr,
++                   "width_pct": (high - low) / center * 100.0}
++            row.update(simulate(future, center, low - STOP_ATR * atr, atr, high))
++            rows.append(row)
++    return rows
++
++
++def random_controls(rows: List[Dict[str, Any]], rounds: int = 5, seed: int = 7) -> pd.DataFrame:
++    """default 신호의 깊이를 섞은 무작위 대조군과 시장가 대조군."""
++    signals = [r for r in rows if r["variant"] == "default" and r.get("center") is not None]
++    rng = np.random.default_rng(seed)
++    depths = np.array([r["depth_atr"] for r in signals])
++    cache: Dict[str, tuple] = {}
++    out: List[Dict[str, Any]] = []
++    for round_index in range(rounds):
++        shuffled = rng.permutation(depths)
++        for row, depth in zip(signals, shuffled):
++            ticker = row["ticker"]
++            if ticker not in cache:
++                cache[ticker] = _by_day(ticker)
++            days, by_day = cache[ticker]
++            position = int(np.searchsorted(days, row["date"], side="right"))
++            future = [bar for day in days[position:position + FILL_SESSIONS + REBOUND_SESSIONS] for bar in by_day[day]]
++            price, atr = row["price"], row["atr"]
++            half = (row["high"] - row["low"]) / 2.0
++            center = price - depth * atr
++            result = simulate(future, center, center - half - STOP_ATR * atr, atr, center + half)
++            out.append({"ticker": ticker, "date": row["date"], "variant": "random", "round": round_index,
++                        "depth_atr": depth, **result})
++            if round_index == 0:
++                first_open = future[0]["o"]
++                stop_distance = row["center"] - (row["low"] - STOP_ATR * atr)
++                market = simulate(future, first_open, first_open - stop_distance, atr, first_open)
++                out.append({"ticker": ticker, "date": row["date"], "variant": "market", "round": 0, **market})
++    return pd.DataFrame(out)
++
++
++# ── 요약 ──────────────────────────────────────────────────────────────
++
++def _round(value: Any, digits: int = 4) -> Any:
++    try:
++        number = float(value)
++    except (TypeError, ValueError):
++        return None
++    return round(number, digits) if math.isfinite(number) else None
++
++
++def outcome_stats(frame: pd.DataFrame) -> Dict[str, Any]:
++    if frame.empty or "filled" not in frame:
++        return {"signals": 0}
++    signals = frame[frame["filled"].notna()]
++    if signals.empty:
++        return {"signals": 0}
++    filled = signals[signals["filled"] == 1]
++    out = {"signals": int(len(signals)), "reach_rate": _round(signals["reached"].astype(float).mean()),
++           "fill_rate": _round(signals["filled"].astype(float).mean()), "fills": int(len(filled))}
++    if len(filled):
++        ret = filled["ret"].astype(float)
++        out.update(
++            rebound_rate=_round(filled["rebound"].astype(float).mean()),
++            stop_rate=_round(filled["stopped"].astype(float).mean()),
++            mae_atr_mean=_round(filled["mae_atr"].astype(float).mean()),
++            mae_atr_p90=_round(filled["mae_atr"].astype(float).quantile(0.9)),
++            net_return_per_fill_pct=_round(ret.mean() * 100),
++            net_return_per_signal_pct=_round(ret.sum() / len(signals) * 100),
++            r_mean=_round(filled["r"].astype(float).mean()),
++            return_over_std=_round(ret.mean() / ret.std()) if ret.std() > 0 else None)
++    for column in ("width_pct", "depth_atr"):
++        if column in signals and signals[column].notna().any():
++            out[column + "_median"] = _round(signals[column].astype(float).median(), 3)
++    return out
++
++
++def block_diff(signal: pd.DataFrame, control: pd.DataFrame, column: str, filled_only: bool,
++               n: int = 500, seed: int = 11) -> Dict[str, Any]:
++    """(종목, 월) 블록 부트스트랩으로 signal − control 평균 차이의 95% 구간."""
++    def prepare(frame: pd.DataFrame) -> pd.DataFrame:
++        part = frame[frame["filled"] == 1] if filled_only else frame[frame["filled"].notna()]
++        part = part.assign(value=part[column].astype(float), block=part["ticker"] + part["date"].str[:7])
++        return part.groupby("block")["value"].agg(["sum", "size"])
++
++    a, b = prepare(signal), prepare(control)
++    blocks = sorted(set(a.index) | set(b.index))
++    if not blocks:
++        return {}
++    a, b = a.reindex(blocks).fillna(0.0), b.reindex(blocks).fillna(0.0)
++    sa, na = a["sum"].to_numpy(), a["size"].to_numpy()
++    sb, nb = b["sum"].to_numpy(), b["size"].to_numpy()
++    if na.sum() == 0 or nb.sum() == 0:
++        return {}
++    rng = np.random.default_rng(seed)
++    values = []
++    for _ in range(n):
++        pick = rng.integers(0, len(blocks), len(blocks))
++        if na[pick].sum() and nb[pick].sum():
++            values.append(sa[pick].sum() / na[pick].sum() - sb[pick].sum() / nb[pick].sum())
++    low, high = np.percentile(values, [2.5, 97.5])
++    return {"diff": _round(sa.sum() / na.sum() - sb.sum() / nb.sum(), 5), "ci95": [_round(low, 5), _round(high, 5)]}
++
++
++def breakdown(frame: pd.DataFrame) -> Dict[str, Any]:
++    frame = frame[frame["filled"].notna()].copy()
++    if frame.empty:
++        return {}
++    frame["depth_bucket"] = pd.cut(frame["depth_atr"], [-9, 0.25, 0.5, 1.0, 1.5, 99]).astype(str)
++    frame["density_bucket"] = pd.cut(frame["density"].astype(float), [-1, 0.5, 1.0, 1.5, 999]).astype(str)
++    frame["vix_bucket"] = pd.cut(frame["vix"], [0, 16, 22, 30, 999]).astype(str)
++    frame["atr_bucket"] = pd.cut(frame["atr_pct"], [0, 2, 3.5, 6, 999]).astype(str)
++    out: Dict[str, Any] = {}
++    for column in ("depth_bucket", "families", "density_bucket", "context", "vix_bucket", "spx_above", "wave",
++                   "status", "confidence", "atr_bucket", "reach_grade"):
++        out[column] = {str(key): outcome_stats(group) for key, group in frame.groupby(column, dropna=False)
++                       if len(group) >= 100}
++    return out
++
++
++def calibration(frame: pd.DataFrame) -> Dict[str, Any]:
++    if "p_reach" not in frame:
++        return {}
++    frame = frame[frame["filled"].notna() & frame["p_reach"].notna()]
++    if frame.empty:
++        return {}
++    p = frame["p_reach"].astype(float) / 100.0
++    y = frame["filled"].astype(float)
++    bins = pd.cut(p, [0, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 1.0], include_lowest=True)
++    table = frame.assign(p=p, y=y).groupby(bins, observed=True).agg(n=("y", "size"), predicted=("p", "mean"),
++                                                                    realized=("y", "mean"))
++    return {"n": int(len(frame)), "mean_predicted": _round(p.mean()), "realized_fill_rate": _round(y.mean()),
++            "brier": _round(((p - y) ** 2).mean()), "brier_constant": _round(((y.mean() - y) ** 2).mean()),
++            "bins": [{"bin": str(k), "n": int(v.n), "predicted": _round(v.predicted), "realized": _round(v.realized)}
++                     for k, v in table.iterrows()]}
++
++
++def summarize(rows: pd.DataFrame, controls: pd.DataFrame) -> Dict[str, Any]:
++    out: Dict[str, Any] = {"tickers": int(rows["ticker"].nunique()),
++                           "period": [str(rows["date"].min()), str(rows["date"].max())], "split_date": SPLIT_DATE,
++                           "definitions": {"fill_sessions": FILL_SESSIONS, "rebound_sessions": REBOUND_SESSIONS,
++                                           "rebound_atr": REBOUND_ATR, "stop_atr": STOP_ATR, "round_trip_cost": COST},
++                           "splits": {}}
++    for split, mask, cmask in (("development", rows["date"] < SPLIT_DATE, controls["date"] < SPLIT_DATE),
++                               ("validation", rows["date"] >= SPLIT_DATE, controls["date"] >= SPLIT_DATE),
++                               ("all", rows["date"] >= "", controls["date"] >= "")):
++        part, ctrl = rows[mask], controls[cmask]
++        default = part[part["variant"] == "default"]
++        block: Dict[str, Any] = {
++            "samples": int(len(default)), "triggered": int(default["triggered"].sum()),
++            "trigger_reasons": default[default["triggered"] == 1]["reasons"].value_counts().head(8).to_dict(),
++            "status": default[default["triggered"] == 1]["status"].value_counts().to_dict(),
++            "variants": {}}
++        for variant in list(VARIANTS) + ["existing_first_step"]:
++            group = part[part["variant"] == variant]
++            stats = outcome_stats(group)
++            if variant != "existing_first_step":
++                active = group[group["triggered"] == 1]
++                if len(active):
++                    stats["zone_found_rate"] = _round(active["center"].notna().mean())
++                    stats["refined_share"] = _round(active["refined"].dropna().astype(float).mean())
++            block["variants"][variant] = stats
++        random = ctrl[ctrl["variant"] == "random"]
++        block["controls"] = {name: outcome_stats(ctrl[ctrl["variant"] == name]) for name in ("random", "market")}
++        existing = part[part["variant"] == "existing_first_step"]
++        for name, other in (("default_minus_random", random), ("default_minus_existing", existing)):
++            block[name] = {"fill_rate": block_diff(default, other, "filled", False),
++                           "rebound_rate": block_diff(default, other, "rebound", True),
++                           "net_return_per_fill": block_diff(default, other, "ret", True),
++                           "mae_atr": block_diff(default, other, "mae_atr", True)}
++        block["reach_calibration"] = calibration(default)
++        block["breakdown"] = breakdown(default)
++        out["splits"][split] = block
++    quarters = {}
++    default = rows[(rows["variant"] == "default") & rows["filled"].notna()]
++    random = controls[controls["variant"] == "random"]
++    labels = pd.PeriodIndex(pd.to_datetime(default["date"]), freq="Q").astype(str)
++    for quarter, group in default.groupby(np.asarray(labels)):
++        a = outcome_stats(group)
++        b = outcome_stats(random[random["date"].isin(set(group["date"]))])
++        quarters[str(quarter)] = {"fills": a.get("fills"), "rebound": a.get("rebound_rate"),
++                                  "rebound_random": b.get("rebound_rate"), "ret": a.get("net_return_per_fill_pct"),
++                                  "ret_random": b.get("net_return_per_fill_pct")}
++    out["quarters"] = quarters
++    return out
++
++
++def main(argv: Optional[List[str]] = None) -> int:
++    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    parser.add_argument("--download", action="store_true", help="데이터만 내려받고 끝낸다")
++    parser.add_argument("--stride", type=int, default=5)
++    parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 2))
++    parser.add_argument("--tickers", default="")
++    parser.add_argument("--rebuild", action="store_true", help="1단계 스냅샷 캐시를 다시 만든다")
++    parser.add_argument("--rows-csv", default="", help="시점별 결과 CSV(분석용, 선택)")
++    parser.add_argument("--out", default=DEFAULT_OUT)
++    args = parser.parse_args(argv)
++    if args.download:
++        download()
++        return 0
++    tickers = [t.strip().upper() for t in args.tickers.split(",") if t.strip()] or UNIVERSE
++    started = time.time()
++    rows: List[Dict[str, Any]] = []
++    with ProcessPoolExecutor(max_workers=args.workers) as pool:
++        futures = {ticker: pool.submit(evaluate_ticker, ticker, args.stride, args.rebuild) for ticker in tickers}
++        for number, (ticker, future) in enumerate(futures.items(), 1):
++            try:
++                rows.extend(future.result())
++            except Exception as exc:
++                print(f"[short-entry] {ticker} 실패: {type(exc).__name__}: {exc}", flush=True)
++            if number % 10 == 0:
++                print(f"[short-entry] {number}/{len(tickers)} 행 {len(rows)} ({time.time() - started:.0f}s)", flush=True)
++    if not rows:
++        print("[short-entry] 결과가 없습니다. --download 로 데이터를 먼저 받으세요.")
++        return 1
++    frame = pd.DataFrame(rows)
++    controls = random_controls(rows)
++    summary = summarize(frame, controls)
++    summary.update(generated_at=time.strftime("%Y-%m-%dT%H:%M:%S"), stride=args.stride,
++                   config=se.config_dict(se.ShortEntryConfig()))
++    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
++    with open(args.out, "w", encoding="utf-8") as handle:
++        json.dump(summary, handle, ensure_ascii=False, indent=1, default=str)
++    if args.rows_csv:
++        frame.to_csv(args.rows_csv, index=False)
++        controls.to_csv(args.rows_csv[:-4] + ".controls.csv", index=False)
++    print(f"[short-entry] 완료 {time.time() - started:.0f}s → {args.out}")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests/test_box_plan.py b/tests/test_box_plan.py
+index a459265..2c9cf05 100644
+--- a/tests/test_box_plan.py
++++ b/tests/test_box_plan.py
+@@ -456,7 +456,7 @@ console.log(JSON.stringify({plan: elements['box-execution-section'].innerHTML, h
+     return json.loads(result.stdout)
+ 
+ 
+-def test_decision_card_puts_conclusion_first_and_folds_details():
++def test_decision_card_shows_conclusion_without_repeats_or_detail_fold():
+     seq = make_seq(last_close=51000, prev_close=51100)
+     plan = plan_for(seq, current=51000)
+     data = {'prediction_outlook': {'decision': {'key': 'watch'}},
+@@ -469,17 +469,21 @@ def test_decision_card_puts_conclusion_first_and_folds_details():
+     assert rendered['hidden'] is False
+     assert html.count('🧭 박스 실행 플랜') == 1
+     assert '조건부 매수' in html and '가격 도달 대기' in html
+-    head, details = html.split('<details', 1)
+     for label in ('현재가', '박스 하단', '박스 상단', '1차 매수 후보', '매수 조건', '대기 기준',
+                   '예상 대기 기간', '손절 기준', '1차 목표 · 박스 중간', '2차 목표 · 박스 상단', '예상 손익비', '매수 취소 조건',
+                   '💡 지금 무엇을 해야 하나?', '⏳ 언제 매수할 수 있나?', '⚠️ 언제 계획을 취소하나?'):
+-        assert label in head, label
+-    assert '48,000~48,500원' in head and '47,650원' in head
+-    assert '영상에서 확인한 원칙' in details
+-    # The old midline-magnet/pressure/speed reference card is no longer part of the detail fold.
+-    for gone in ('참고: 중간선 자석', '매매 국면', '중간선 자석', '압력(프록시)', '분할 청산',
++        assert label in html, label
++    assert '48,000~48,500원' in html and '47,650원' in html
++    # 2026-12-11: 판단·단계 문구는 제목 줄과 본문에서 한 번씩만, 「계산 근거·세부 분석 보기」 접힘 영역은 삭제.
++    verdict, stage = plan['verdict'], plan['stage']['label']
++    assert f"{verdict['label']} — " not in html
++    assert f'<span class="bxp-chip">{stage}</span>' not in html
++    for gone in ('<details', '계산 근거·세부 분석 보기', '영상에서 확인한 원칙', 'bxp-details', 'bxp-boxes',
++                 '참고: 중간선 자석', '매매 국면', '중간선 자석', '압력(프록시)', '분할 청산',
+                  '수평 박스도, 유효한 추세 재시험도 없음', '일봉 OHLCV 프록시', '영상 기준: 방향 없는 구간은 매매 제외'):
+         assert gone not in html, gone
++    # 접힘 영역에만 쓰던 값은 화면에서 빠져도 응답에는 남는다.
++    assert plan['evidence'] and plan['sources']['video']
+ 
+ 
+ def test_response_without_execution_plan_renders_nothing():
+@@ -501,11 +505,10 @@ def test_decision_card_shows_conditional_reentry_price_after_breakdown():
+     data = {'prediction_outlook': {}, 'box_range': {'execution_plan': plan}, 'buy_price': {'box_stage_display': True},
+             'risk_scenarios': None}
+     html = _render(data)['plan']
+-    head = html.split('<details', 1)[0]
+-    assert '매수 제외' in head and 'bxp-cond">조건부<' in head
+-    assert '46,000~46,400원' in head and '재진입 후보(조건부)' in head
+-    assert '45,650원' in head and '이미 보유 중이라면' in head and '47,650원' in head
+-    assert '산출 불가' not in head and '조건 미충족' not in head
++    assert '매수 제외' in html and 'bxp-cond">조건부<' in html
++    assert '46,000~46,400원' in html and '재진입 후보(조건부)' in html
++    assert '45,650원' in html and '이미 보유 중이라면' in html and '47,650원' in html
++    assert '산출 불가' not in html and '조건 미충족' not in html
+ 
+ 
+ def test_decision_card_tags_every_non_buy_price_zone_as_conditional():
+diff --git a/tests/test_forecast_ui_cleanup_20261026.py b/tests/test_forecast_ui_cleanup_20261026.py
+index 097bc4e..dfd00d4 100644
+--- a/tests/test_forecast_ui_cleanup_20261026.py
++++ b/tests/test_forecast_ui_cleanup_20261026.py
+@@ -8,4 +8,5 @@ def test_requested_forecast_panels_and_legacy_sentence_are_removed():
+     assert '박스권 미확인으로 기존 지표·변동성 기반 참고 가격을 표시합니다.' not in HTML
+     renderer = HTML.split('function renderPredictionSections', 1)[1].split('function renderForecast', 1)[0]
+     assert 'prediction-status-section' not in renderer
+-    assert '${waveHtml}' in renderer  # independent wave analysis remains visible
++    assert '${waveHtml}' not in renderer  # 2026-12-11: 파동 분석 영역도 화면에서 삭제
++    assert '${decisionHtml}${stagesHtml}' in renderer
+diff --git a/tests/test_prediction_outlook.py b/tests/test_prediction_outlook.py
+index 7544809..c01675a 100644
+--- a/tests/test_prediction_outlook.py
++++ b/tests/test_prediction_outlook.py
+@@ -907,7 +907,8 @@ def test_forecast_wait_state_keeps_all_entry_bands_and_detailed_risk_forecasts()
+         "function renderTechnicalSignals", 1
+     )[0]
+ 
+-    assert "const entryBandsHtml = `${aggBandsHtml}${recBandsHtml}`;" in renderer
++    # 2026-12-11: 단기 대체 진입 카드는 1차 바로 아래에 끼운다(1·2차 구간은 그대로 항상 표시).
++    assert "const entryBandsHtml = `${aggBandsHtml}${renderShortEntryCard(d, isKrx)}${recBandsHtml}`;" in renderer
+     assert "closestWaitBand" not in renderer
+     assert "daysToEarnings >= 0 && daysToEarnings <= 5" in renderer
+     assert "현재가 대비 ${_stopPct}%" in renderer
+diff --git a/tests/test_short_entry.py b/tests/test_short_entry.py
+new file mode 100644
+index 0000000..1e3cc1d
+--- /dev/null
++++ b/tests/test_short_entry.py
+@@ -0,0 +1,624 @@
++"""🎯 단기 최적 매수 구간 · 대체 진입 전략 — 활성화 조건, 구간 산출, 수급·위험 판정, 데이터 수집, 화면."""
++import datetime as dt
++import json
++import math
++import random
++import subprocess
++from zoneinfo import ZoneInfo
++
++import pandas as pd
++import pytest
++
++from market_briefing import short_entry as se
++from market_briefing import short_entry_data as sed
++from market_briefing.forecast_model import blended_daily_sigma
++
++ET = ZoneInfo("America/New_York")
++
++
++# ── 합성 시장 ─────────────────────────────────────────────────────────────
++
++def business_days(count, end=dt.date(2026, 12, 10)):
++    days, day = [], end
++    while len(days) < count:
++        if day.weekday() < 5:
++            days.append(day.isoformat())
++        day -= dt.timedelta(days=1)
++    return days[::-1]
++
++
++def market(price=100.0, atr_pct=2.0, drift=0.0, days=260, volume=5_000_000.0, seed=3):
++    """마지막 종가가 price 인 일봉과, 최근 63일의 1시간봉."""
++    rng = random.Random(seed)
++    closes, level = [], 1.0
++    for _ in range(days):
++        level *= math.exp(drift + rng.gauss(0, atr_pct / 160.0))
++        closes.append(level)
++    closes = [c * price / closes[-1] for c in closes]
++    daily = {"Date": business_days(days), "Open": [], "High": [], "Low": [], "Close": closes, "Volume": []}
++    previous = closes[0]
++    for close in closes:
++        opening = previous
++        daily["Open"].append(opening)
++        daily["High"].append(max(opening, close) * (1 + atr_pct / 250.0))
++        daily["Low"].append(min(opening, close) * (1 - atr_pct / 250.0))
++        daily["Volume"].append(volume * rng.uniform(0.7, 1.3))
++        previous = close
++    bars = []
++    for i in range(days - 63, days):
++        o, h, l, c, v = (daily[k][i] for k in ("Open", "High", "Low", "Close", "Volume"))
++        path = [o, (o + l) / 2, l, (l + h) / 2, h, (h + c) / 2, c, c]
++        for a, b in zip(path, path[1:]):
++            bars.append({"d": daily["Date"][i], "o": a, "h": max(a, b), "l": min(a, b), "c": b, "v": v / 7})
++    return daily, bars
++
++
++def snapshot(price, days=(3, 12), depth=0.05, action="split_buy", **extra):
++    step = {"label": "1단계", "price": price * (1 - depth),
++            "price_range": [price * (1 - depth - 0.003), price * (1 - depth + 0.003)],
++            "days_min": days[0], "days_max": days[1]}
++    base = {"buy_price": {"aggressive_bands": [{"band": "A", "steps": [step]}],
++                          "strategy_rec": {"priority_band": "A", "action_key": action}},
++            "pivot_points": {}, "scenarios": [], "box": {}, "strategy_action": action,
++            "decision_key": "watch", "wave_direction": "중립"}
++    base.update(extra)
++    return base
++
++
++def run(price=100.0, atr_pct=2.0, config=None, context=None, micro=None, snap=None, **market_args):
++    daily, bars = market(price=price, atr_pct=atr_pct, **market_args)
++    atr = sed.wilder_atr(daily)
++    sigma = blended_daily_sigma(daily["Close"], price, atr, True)["sigma"]
++    return se.build_short_entry(price=price, atr=atr, sigma=sigma, daily=daily, bars=bars,
++                                snapshot=snap or snapshot(price), context=context or {}, micro=micro,
++                                config=config)
++
++
++def assert_valid_zone(result, price):
++    low, high = result["range"]
++    assert 0 < low < high
++    assert result["center"] == pytest.approx((low + high) / 2, abs=se.tick_size(price))
++    width = (high - low) / ((high + low) / 2) * 100
++    assert result["width_pct"] == pytest.approx(width, abs=0.01)
++    assert width <= result["max_width_pct"] + se.tick_size(price) / price * 100
++    assert high <= price * 1.01
++    assert result["invalidation"] < low
++    assert result["expected_days"][0] >= 1 and result["expected_days"][1] <= 4
++    assert len(result["families"]) >= 2
++    for value in (low, high, result["center"], result["invalidation"]):
++        assert value == pytest.approx(se.round_to_tick(value), abs=1e-9)
++    json.dumps(result, allow_nan=False)
++
++
++# ── 활성화 조건 ───────────────────────────────────────────────────────────
++
++def trigger_for(**kwargs):
++    return se.evaluate_trigger(snapshot(100.0, **kwargs)["buy_price"], 100.0, 0.02, se.ShortEntryConfig())
++
++
++def test_period_within_four_sessions_does_not_activate():
++    result = trigger_for(days=(1, 4), depth=0.01)
++    assert result["active"] is False and result["reasons"] == []
++    assert result["reference"]["days_max"] == 4
++
++
++@pytest.mark.parametrize("days, key", [((3, 12), "period_over"), ((5, 20), "period_over"), ((1, 5), "period_over"),
++                                       ((None, None), "period_missing")])
++def test_period_over_or_missing_activates(days, key):
++    result = trigger_for(days=days, depth=0.01)
++    assert result["active"] and key in [r["key"] for r in result["reasons"]]
++
++
++def test_missing_price_and_low_reach_activate():
++    empty = se.evaluate_trigger({"aggressive_bands": []}, 100.0, 0.02, se.ShortEntryConfig())
++    assert empty["active"] and empty["reasons"][0]["key"] == "no_price"
++    far = trigger_for(days=(1, 3), depth=0.10)   # 기간 표기는 짧아도 4일 도달 가능성이 낮다
++    assert [r["key"] for r in far["reasons"]] == ["low_reach"]
++
++
++def test_priority_band_is_the_reference():
++    buy = snapshot(100.0, days=(1, 3), depth=0.01)["buy_price"]
++    buy["aggressive_bands"].append({"band": "B", "steps": [
++        {"label": "1단계", "price": 90.0, "price_range": [89.8, 90.2], "days_min": 6, "days_max": 20}]})
++    buy["strategy_rec"]["priority_band"] = "B"
++    result = se.evaluate_trigger(buy, 100.0, 0.02, se.ShortEntryConfig())
++    assert result["active"] and result["reference"]["band"] == "B" and result["reference"]["days_max"] == 20
++
++
++def test_inactive_result_has_no_price_fields():
++    result = run(snap=snapshot(100.0, days=(1, 3), depth=0.01))
++    assert result["active"] is False and "range" not in result
++
++
++# ── 구간 산출 ─────────────────────────────────────────────────────────────
++
++@pytest.mark.parametrize("price", [0.85, 7.5, 100.0, 3200.0])
++def test_zone_is_valid_for_low_and_high_priced_stocks(price):
++    result = run(price=price)
++    assert result["active"] and result["status"] in ("conditional", "wait", "no_zone")
++    assert result["range"] is not None, result.get("summary")
++    assert_valid_zone(result, price)
++
++
++@pytest.mark.parametrize("atr_pct", [0.9, 2.0, 7.0])
++def test_width_cap_follows_volatility(atr_pct):
++    result = run(atr_pct=atr_pct)
++    assert result["max_width_pct"] <= se.ShortEntryConfig().width_max_pct
++    if result["range"]:
++        assert_valid_zone(result, 100.0)
++
++
++def test_wider_volatility_allows_wider_zone():
++    assert run(atr_pct=6.0)["max_width_pct"] > run(atr_pct=1.2)["max_width_pct"]
++
++
++@pytest.mark.parametrize("drift", [0.004, 0.0, -0.004])
++def test_up_sideways_down_trends(drift):
++    result = run(drift=drift)
++    assert result["status"] in ("conditional", "wait", "no_zone")
++    if result["range"]:
++        assert_valid_zone(result, 100.0)
++
++
++def test_only_status_labels_and_grades_are_used():
++    result = run()
++    assert result["status_label"] == se.STATUS_LABELS[result["status"]]
++    assert result["reach"]["grade"] in ("높음", "보통", "낮음")
++    assert result["confidence"]["grade"] in ("보통", "낮음")        # 검증 우위 미입증 → '높음' 없음
++    assert result["rebound"]["grade"] == "산출 불가"                # 검증 근거를 주지 않으면 만들지 않는다
++
++
++def test_wide_support_cluster_is_narrowed_to_one_contiguous_window():
++    config = se.ShortEntryConfig()
++    supports = [{"price": p, "family": f, "label": f} for p, f in
++                ((99.4, "swing"), (99.0, "average"), (98.6, "plan"), (98.2, "volume"), (97.8, "vwap"))]
++    levels = {"supports": supports, "resistances": [{"price": 102.0, "label": "R"}], "profile": None}
++    limit = {"cap_pct": 0.5, "floor_pct": 0.2}
++    found = se.search_zone(100.0, 2.0, 0.02, levels, limit, None, config)
++    window = found["window"]
++    width = (window["high"] - window["low"]) / ((window["high"] + window["low"]) / 2) * 100
++    assert width <= 0.5 + 1e-9
++    assert window["refined_from"]["width_pct"] > 0.5
++    assert len(window["families"]) >= 2
++    # 넓은 덩어리의 양 끝을 자른 평균이 아니라 근거가 겹치는 한 구간을 고른다(현재가에 가까운 쪽 우선).
++    assert window["high"] >= 99.0
++
++
++def test_no_zone_when_support_evidence_does_not_overlap():
++    config = se.ShortEntryConfig()
++    levels = {"supports": [{"price": 99.0, "family": "swing", "label": "a"},
++                           {"price": 96.0, "family": "average", "label": "b"}],
++              "resistances": [], "profile": None}
++    found = se.search_zone(100.0, 2.0, 0.02, levels, {"cap_pct": 0.6, "floor_pct": 0.2}, None, config)
++    assert found["window"] is None and found["rejected"]["evidence"] > 0
++
++
++def test_no_valid_zone_reports_status_without_a_price():
++    result = run(config=se.ShortEntryConfig(min_families=9))
++    assert result["status"] == "no_zone" and result["status_label"] == "유효 매수 구간 미확인"
++    assert result["range"] is None and result["center"] is None and result["invalidation"] is None
++    assert result["no_zone_reasons"]
++
++
++def test_zone_never_sits_below_existing_scenario_invalidation():
++    snap = snapshot(100.0, scenarios=[{"key": "downside", "price_range": [98.9, 99.0], "probability": 30,
++                                       "checks": [{"label": "손실 제한", "value": 98.9}]}])
++    result = run(snap=snap)
++    if result["range"]:
++        assert result["range"][0] >= 98.9
++
++
++def test_sideways_scenario_low_is_not_counted_as_support():
++    daily, bars = market()
++    snap = snapshot(100.0, scenarios=[{"key": "sideways", "price_range": [97.0, 103.0], "probability": 40}])
++    levels = se.collect_levels(snap, se.clean_daily(daily), se.clean_bars(bars), 100.0, 2.0, se.ShortEntryConfig())
++    assert not [x for x in levels["supports"] if x["label"] == "횡보 시나리오 하단"]
++    assert any(x["label"] == "횡보 시나리오 상단" for x in levels["resistances"])
++
++
++def test_existing_analysis_prices_count_as_one_family_and_copies_are_ignored():
++    daily, bars = market()
++    series = se.clean_daily(daily)
++    low5 = min(series["Low"][-5:])                       # 가격 구조 계열이 이미 가진 값
++    snap = snapshot(100.0, scenarios=[{"key": "downside", "price_range": [90.0, low5], "probability": 30}])
++    snap["buy_price"]["support_zone"] = low5             # 같은 값을 옮긴 '기존 지지 구간'
++    snap["buy_price"]["fib"] = {"f382": 97.123}          # 다른 값은 '기존 분석 가격' 계열
++    levels = se.collect_levels(snap, series, se.clean_bars(bars), 100.0, 2.0, se.ShortEntryConfig())
++    plan = {x["label"] for x in levels["supports"] if x["family"] == "plan"}
++    assert "기존 지지 구간" not in plan and "하락 시나리오 주요 지지" not in plan
++    assert "피보나치 38.2%" in plan
++    assert {x["family"] for x in levels["supports"]} <= set(se.FAMILY_LABELS)
++
++
++def test_reach_history_is_attached_only_from_evidence():
++    daily, bars = market()
++    args = dict(price=100.0, atr=sed.wilder_atr(daily), sigma=0.0125, daily=daily, bars=bars, snapshot=snapshot(100.0))
++    plain = se.build_short_entry(**args)
++    assert plain["range"] and plain["reach"]["history"] is None
++    noted = se.build_short_entry(**args, reach_evidence={"grades": {plain["reach"]["grade"]: "과거 기록"}},
++                                 rebound_evidence={"basis": "전체 비율"})
++    assert noted["reach"]["history"] == "과거 기록"
++    assert noted["rebound"] == {"grade": "산출 불가", "basis": "전체 비율"}
++    assert noted["confidence"]["grade"] == "낮음" and noted["range"] == plain["range"]
++
++
++@pytest.mark.parametrize("change", ["short_history", "no_atr", "bad_price"])
++def test_missing_core_data_is_unavailable(change):
++    daily, bars = market(days=40 if change == "short_history" else 260)
++    result = se.build_short_entry(price=0.0 if change == "bad_price" else 100.0,
++                                  atr=None if change == "no_atr" else 2.0, sigma=0.02, daily=daily, bars=bars,
++                                  snapshot=snapshot(100.0))
++    assert result["status"] == "unavailable" and result["range"] is None and result["data_gaps"]
++
++
++def test_split_like_price_discontinuity_is_unavailable():
++    daily, bars = market()
++    result = se.build_short_entry(price=25.0, atr=2.0, sigma=0.02, daily=daily, bars=bars,
++                                  snapshot=snapshot(25.0))
++    assert result["status"] == "unavailable" and "가격 불연속" in result["summary"]
++
++
++def test_without_intraday_bars_volume_profile_is_reported_missing():
++    daily, _ = market()
++    result = se.build_short_entry(price=100.0, atr=2.0, sigma=0.02, daily=daily, bars=[], snapshot=snapshot(100.0))
++    assert result["volume_profile"] is None and any("1시간봉" in gap for gap in result["data_gaps"])
++    assert result["flow"]["label"] == "산출 불가" and result["flow"]["strength_pct"] is None
++
++
++def test_invalid_rows_are_ignored_not_filled():
++    daily = {"Date": ["a", "b", "c"], "Open": [1, None, 1], "High": [2, 2, 0.5], "Low": [1, 1, 1],
++             "Close": [1.5, 1.5, 1.5], "Volume": [-5, 10, 10]}
++    clean = se.clean_daily(daily)
++    assert clean["Date"] == ["a"] and clean["Volume"] == [None]
++    assert se.clean_bars([{"h": 1, "l": 2, "c": 1, "v": 5}, {"h": 2, "l": 1, "c": 1.5, "v": float("nan")}]) == []
++
++
++# ── 거래량·수급·위험 ──────────────────────────────────────────────────────
++
++def test_volume_profile_finds_the_heavy_price():
++    bars = [{"d": "d", "o": 10, "h": 10.2, "l": 10.0, "c": 10.1, "v": 100} for _ in range(12)]
++    bars += [{"d": "d", "o": 11, "h": 11.2, "l": 11.0, "c": 11.1, "v": 5000} for _ in range(4)]
++    profile = se.volume_profile(bars, 0.1)
++    assert 11.0 <= profile["poc"] <= 11.2
++    assert se.profile_density(profile, 11.0, 11.2) > 1 > se.profile_density(profile, 10.4, 10.8)
++
++
++def test_missing_strength_falls_back_to_labelled_estimate():
++    flow = se.flow_summary(None, market()[1], se.ShortEntryConfig())
++    assert flow["measured"] is False and flow["strength_pct"] is None and flow["recent_strength_pct"] is None
++    assert "추정" in flow["label"]
++
++
++def test_zero_sell_volume_does_not_divide():
++    flow = se.flow_summary({"tick_buy_volume": 500, "tick_sell_volume": 0, "tick_count": 12}, [],
++                           se.ShortEntryConfig())
++    assert flow["recent_strength_pct"] is None and "계산할 수 없" in flow["recent_note"]
++    tiny = se.flow_summary({"tick_buy_volume": 5, "tick_sell_volume": 3}, [], se.ShortEntryConfig())
++    assert tiny["recent_strength_pct"] is None and "표본" in tiny["recent_note"]
++
++
++def test_trade_strength_and_order_book_are_reported_separately():
++    flow = se.flow_summary({"strength_pct": 130.0, "tick_buy_volume": 300, "tick_sell_volume": 600,
++                            "book_buy_quantity": 100, "book_sell_quantity": 400, "tick_count": 50},
++                           [], se.ShortEntryConfig())
++    assert flow["label"] == "매수세 우위" and flow["recent_strength_pct"] == 50.0
++    assert flow["book_ratio"] == 0.25 and flow["book_note"] == "매도 잔량 우위"
++
++
++def test_zone_flow_only_counts_prices_inside_the_zone():
++    micro = {"ticks": [[99.0, 200, "BUY"], [99.05, 100, "SELL"], [101.0, 900, "SELL"]],
++             "book_bids": [[99.02, 300], [100.0, 700]]}
++    zone = se.zone_flow(micro, 98.9, 99.1, se.ShortEntryConfig())
++    assert zone["tick_strength_pct"] == 200.0 and zone["bid_quantity"] == 300 and zone["bid_share_pct"] == 30.0
++    away = se.zone_flow(micro, 90.0, 90.5, se.ShortEntryConfig())
++    assert away["tick_volume"] is None and "닿지 않" in away["note"]
++
++
++@pytest.mark.parametrize("context, word", [
++    ({"earnings_sessions_ahead": 2, "earnings_date": "2026-12-14"}, "실적 발표"),
++    ({"earnings_sessions_ahead": 0, "earnings_date": "2026-12-10"}, "실적 발표 오늘"),
++    ({"spread_pct": 1.4}, "스프레드"),
++    ({"vix": 36.0}, "VIX"),
++    ({"event_level": "high", "event_reasons": ["FDA 심사"]}, "FDA"),
++])
++def test_risk_context_switches_to_wait(context, word):
++    result = run(context=context)
++    assert result["status"] == "wait" and any(word in reason for reason in result["wait_reasons"])
++
++
++def test_earnings_far_away_does_not_wait():
++    result = run(context={"earnings_sessions_ahead": 15, "earnings_date": "2027-01-05"})
++    assert not any("실적" in reason for reason in result["wait_reasons"])
++
++
++def test_illiquid_stock_waits():
++    result = run(price=3.0, volume=100_000.0)
++    assert result["status"] in ("wait", "no_zone") and any("유동성" in r for r in result["wait_reasons"])
++
++
++def test_existing_caution_decision_waits():
++    result = run(snap=snapshot(100.0, action="wait_breakdown"))
++    assert any("매수 보류" in r for r in result["wait_reasons"])
++
++
++# ── 설정 ──────────────────────────────────────────────────────────────────
++
++def test_config_override_and_kill_switch():
++    config = se.load_config({"STOCKORACLE_SHORT_ENTRY_CONFIG": '{"width_atr_k": 0.5, "min_families": 3, "nope": 1}'})
++    assert config.width_atr_k == 0.5 and config.min_families == 3 and isinstance(config.min_families, int)
++    assert se.load_config({"STOCKORACLE_SHORT_ENTRY_CONFIG": "not json"}) == se.ShortEntryConfig()
++    assert se.enabled({}) and not se.enabled({"STOCKORACLE_SHORT_ENTRY": "0"})
++
++
++def test_us_tick_sizes():
++    assert se.round_to_tick(12.345678, "floor") == 12.34
++    assert se.round_to_tick(12.341, "ceil") == 12.35
++    assert se.round_to_tick(0.123456, "floor") == 0.1234
++
++
++# ── 데이터 계층 ───────────────────────────────────────────────────────────
++
++def test_us_session_handles_dst_holidays_and_early_close():
++    # 같은 UTC 14:00 이 서머타임에는 정규장(10:00 ET), 겨울에는 프리마켓(09:00 ET)이다.
++    utc = dt.timezone.utc
++    assert sed.us_session(dt.datetime(2026, 7, 15, 14, 0, tzinfo=utc)) == "regular"
++    assert sed.us_session(dt.datetime(2026, 12, 15, 14, 0, tzinfo=utc)) == "pre"
++    holiday = lambda day: day != dt.date(2026, 12, 25)
++    assert sed.us_session(dt.datetime(2026, 12, 25, 11, 0, tzinfo=ET), holiday) == "closed"
++    assert sed.us_session(dt.datetime(2026, 12, 12, 11, 0, tzinfo=ET)) == "closed"          # 토요일
++    assert sed.us_session(dt.datetime(2026, 12, 13, 21, 0, tzinfo=ET)) == "overnight"       # 일요일 밤
++    assert sed.us_session(dt.datetime(2026, 12, 24, 14, 0, tzinfo=ET), holiday, "13:00") == "after"
++
++
++def test_sessions_until_skips_weekends_and_holidays():
++    friday = dt.date(2026, 12, 11)
++    assert sed.sessions_until("2026-12-11", friday) == 0
++    assert sed.sessions_until("2026-12-14", friday) == 1
++    assert sed.sessions_until("2026-12-28", friday, lambda d: d != dt.date(2026, 12, 25)) == 10
++    assert sed.sessions_until("2026-12-01", friday) is None and sed.sessions_until("미정", friday) is None
++
++
++def hourly_frame():
++    index = pd.DatetimeIndex(["2026-12-10 09:30", "2026-12-10 10:30", "2026-12-10 15:30",
++                              "2026-12-11 09:30", "2026-12-11 10:30"]).tz_localize(ET)
++    return pd.DataFrame({"Open": 10.0, "High": 10.5, "Low": 9.5, "Close": 10.2, "Volume": 1000}, index=index)
++
++
++def test_incomplete_hourly_bar_is_dropped():
++    now = dt.datetime(2026, 12, 11, 10, 45, tzinfo=ET)
++    bars = sed.bars_from_frame(hourly_frame(), now)
++    assert [b["d"] for b in bars] == ["2026-12-10"] * 3 + ["2026-12-11"]
++    assert sed.bars_from_frame(None) == [] and sed.bars_from_frame(pd.DataFrame()) == []
++
++
++def test_intraday_rvol_compares_same_time_of_day():
++    bars = [{"d": f"2026-11-{day:02d}", "h": 1, "l": 1, "c": 1, "v": 100} for day in range(2, 9) for _ in range(7)]
++    bars += [{"d": "2026-11-09", "h": 1, "l": 1, "c": 1, "v": 200} for _ in range(2)]
++    result = sed.intraday_rvol(bars, "2026-11-09")
++    assert result["ratio"] == pytest.approx(2.0) and "같은 시간대" in result["basis"]
++    assert sed.intraday_rvol(bars, "2026-11-10") is None
++
++
++def toss_payload():
++    detail = {"prices": [{"tradingStrength": 109.95, "tradeDateTime": "2026-12-11T15:30:00Z"}]}
++    ticks = [{"price": 100.0, "volume": 30, "tradeType": "BUY"}] * 30 + [
++        {"price": 99.9, "volume": 20, "tradeType": "SELL"}] * 30
++    quotes = {"sellPrices": [100.1, 100.2], "sellQuantities": [50, 60], "buyPrices": [100.0, 99.9],
++              "buyQuantities": [80, 90], "sumOfSellQuantities": 110, "sumOfBuyQuantities": 170}
++    return detail, ticks, quotes
++
++
++def test_toss_microstructure_parsing():
++    detail, ticks, quotes = toss_payload()
++    micro = sed.parse_toss_microstructure(detail, ticks, quotes, now=dt.datetime(2026, 12, 11, 10, 31, tzinfo=ET))
++    assert micro["strength_pct"] == 109.95 and micro["tick_buy_volume"] == 900 and micro["tick_sell_volume"] == 600
++    assert micro["book_buy_quantity"] == 170 and micro["spread_pct"] == pytest.approx(0.09995, abs=1e-3)
++    assert micro["session"] == "regular" and micro["stale"] is False
++    assert micro["tick_trend_note"] == "최근 절반에서 매수 주도 비중 증가"
++    late = sed.parse_toss_microstructure(detail, ticks, quotes, now=dt.datetime(2026, 12, 11, 12, 0, tzinfo=ET))
++    assert late["stale"] is True
++    empty = sed.parse_toss_microstructure(None, None, None)
++    assert "strength_pct" not in empty and "tick_buy_volume" not in empty and "book_buy_quantity" not in empty
++
++
++class FakeToss:
++    def __init__(self, fail=False):
++        self.fail, self.calls = fail, []
++
++    def call(self, method, url, **kwargs):
++        self.calls.append(url)
++        if self.fail:
++            raise sed.TossUnavailable("HTTP 400")
++        if "auto-complete" in url:
++            return [{"data": {"items": [{"symbol": "AAPLX", "productCode": "US000"},
++                                        {"symbol": "AAPL", "productCode": "US19801212001"}]}}]
++        detail, ticks, quotes = toss_payload()
++        return detail if "detail" in url else ticks if "ticks" in url else quotes
++
++
++def test_toss_fetch_uses_exact_symbol_and_reports_failure(monkeypatch):
++    sed.clear_cache()
++    client = FakeToss()
++    micro = sed.fetch_toss_microstructure("AAPL", client=client)
++    assert micro["strength_pct"] == 109.95 and any("US19801212001" in url for url in client.calls)
++    sed.clear_cache()
++    failed = sed.fetch_toss_microstructure("AAPL", client=FakeToss(fail=True))
++    assert "실패" in failed["error"] and "strength_pct" not in failed
++    monkeypatch.setenv("STOCKORACLE_TOSS_MICROSTRUCTURE", "0")
++    assert "error" in sed.fetch_toss_microstructure("AAPL", client=FakeToss())
++
++
++def test_toss_guest_retries_once_with_a_new_session():
++    class Response:
++        def __init__(self, status, result=None):
++            self.status_code, self._result = status, result
++
++        def json(self):
++            return {"result": self._result}
++
++    made = []
++
++    class Session:
++        def __init__(self):
++            made.append(self)
++
++        def get(self, *args, **kwargs):
++            return Response(200)
++
++        def request(self, *args, **kwargs):
++            return Response(400) if len(made) == 1 else Response(200, "ok")
++
++    client = sed._TossGuest(factory=Session)
++    assert client.call("GET", "https://wts-info-api.tossinvest.com/x") == "ok" and len(made) == 2
++
++
++class FakeTicker:
++    def __init__(self, symbol, owner):
++        self.symbol, self.owner = symbol, owner
++
++    def history(self, **kwargs):
++        self.owner.calls.append((self.symbol, kwargs.get("interval")))
++        if self.owner.fail:
++            raise RuntimeError("network")
++        return pd.DataFrame()
++
++
++class FakeYf:
++    def __init__(self, fail=False):
++        self.fail, self.calls = fail, []
++
++    def Ticker(self, symbol):
++        return FakeTicker(symbol, self)
++
++
++def response_for(days=(3, 12), market_name="US"):
++    daily, _ = market()
++    snap = snapshot(100.0, days=days, depth=0.01 if days[1] <= 4 else 0.05)
++    return {"market": market_name, "symbol": "TEST", "last_close": 100.0, "buy_price": snap["buy_price"],
++            "prediction_outlook": {"decision": {"key": "watch"}, "scenarios": []}, "session_name": "장 마감"}, daily
++
++
++def build(response, daily, yf, **kwargs):
++    return sed.build_for_response(response, daily, yf_module=yf, sigma_fn=blended_daily_sigma,
++                                  now=dt.datetime(2026, 12, 11, 8, 0, tzinfo=ET), **kwargs)
++
++
++def test_non_us_and_disabled_get_no_block(monkeypatch):
++    response, daily = response_for(market_name="KRX")
++    assert build(response, daily, FakeYf()) is None
++    monkeypatch.setenv("STOCKORACLE_SHORT_ENTRY", "0")
++    response, daily = response_for()
++    assert build(response, daily, FakeYf()) is None
++
++
++def test_inactive_case_makes_no_external_calls():
++    response, daily = response_for(days=(1, 3))
++    yf = FakeYf()
++    block = build(response, daily, yf)
++    assert block["active"] is False and yf.calls == []
++
++
++def test_data_provider_failure_still_returns_a_block(monkeypatch):
++    sed.clear_cache()
++    monkeypatch.setenv("STOCKORACLE_TOSS_MICROSTRUCTURE", "0")
++    response, daily = response_for()
++    before = json.dumps(response, sort_keys=True)
++    block = build(response, daily, FakeYf(fail=True))
++    assert block["active"] and block["status"] in se.STATUS_LABELS
++    assert any("토스" in gap for gap in block["data_gaps"]) and any("1시간봉" in gap for gap in block["data_gaps"])
++    assert block["flow"]["strength_pct"] is None
++    assert json.dumps(response, sort_keys=True) == before          # 기존 응답은 바꾸지 않는다
++    json.dumps(block, allow_nan=False)
++
++
++def test_in_progress_daily_bar_is_excluded(monkeypatch):
++    sed.clear_cache()
++    monkeypatch.setenv("STOCKORACLE_TOSS_MICROSTRUCTURE", "0")
++    response, daily = response_for()
++    block = build(response, daily, FakeYf(), in_progress=True)
++    assert block["data_sources"][1]["as_of"].startswith(daily["Date"][-2])
++
++
++def test_route_hook_never_breaks_the_response(monkeypatch):
++    import api.index as ix
++    monkeypatch.setattr(sed, "build_for_response", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
++    response = {"market": "US", "last_close": 1.0}
++    ix._attach_short_entry(response, {}, "TEST", False, None)
++    assert "short_entry" not in response and response["last_close"] == 1.0
++
++
++def test_atr_matches_service_indicator():
++    import api.index as ix
++    daily, _ = market(days=120)
++    frame = pd.DataFrame({k: daily[k] for k in ("Open", "High", "Low", "Close", "Volume")})
++    expected = ix.add_indicators(frame, market="US", core_only=True)["ATR"].iloc[-1]
++    assert sed.wilder_atr(daily) == pytest.approx(expected, rel=1e-3)
++
++
++# ── 화면 ──────────────────────────────────────────────────────────────────
++
++def render(data, krx=False):
++    from api.index import HTML
++    source = 'function renderPredictionSections' + HTML.split('function renderPredictionSections', 1)[1].split(
++        'function renderTechnicalSignals', 1)[0]
++    script = r'''
++const vm = require('vm');
++const elements = {};
++const context = {
++ document: {getElementById(id) {return elements[id] ||= {innerHTML:'',textContent:'',hidden:false};}},
++ _isFiniteNumber(v) {return v != null && v !== '' && Number.isFinite(Number(v));},
++ _escPrediction(v) {return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;');}, _predictionTone() {return '#aaa';},
++ fmt(v) {return '$' + Number(v).toFixed(2);}, fmtRange(a,b) {return `$${Number(a).toFixed(2)}~$${Number(b).toFixed(2)}`;}
++};
++vm.createContext(context); vm.runInContext(SOURCE, context);
++context.renderForecast(DATA, KRX);
++console.log(JSON.stringify({html: elements['buy-price-section'].innerHTML}));
++'''.replace('SOURCE', json.dumps(source)).replace('DATA', json.dumps(data)).replace('KRX)', ('true)' if krx else 'false)'))
++    result = subprocess.run(['node', '-'], input=script, text=True, encoding='utf-8',
++                            capture_output=True, check=True, timeout=30)
++    return json.loads(result.stdout)['html']
++
++
++def page_data(block):
++    band = {"band": "A", "range": [94.0, 95.0], "steps": [], "allocation_pct": 10}
++    return {"market": "US", "short_entry": block, "risk_scenarios": None, "prediction_outlook": {},
++            "buy_price": {"box_stage_display": True, "strategy_rec": {"priority_band": "A"},
++                          "aggressive_bands": [band], "recommended_bands": [band], "current": 100.0}}
++
++
++def test_card_sits_between_first_and_second_buy_zones():
++    block = run()
++    html = render(page_data(block))
++    first = html.index('⚡ 1차 탐색 구간 · 소액 테스트')
++    card = html.index('🎯 단기 최적 매수 구간 · 대체 진입 전략')
++    second = html.index('📍 2차 매수 구간 · 본 진입')
++    assert first < card < second
++    for label in ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭', '예상 기간', '가격 도달 가능성', '반등 가능성',
++                  '예측 신뢰도', '매수·매도 수급', '체결강도', '거래량 상태', '매수 판단 상태', '무효화 가격',
++                  '핵심 판단 근거'):
++        assert label in html[card:second], label
++    assert f"${block['range'][0]:.2f}~<wbr>${block['range'][1]:.2f}" in html   # 숫자 중간에서 줄바꿈하지 않는다
++    assert 'undefined' not in html and 'NaN' not in html
++
++
++def test_card_without_a_zone_shows_status_but_no_price():
++    block = run(config=se.ShortEntryConfig(min_families=9))
++    html = render(page_data(block))
++    card = html[html.index('id="short-entry-card"'):html.index('📍 2차 매수 구간')]
++    assert '유효 매수 구간 미확인' in card and '중심 매수 참고 가격' not in card and '무효화 가격' not in card
++    assert 'undefined' not in card and 'NaN' not in card
++
++
++@pytest.mark.parametrize("block", [None, {"active": False}])
++def test_card_hidden_when_not_active(block):
++    assert '대체 진입 전략' not in render(page_data(block))
++
++
++def test_card_never_shown_for_krx():
++    assert '대체 진입 전략' not in render(page_data(run()), krx=True)
++
++
++def test_card_escapes_provider_text():
++    block = run(context={"event_level": "high", "event_reasons": ["<img src=x onerror=alert(1)>"]})
++    html = render(page_data(block))
++    assert '<img src=x' not in html and '&lt;img src=x' in html
+diff --git a/tests/test_wave_analysis.py b/tests/test_wave_analysis.py
+index 5b76e0c..3abda4f 100644
+--- a/tests/test_wave_analysis.py
++++ b/tests/test_wave_analysis.py
+@@ -64,8 +64,7 @@ def test_prediction_outlook_exposes_wave():
+     assert "hits" in wave and "total" in wave
+ 
+ 
+-def test_wave_html_renders_direction_and_hit_rate():
+-    assert "prediction-wave-summary" in HTML
+-    assert "예측 방향" in HTML
+-    assert "파동 적중률" in HTML
+-    assert "fc.wave" in HTML or "p.wave_analysis" in HTML
++def test_wave_panel_is_not_rendered_but_calculation_stays_in_response():
++    # 2026-12-11: 「🌊 파동 분석 · 매수 판단 보조」 화면 영역 삭제. 계산값(wave_analysis)은 응답에 남는다(위 테스트).
++    for gone in ("prediction-wave-summary", "파동 분석 · 매수 판단 보조", "파동 적중률", "waveHtml"):
++        assert gone not in HTML, gone
