@@ -456,7 +456,7 @@ console.log(JSON.stringify({plan: elements['box-execution-section'].innerHTML, h
     return json.loads(result.stdout)
 
 
-def test_decision_card_puts_conclusion_first_and_folds_details():
+def test_decision_card_shows_conclusion_without_repeats_or_detail_fold():
     seq = make_seq(last_close=51000, prev_close=51100)
     plan = plan_for(seq, current=51000)
     data = {'prediction_outlook': {'decision': {'key': 'watch'}},
@@ -469,17 +469,21 @@ def test_decision_card_puts_conclusion_first_and_folds_details():
     assert rendered['hidden'] is False
     assert html.count('🧭 박스 실행 플랜') == 1
     assert '조건부 매수' in html and '가격 도달 대기' in html
-    head, details = html.split('<details', 1)
     for label in ('현재가', '박스 하단', '박스 상단', '1차 매수 후보', '매수 조건', '대기 기준',
                   '예상 대기 기간', '손절 기준', '1차 목표 · 박스 중간', '2차 목표 · 박스 상단', '예상 손익비', '매수 취소 조건',
                   '💡 지금 무엇을 해야 하나?', '⏳ 언제 매수할 수 있나?', '⚠️ 언제 계획을 취소하나?'):
-        assert label in head, label
-    assert '48,000~48,500원' in head and '47,650원' in head
-    assert '영상에서 확인한 원칙' in details
-    # The old midline-magnet/pressure/speed reference card is no longer part of the detail fold.
-    for gone in ('참고: 중간선 자석', '매매 국면', '중간선 자석', '압력(프록시)', '분할 청산',
+        assert label in html, label
+    assert '48,000~48,500원' in html and '47,650원' in html
+    # 2026-12-11: 판단·단계 문구는 제목 줄과 본문에서 한 번씩만, 「계산 근거·세부 분석 보기」 접힘 영역은 삭제.
+    verdict, stage = plan['verdict'], plan['stage']['label']
+    assert f"{verdict['label']} — " not in html
+    assert f'<span class="bxp-chip">{stage}</span>' not in html
+    for gone in ('<details', '계산 근거·세부 분석 보기', '영상에서 확인한 원칙', 'bxp-details', 'bxp-boxes',
+                 '참고: 중간선 자석', '매매 국면', '중간선 자석', '압력(프록시)', '분할 청산',
                  '수평 박스도, 유효한 추세 재시험도 없음', '일봉 OHLCV 프록시', '영상 기준: 방향 없는 구간은 매매 제외'):
         assert gone not in html, gone
+    # 접힘 영역에만 쓰던 값은 화면에서 빠져도 응답에는 남는다.
+    assert plan['evidence'] and plan['sources']['video']
 
 
 def test_response_without_execution_plan_renders_nothing():
@@ -501,11 +505,10 @@ def test_decision_card_shows_conditional_reentry_price_after_breakdown():
     data = {'prediction_outlook': {}, 'box_range': {'execution_plan': plan}, 'buy_price': {'box_stage_display': True},
             'risk_scenarios': None}
     html = _render(data)['plan']
-    head = html.split('<details', 1)[0]
-    assert '매수 제외' in head and 'bxp-cond">조건부<' in head
-    assert '46,000~46,400원' in head and '재진입 후보(조건부)' in head
-    assert '45,650원' in head and '이미 보유 중이라면' in head and '47,650원' in head
-    assert '산출 불가' not in head and '조건 미충족' not in head
+    assert '매수 제외' in html and 'bxp-cond">조건부<' in html
+    assert '46,000~46,400원' in html and '재진입 후보(조건부)' in html
+    assert '45,650원' in html and '이미 보유 중이라면' in html and '47,650원' in html
+    assert '산출 불가' not in html and '조건 미충족' not in html
 
 
 def test_decision_card_tags_every_non_buy_price_zone_as_conditional():

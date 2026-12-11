@@ -64,8 +64,7 @@ def test_prediction_outlook_exposes_wave():
     assert "hits" in wave and "total" in wave
 
 
-def test_wave_html_renders_direction_and_hit_rate():
-    assert "prediction-wave-summary" in HTML
-    assert "예측 방향" in HTML
-    assert "파동 적중률" in HTML
-    assert "fc.wave" in HTML or "p.wave_analysis" in HTML
+def test_wave_panel_is_not_rendered_but_calculation_stays_in_response():
+    # 2026-12-11: 「🌊 파동 분석 · 매수 판단 보조」 화면 영역 삭제. 계산값(wave_analysis)은 응답에 남는다(위 테스트).
+    for gone in ("prediction-wave-summary", "파동 분석 · 매수 판단 보조", "파동 적중률", "waveHtml"):
+        assert gone not in HTML, gone

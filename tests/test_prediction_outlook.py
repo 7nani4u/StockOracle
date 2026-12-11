@@ -907,7 +907,8 @@ def test_forecast_wait_state_keeps_all_entry_bands_and_detailed_risk_forecasts()
         "function renderTechnicalSignals", 1
     )[0]
 
-    assert "const entryBandsHtml = `${aggBandsHtml}${recBandsHtml}`;" in renderer
+    # 2026-12-11: 단기 대체 진입 카드는 1차 바로 아래에 끼운다(1·2차 구간은 그대로 항상 표시).
+    assert "const entryBandsHtml = `${aggBandsHtml}${renderShortEntryCard(d, isKrx)}${recBandsHtml}`;" in renderer
     assert "closestWaitBand" not in renderer
     assert "daysToEarnings >= 0 && daysToEarnings <= 5" in renderer
     assert "현재가 대비 ${_stopPct}%" in renderer
