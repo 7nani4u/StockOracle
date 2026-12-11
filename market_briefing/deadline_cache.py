@@ -152,12 +152,13 @@ class SourcePool:
 
         pending = set(waiting)
         while pending:
+            # 필수 출처가 모두 준비됐으면(이번에 받았거나 이미 저장돼 있으면) 나머지는 grace 만 더 기다린다.
+            if grace is not None and essential and not any(waiting[f] in essential for f in pending):
+                limit = min(limit, time.monotonic() - started + grace)
             remaining = limit - (time.monotonic() - started)
             if remaining <= 0:
                 break
             done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
-            if grace is not None and essential and not any(waiting[f] in essential for f in pending):
-                limit = min(limit, time.monotonic() - started + grace)
 
         results: dict[str, Result] = {}
         with self._lock:

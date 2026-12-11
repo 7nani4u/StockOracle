@@ -9,7 +9,10 @@ StockOracle용으로 독립 함수 형태로 재구성 (파일 I/O 없음, 순�
   fetch_stock_list_snapshot() — 종목 리스트 일괄 수집
 
 [성능 최적화 내역]
-  - fetch_overnight_markets() : 심볼별 Ticker.history 병렬 (yf.download 는 동시 호출 시 종목이 섞여 2026-12-11 교체)
+  - 국내 지수                  : KRX 우선, 1.5초 넘게 답이 없으면 네이버를 함께 불러 먼저 온 정상값 사용
+  - 해외 지표                  : 지수·VIX·KOSPI 는 네이버 지수 조회, 선물·비트코인·달러인덱스는 야후 심볼별 병렬
+                                (yf.download 는 동시 호출 시 종목이 섞여 쓰지 않는다)
+  - 뉴스                       : 네이버 증권 주요뉴스 JSON, 부족하면 Google News RSS
   - fetch_macro_context()     : 출처별 캐시 + 응답 마감 시간 (deadline_cache.SourcePool)
   - 모듈 레벨 TTL 캐시         : 장중 3분, 장 외 10분 (인스턴스 생존 시 재사용)
   - HTTP timeout              : 15s → 7s (에러 대기 절감)
@@ -17,11 +20,12 @@ StockOracle용으로 독립 함수 형태로 재구성 (파일 I/O 없음, 순�
 from __future__ import annotations
 
 import copy
+import html as _html
 import math
 import re
 import sys
 import time as _time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from threading import Lock as _Lock
@@ -47,6 +51,7 @@ _UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 )
+_NAVER_HEADERS = {"User-Agent": _UA, "Referer": "https://m.stock.naver.com/"}
 
 # ── 모듈 레벨 TTL 캐시 (Vercel 웜 인스턴스 재사용) ───────────────────────────
 # 장중(09:00~15:30 KST): 3분, 장 외: 10분
@@ -297,44 +302,24 @@ def _fetch_market_indices_krx() -> dict[str, Any]:
     return result
 
 
-def _fetch_market_indices_naver() -> dict[str, Any]:
-    """KRX 장애 시 네이버 증권을 한 출처로만 사용하는 전체 폴백."""
-    soup = _get("https://finance.naver.com/sise/")
-    as_of = datetime.now(KST).isoformat()
-    result: dict[str, Any] = {}
-    for name, source_name, val_sel, chg_sel in (
-        ("KOSPI", "KOSPI", "#KOSPI_now", "#KOSPI_change"),
-        ("KOSDAQ", "KOSDAQ", "#KOSDAQ_now", "#KOSDAQ_change"),
-        ("KOSPI200", "KOSPI 200", "#KPI200_now", "#KPI200_change"),
-    ):
-        val_el = soup.select_one(val_sel)
-        chg_el = soup.select_one(chg_sel)
-        direction_hint = (
-            "down" if chg_el and chg_el.select_one(".ndown") else
-            "up" if chg_el and chg_el.select_one(".nup") else None
-        )
-        try:
-            current = float(val_el.get_text(strip=True).replace(",", "")) if val_el else 0.0
-            parsed = _parse_index_change(chg_el.get_text(" ", strip=True) if chg_el else "", direction_hint)
-            entry = _validated_index_entry(
-                current=current,
-                change_abs=float(parsed["abs_value"]),
-                change_pct=float(parsed["pct_value"]),
-                direction=parsed["direction"],
-                source="네이버 증권 (KRX 폴백)",
-                source_symbol=source_name,
-                as_of=as_of,
-            )
-        except (TypeError, ValueError):
-            entry = None
-        result[name] = entry or _empty_index_entry(
-            "네이버 증권 (KRX 폴백)", as_of, "폴백 데이터 검증 실패"
-        )
-    if not _has_available_index(result):
-        # 2026-12-11 확인: 이 HTML 은 새 네이버 증권 화면으로 넘어가 선택자가 모두 빈다. 예외를 내지 않으면
-        # 다음 폴백(yfinance)에 도달하지 못하고 '데이터 미수신'이 그대로 저장됐다.
-        raise ValueError("네이버 지수 HTML 에 검증 가능한 값 없음")
-    return result
+_NAVER_POLLING_URL = "https://polling.finance.naver.com/api/realtime/{market}/index/{codes}"
+
+
+def _naver_polling(market: str, codes: list[str]) -> dict[str, dict]:
+    """네이버 지수 조회 — 여러 지수를 한 번에 받는다. market: domestic / worldstock."""
+    from market_briefing.index_series import parse_index_basic
+
+    response = requests.get(
+        _NAVER_POLLING_URL.format(market=market, codes=",".join(codes)), headers=_NAVER_HEADERS, timeout=4,
+    )
+    response.raise_for_status()
+    quotes: dict[str, dict] = {}
+    for row in response.json().get("datas") or []:
+        quote = parse_index_basic(row)
+        code = row.get("itemCode") or row.get("reutersCode")
+        if quote and code:
+            quotes[code] = quote
+    return quotes
 
 
 def _has_available_index(indices: Any) -> bool:
@@ -346,26 +331,8 @@ _NAVER_INDEX_SYMBOLS = {"KOSPI": ("KOSPI", "KOSPI"), "KOSDAQ": ("KOSDAQ", "KOSDA
                         "KOSPI200": ("KPI200", "KOSPI 200")}
 
 
-def _fetch_market_indices_naver_mobile() -> dict[str, Any]:
-    """KRX 장애 시 네이버 증권 모바일 JSON 을 한 출처로만 사용하는 전체 폴백."""
-    from market_briefing.index_series import parse_index_basic
-
-    def one(symbol: str) -> dict | None:
-        try:
-            response = requests.get(
-                f"https://m.stock.naver.com/api/index/{symbol}/basic",
-                headers={"User-Agent": _UA, "Referer": "https://m.stock.naver.com/"},
-                timeout=4,
-            )
-            response.raise_for_status()
-            return parse_index_basic(response.json())
-        except Exception as exc:
-            print(f"[warn] Naver mobile index {symbol}: {exc}", file=sys.stderr)
-            return None
-
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        quotes = dict(zip(_NAVER_INDEX_SYMBOLS,
-                          executor.map(one, [pair[0] for pair in _NAVER_INDEX_SYMBOLS.values()])))
+def _naver_index_entries(quotes: dict[str, dict | None]) -> dict[str, Any]:
+    """네이버 지수 값(quotes: 지수키 → parse_index_basic 결과)을 검증해 표준 항목으로 바꾼다."""
     source = "네이버 증권 (KRX 폴백)"
     result: dict[str, Any] = {}
     for key, (_, source_name) in _NAVER_INDEX_SYMBOLS.items():
@@ -381,8 +348,62 @@ def _fetch_market_indices_naver_mobile() -> dict[str, Any]:
             )
         result[key] = entry or _empty_index_entry(source, datetime.now(KST).isoformat(), "폴백 데이터 검증 실패")
     if not _has_available_index(result):
-        raise ValueError("네이버 모바일 지수 데이터 없음")
+        raise ValueError("네이버 지수 데이터 없음")
     return result
+
+
+def _fetch_market_indices_naver_polling() -> dict[str, Any]:
+    """네이버 지수 3종을 요청 한 번으로 받는다."""
+    quotes = _naver_polling("domestic", [pair[0] for pair in _NAVER_INDEX_SYMBOLS.values()])
+    return _naver_index_entries({key: quotes.get(symbol) for key, (symbol, _) in _NAVER_INDEX_SYMBOLS.items()})
+
+
+def _fetch_market_indices_naver_mobile() -> dict[str, Any]:
+    """네이버 모바일 JSON(지수별 1건) — 지수 조회 주소가 실패할 때 쓴다."""
+    from market_briefing.index_series import parse_index_basic
+
+    def one(symbol: str) -> dict | None:
+        try:
+            response = requests.get(
+                f"https://m.stock.naver.com/api/index/{symbol}/basic", headers=_NAVER_HEADERS, timeout=4,
+            )
+            response.raise_for_status()
+            return parse_index_basic(response.json())
+        except Exception as exc:
+            print(f"[warn] Naver mobile index {symbol}: {exc}", file=sys.stderr)
+            return None
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        quotes = dict(zip(_NAVER_INDEX_SYMBOLS,
+                          executor.map(one, [pair[0] for pair in _NAVER_INDEX_SYMBOLS.values()])))
+    return _naver_index_entries(quotes)
+
+
+_INDEX_HEDGE_AFTER = 1.5  # 초. KRX 실측 중앙값 0.39초 — 이보다 늦으면 네이버를 함께 부른다.
+
+
+def _fetch_market_indices_hedged() -> dict[str, Any]:
+    """KRX 를 먼저 부르고, 늦거나 실패하면 네이버를 함께 불러 먼저 온 정상 응답을 쓴다.
+
+    KRX 가 멈추면 제한 시간(7초)이 서버 응답 대기(6초)보다 길어 지수 없이 응답하게 된다.
+    """
+    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="kr-index")
+    try:
+        krx = executor.submit(_fetch_market_indices_krx)
+        done, _ = wait([krx], timeout=_INDEX_HEDGE_AFTER)
+        if done and krx.exception() is None:
+            return krx.result()
+        running = {krx: "KRX", executor.submit(_fetch_market_indices_naver_polling): "Naver polling"}
+        while running:
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in sorted(done, key=lambda item: running[item] != "KRX"):
+                label = running.pop(future)
+                if future.exception() is None:
+                    return future.result()
+                print(f"[warn] {label} market indices: {future.exception()}", file=sys.stderr)
+        raise ValueError("KRX·네이버 지수 응답 없음")
+    finally:
+        executor.shutdown(wait=False)  # 늦은 요청은 자기 제한 시간 안에 끝난다 — 기다리지 않는다.
 
 
 def _history_closes(symbols: list[str], *, auto_adjust: bool) -> dict[str, Any]:
@@ -445,15 +466,14 @@ def _fetch_market_indices_yfinance() -> dict[str, Any]:
 def fetch_market_indices() -> dict[str, Any]:
     """KOSPI·KOSDAQ·KOSPI 200 공식 현재 지수와 전일 대비 정보를 반환한다.
 
-    KRX Global을 기본 출처로 사용하고, 공식 응답 전체를 가져오지 못한 경우
-    네이버 증권(모바일 JSON → 기존 HTML)을 단일 폴백으로, 그것마저 실패하면 yfinance로 최후 폴백한다.
+    KRX Global을 기본 출처로 사용한다. KRX 가 늦거나 실패하면 네이버 증권(지수 조회 → 모바일 JSON)을
+    단일 폴백으로, 그것마저 실패하면 yfinance로 최후 폴백한다.
     이 함수는 출처를 섞거나 과거 숫자를 재사용하지 않는다(직전 정상값 표시는 fetch_macro_context 가
     '갱신 지연' 표시와 30분 상한을 두고 한다).
     """
     for label, loader in (
-        ("KRX", _fetch_market_indices_krx),
+        ("KRX/Naver", _fetch_market_indices_hedged),
         ("Naver mobile", _fetch_market_indices_naver_mobile),
-        ("Naver", _fetch_market_indices_naver),
         ("yfinance", _fetch_market_indices_yfinance),
     ):
         try:
@@ -464,37 +484,6 @@ def fetch_market_indices() -> dict[str, Any]:
     return {
         key: _empty_index_entry("미수신", as_of, "지수 데이터 수집 실패 (모든 출처 실패)")
         for key in _INDEX_KEYS.values()
-    }
-
-
-def _parse_index_change(raw: str, direction_hint: str | None = None) -> dict:
-    parts = raw.split()
-    if len(parts) < 2:
-        return {"abs": "", "pct": "", "abs_value": 0.0, "pct_value": 0.0, "direction": "flat"}
-    raw_abs, raw_pct = parts[0], parts[1]
-    rise_fall = parts[2] if len(parts) > 2 else ""
-    if direction_hint in ("up", "down", "flat"):
-        direction = direction_hint
-    elif rise_fall == "상승":
-        direction = "up"
-    elif rise_fall == "하락":
-        direction = "down"
-    else:
-        direction = "flat"
-    if direction == "up":
-        direction, sign = "up", "+"
-    elif direction == "down":
-        direction, sign = "down", "-"
-    else:
-        direction, sign = "flat", ""
-    abs_value = abs(float(raw_abs.replace(",", "")))
-    pct_value = abs(float(raw_pct.replace("%", "").replace(",", "")))
-    return {
-        "abs": f"{sign}{abs_value:,.2f}" if sign else f"{abs_value:,.2f}",
-        "pct": f"{sign}{pct_value:.2f}%" if sign else f"{pct_value:.2f}%",
-        "abs_value": abs_value,
-        "pct_value": pct_value,
-        "direction": direction,
     }
 
 
@@ -559,80 +548,52 @@ def fetch_fx() -> list[dict]:
         return [row for row in executor.map(one, _FX_CODES) if row]
 
 
-def fetch_macro_news(limit: int = 15) -> list[dict]:
-    """네이버 금융 메인 뉴스 (거시/시장 전반) — 3단계 폴백으로 빈 결과 방지.
+_NAVER_NEWS_URL = "https://m.stock.naver.com/api/news/list"
 
-    1차: 네이버 금융 mainnews.naver (기존 파서, li.block1)
-    2차: 네이버 newsList.naver 대체 섹션 (HTML 구조 변경 대응, 테이블 파서)
-    3차: Google News RSS (한국 증시 키워드, feedparser) — 네이버 차단/점검 시 최후 보루
+
+def _naver_main_news(limit: int) -> list[dict]:
+    """네이버 증권 주요뉴스 JSON. 예전 finance.naver.com/news/*.naver HTML 은 새 화면으로 넘어가 항상 비었다."""
+    response = requests.get(
+        _NAVER_NEWS_URL, params={"category": "mainnews", "page": 1, "pageSize": limit},
+        headers=_NAVER_HEADERS, timeout=4,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    if not isinstance(rows, list):
+        raise ValueError("네이버 뉴스 응답 형식 오류")
+    items: list[dict] = []
+    for row in rows:
+        title = _html.unescape(str(row.get("tit") or "")).strip()
+        office, article = str(row.get("oid") or ""), str(row.get("aid") or "")
+        if not title or not (office.isdigit() and article.isdigit()) or any(x["title"] == title for x in items):
+            continue
+        stamp = str(row.get("dt") or "")
+        dated = len(stamp) >= 12 and stamp.isdigit()
+        items.append({
+            "title":   title,
+            "link":    f"https://n.news.naver.com/mnews/article/{office}/{article}",
+            "source":  str(row.get("ohnm") or "").strip() or "네이버 금융",
+            "date":    f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]} {stamp[8:10]}:{stamp[10:12]}" if dated else "",
+            "summary": "",  # 화면에 쓰지 않는다
+        })
+    return items[:limit]
+
+
+def fetch_macro_news(limit: int = 15) -> list[dict]:
+    """거시·시장 뉴스.
+
+    1차: 네이버 증권 주요뉴스 JSON
+    2차: Google News RSS (한국 증시 키워드) — 1차가 실패했거나 5건 미만일 때 채운다
     """
     items: list[dict] = []
-
-    # ── 1차: 네이버 금융 메인 뉴스 (기존) ───────────────────────────────
     try:
-        soup = _get("https://finance.naver.com/news/mainnews.naver")
-        for li in soup.select("li.block1"):
-            subj = li.select_one("dd.articleSubject a") or li.select_one("dt a")
-            summ = li.select_one("dd.articleSummary")
-            if not subj:
-                continue
-            href   = _abs_naver_link(subj.get("href", ""))
-            source = date = summary_text = ""
-            if summ:
-                press = summ.select_one(".press")
-                wdate = summ.select_one(".wdate")
-                source = press.get_text(strip=True) if press else ""
-                date   = wdate.get_text(strip=True) if wdate else ""
-                for s in summ.select(".press, .wdate, .source"):
-                    s.extract()
-                summary_text = summ.get_text(" ", strip=True)
-            title = subj.get_text(strip=True)
-            if title:
-                items.append({
-                    "title":   title,
-                    "link":    href,
-                    "source":  source or "네이버 금융",
-                    "date":    date,
-                    "summary": summary_text,
-                })
-            if len(items) >= limit:
-                break
-        if items:
-            return items[:limit]
-    except Exception as e:
-        print(f"[warn] fetch_macro_news naver main: {e}", file=sys.stderr)
-
-    # ── 2차: 네이버 대체 리스트 (뉴스 구조 변경 대응) ─────────────────────
-    try:
-        soup2 = _get("https://finance.naver.com/news/news_list.naver?mode=LSS3D&section_id=101&section_id2=258")
-        # 대체 페이지는 dl/dt/dd 또는 table 구조가 섞여 있어 넓게 탐색
-        for sel in ("dl dt a", "td.title a", "ul.realtimeNewsList li a", "dd.articleSubject a"):
-            for a in soup2.select(sel):
-                title = a.get_text(strip=True)
-                if not title or len(title) < 5:
-                    continue
-                href = _abs_naver_link(a.get("href", ""))
-                # 중복 방지
-                if any(x["title"] == title for x in items):
-                    continue
-                items.append({
-                    "title": title,
-                    "link": href,
-                    "source": "네이버 금융",
-                    "date": "",
-                    "summary": "",
-                })
-                if len(items) >= limit:
-                    break
-            if len(items) >= limit:
-                break
+        items = _naver_main_news(limit)
         if len(items) >= 5:
-            return items[:limit]
-        # 5개 미만은 불완전 — 3차로 이어감
+            return items
     except Exception as e:
-        print(f"[warn] fetch_macro_news naver alt: {e}", file=sys.stderr)
+        print(f"[warn] fetch_macro_news naver: {e}", file=sys.stderr)
 
-    # ── 3차: Google News RSS (한국 증시) — 네이버 차단/점검 시 최후 보루 ──
+    # ── 2차: Google News RSS (한국 증시) — 네이버 차단/점검 시 보루 ──
     if _FEEDPARSER_AVAILABLE and _feedparser is not None:
         try:
             rss_urls = [
@@ -680,54 +641,126 @@ def fetch_macro_news(limit: int = 15) -> list[dict]:
     # ── 최후: 빈 리스트 반환 (프론트에서 빈 상태 메시지 대신 재시도 유도) ──
     # 그래도 비어 있으면 build_core_summary에서 뉴스 없음으로 처리되나,
     # 호출측 fetch_macro_context는 []를 그대로 반환하므로 프론트는
-    # "뉴스를 불러올 수 없습니다."를 표시한다. 빈 경우를 줄이기 위해
-    # 위 3단계로 최대한 채웠으므로, 여기 도달은 네트워크 완전 차단 시에만 발생한다.
+    # "뉴스를 불러올 수 없습니다."를 표시한다.
     if not items:
         print(f"[warn] fetch_macro_news all sources failed — returning empty", file=sys.stderr)
     return items[:limit]
 
 
-def fetch_overnight_markets() -> list[dict]:
-    """간밤 해외 시장 9종목을 심볼별로 병렬 수집한다(_history_closes 참고)."""
-    TICKERS = [
-        ("^GSPC",    "S&P 500"),
-        ("^DJI",     "다우존스"),
-        ("^IXIC",    "나스닥"),
-        ("^VIX",     "VIX"),
-        ("^KS11",    "KOSPI (종가)"),
-        ("CL=F",     "WTI 원유"),
-        ("GC=F",     "금"),
-        ("BTC-USD",  "비트코인"),
-        ("DX-Y.NYB", "달러인덱스"),
-    ]
-    syms   = [s for s, _ in TICKERS]
-    labels = {s: l for s, l in TICKERS}
+# 표시 순서와 이름
+_OVERNIGHT_TICKERS = (
+    ("^GSPC", "S&P 500"), ("^DJI", "다우존스"), ("^IXIC", "나스닥"), ("^VIX", "VIX"),
+    ("^KS11", "KOSPI (종가)"), ("CL=F", "WTI 원유"), ("GC=F", "금"), ("BTC-USD", "비트코인"),
+    ("DX-Y.NYB", "달러인덱스"),
+)
+# 네이버 지수 조회로 받는 종목: 야후 심볼 → (market, 네이버 코드)
+_NAVER_OVERNIGHT = {
+    "^GSPC": ("worldstock", ".INX"), "^DJI": ("worldstock", ".DJI"), "^IXIC": ("worldstock", ".IXIC"),
+    "^VIX": ("worldstock", ".VIX"), "^KS11": ("domestic", "KOSPI"),
+}
 
-    all_closes = _history_closes(syms, auto_adjust=False)
 
+def _overnight_item(symbol: str, last: float, prev: float, as_of: str, source: str) -> dict:
+    diff = last - prev
+    pct  = (diff / prev * 100) if prev else 0.0
+    return {
+        "symbol":     symbol,
+        "name":       dict(_OVERNIGHT_TICKERS)[symbol],
+        "value":      f"{last:,.2f}",
+        "change":     f"{'+'if pct>=0 else ''}{pct:.2f}%",
+        "change_abs": f"{'+'if diff>=0 else '-'}{abs(diff):,.2f}",
+        "change_pct": round(pct, 2),
+        "direction":  "up" if pct > 0 else ("down" if pct < 0 else "flat"),
+        "as_of":      as_of,
+        "source":     source,
+    }
+
+
+def _yahoo_overnight(symbols: list[str]) -> list[dict]:
+    """야후 일봉의 마지막 두 종가로 만든다(_history_closes 참고)."""
+    all_closes = _history_closes(symbols, auto_adjust=False)
     out: list[dict] = []
-    for sym in syms:
+    for sym in symbols:
         try:
             closes = all_closes.get(sym)
             if closes is None or len(closes) < 2:
                 continue
-            prev = float(closes.iloc[-2])
-            last = float(closes.iloc[-1])
-            diff = last - prev
-            pct  = (diff / prev * 100) if prev else 0.0
-            out.append({
-                "symbol":     sym,
-                "name":       labels[sym],
-                "value":      f"{last:,.2f}",
-                "change":     f"{'+'if pct>=0 else ''}{pct:.2f}%",
-                "change_abs": f"{'+'if diff>=0 else '-'}{abs(diff):,.2f}",
-                "change_pct": round(pct, 2),
-                "direction":  "up" if pct > 0 else ("down" if pct < 0 else "flat"),
-                "as_of":      str(closes.index[-1].date()),
-            })
+            out.append(_overnight_item(
+                sym, float(closes.iloc[-1]), float(closes.iloc[-2]), str(closes.index[-1].date()), "Yahoo Finance"))
         except Exception as e:
             print(f"[warn] overnight parse {sym}: {e}", file=sys.stderr)
     return out
+
+
+def _naver_overnight() -> dict[str, dict]:
+    """네이버 지수 조회 2건(해외·국내). 받지 못했거나 검증에 실패한 종목은 빠진다."""
+    def one(market: str) -> dict[str, dict]:
+        try:
+            return _naver_polling(market, [code for group, code in _NAVER_OVERNIGHT.values() if group == market])
+        except Exception as exc:
+            print(f"[warn] Naver overnight {market}: {exc}", file=sys.stderr)
+            return {}
+
+    quotes: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        for found in executor.map(one, ("worldstock", "domestic")):
+            quotes.update(found)
+
+    items: dict[str, dict] = {}
+    for symbol, (_, code) in _NAVER_OVERNIGHT.items():
+        quote = quotes.get(code)
+        if not quote or not quote.get("traded_at"):
+            continue
+        item = _overnight_item(symbol, quote["price"], quote["prev_close"], quote["traded_at"][:10], "네이버 증권")
+        if abs(item["change_pct"] - quote["change_pct"]) <= 0.05:  # 현재가·전일 대비·등락률 산술 일치
+            items[symbol] = item
+    return items
+
+
+_OVERNIGHT_HEDGE_AFTER = 1.0  # 초. 네이버 실측 중앙값 0.27초 — 이보다 늦으면 야후를 함께 부른다.
+
+
+def fetch_overnight_indices() -> list[dict]:
+    """미국 3대 지수·VIX·KOSPI. 네이버를 먼저 쓰고, 늦거나 빠진 종목은 야후에서 채운다.
+
+    2026-12-11 대조: 미국 지수·VIX 는 야후와 값·등락률이 같았고, KOSPI 는 네이버가 KRX 종가와 일치했다.
+    """
+    symbols = list(_NAVER_OVERNIGHT)
+    found: dict[str, dict] = {}
+    executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="overnight")
+    try:
+        naver = executor.submit(_naver_overnight)
+        done, _ = wait([naver], timeout=_OVERNIGHT_HEDGE_AFTER)
+        if done:
+            found = naver.result()
+        missing = [symbol for symbol in symbols if symbol not in found]
+        pending = set()
+        if missing:
+            pending.add(executor.submit(lambda: {item["symbol"]: item for item in _yahoo_overnight(missing)}))
+            if not done:
+                pending.add(naver)
+        while pending and len(found) < len(symbols):
+            finished, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for future in finished:
+                if future is naver:
+                    found.update(future.result())
+                else:
+                    for symbol, item in future.result().items():
+                        found.setdefault(symbol, item)
+    finally:
+        executor.shutdown(wait=False)  # 늦은 요청은 기다리지 않는다.
+    return _merge_overnight([found[symbol] for symbol in found])
+
+
+def fetch_overnight_commodities() -> list[dict]:
+    """WTI·금·비트코인·달러인덱스 — 야후."""
+    return _yahoo_overnight([symbol for symbol, _ in _OVERNIGHT_TICKERS if symbol not in _NAVER_OVERNIGHT])
+
+
+def _merge_overnight(*groups) -> list[dict]:
+    """여러 묶음을 정해진 표시 순서의 한 목록으로 합친다."""
+    found = {item.get("symbol"): item for group in groups for item in (group or [])}
+    return [found[symbol] for symbol, _ in _OVERNIGHT_TICKERS if symbol in found]
 
 
 def fetch_upbit_crypto(markets: list[str] | None = None) -> dict[str, Any]:
@@ -1109,7 +1142,7 @@ def _pending_indices() -> dict[str, Any]:
 def fetch_macro_context(force: bool = False) -> dict:
     """거시 지표를 출처별로 수집한다. 느린 출처가 있어도 마감 시간 안에 돌아온다.
 
-    - 5개 출처를 병렬 수집하고 출처별로 저장(장중 3분 / 미국장 5분 / 장 외 10분).
+    - 6개 출처를 병렬 수집하고 출처별로 저장(장중 3분 / 미국장 5분 / 장 외 10분).
     - 실패는 이전 정상값을 덮어쓰지 않는다. 이전 값을 쓸 때는 source_status 에 'stale' 과 받은 시각을 남긴다.
       국내 지수의 이전 값은 30분까지만 쓰고 '갱신 지연'으로 표시한다.
 
@@ -1118,7 +1151,7 @@ def fetch_macro_context(force: bool = False) -> dict:
         "generated_at": str,   # 국내 지수를 받은 시각
         "indices":    dict,   # KOSPI / KOSDAQ / KOSPI200
         "fx":         list,   # 환율
-        "overnight":  list,   # 해외 시장
+        "overnight":  list,   # 해외 시장(지수 + 원자재·달러를 합친 목록)
         "crypto_krw": dict,   # BTC / ETH
         "news":       list,   # 거시 뉴스
         "source_status": dict,  # 출처별 {state, as_of, age_seconds}
@@ -1130,7 +1163,8 @@ def fetch_macro_context(force: bool = False) -> dict:
     sources = {
         "indices":    Source(fetch_market_indices, ttl, 30 * 60, _has_available_index, _pending_indices),
         "fx":         Source(fetch_fx, ttl, 6 * 3600, default=list),
-        "overnight":  Source(fetch_overnight_markets, ttl, 6 * 3600, default=list),
+        "overnight":  Source(fetch_overnight_indices, ttl, 6 * 3600, default=list),
+        "commodities": Source(fetch_overnight_commodities, ttl, 6 * 3600, default=list),
         "crypto_krw": Source(fetch_upbit_crypto, ttl, 15 * 60, default=dict),
         "news":       Source(fetch_macro_news, ttl, 6 * 3600, default=list),
     }
@@ -1140,6 +1174,8 @@ def fetch_macro_context(force: bool = False) -> dict:
     )
     # 아래에서 시장 상태 문구를 바꾸므로 저장된 값은 복사해서 쓴다.
     result: dict = {name: copy.deepcopy(item.value) for name, item in collected.items()}
+    # 한쪽 출처(야후/네이버)가 늦어도 다른 쪽 값은 그대로 내보낸다.
+    result["overnight"] = _merge_overnight(result.get("overnight"), result.pop("commodities", None))
     index_item = collected["indices"]
     result["generated_at"] = index_item.as_of or datetime.now(KST).isoformat()
     _reconcile_index_market_status(result.get("indices") or {}, result.get("overnight") or [])
