@@ -372,13 +372,13 @@ def test_insufficient_stale_and_split_like_data():
     assert empty["signal"]["code"] == "INSUFFICIENT DATA"
 
 
-def test_broken_rows_are_dropped_not_crashing():
+def test_broken_rows_suspend_signals_without_compressing_trading_days():
     data = daily(confirmed_rows())
     data["Close"][5] = None
     data["High"][6] = float("nan")
     data["Volume"][7] = -1
     out = ts.analyze(data, market="KRX", today=dt.date(2026, 12, 11), env={})
-    assert out["status"] == "ok" and out["dropped_rows"] == 2
+    assert out["status"] == "insufficient" and out["dropped_rows"] == 2
     json.dumps(out, allow_nan=False, ensure_ascii=False)          # 직렬화 가능, NaN 없음
 
 
@@ -495,10 +495,17 @@ def test_post_endpoint_with_position(app):
     assert block["signal"]["code"] == "HOLD" and block["context"]["decision_caution"] is True
 
 
-def test_attach_is_isolated_from_failures(app):
+def test_attach_is_isolated_from_failures(app, monkeypatch):
     response = {"data_quality": None, "prediction_outlook": None}
     app._attach_trade_signal(response, {"Date": 5}, "X", "X", "KRX", 100.0, False, "NEUTRAL", None)
-    assert "trade_signal" not in response
+    assert response["trade_signal"]["status"] == "insufficient"
+    with monkeypatch.context() as local:
+        def fail(*args, **kwargs):
+            raise RuntimeError("provider failure")
+        local.setattr(ts, "analyze", fail)
+        isolated = {"last_close": 100.0}
+        app._attach_trade_signal(isolated, {}, "X", "X", "KRX", 100.0, False, "NEUTRAL", None)
+        assert isolated == {"last_close": 100.0}
     app._attach_trade_signal(response, daily(confirmed_rows(), end=dt.date.today()), "X", "X", "KRX",
                              101.6, False, "NEUTRAL", None)
     assert response["trade_signal"]["status"] == "ok"

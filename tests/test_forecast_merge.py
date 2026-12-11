@@ -158,7 +158,7 @@ context.renderTradeSignal(DATA, true);
 const out = {};
 for (const [k, v] of Object.entries(elements)) out[k] = {html: v.innerHTML, display: v.style.display || ''};
 console.log(JSON.stringify(out));
-'''.replace("SOURCE", json.dumps(source)).replace("DATA", json.dumps(data, ensure_ascii=False, default=str))
+'''.replace("DATA", json.dumps(data, ensure_ascii=False, default=str)).replace("SOURCE", json.dumps(source))
     result = subprocess.run(["node", "-"], input=script, text=True, encoding="utf-8",
                             capture_output=True, check=True, timeout=30)
     return json.loads(result.stdout)
@@ -185,8 +185,8 @@ def test_renderer_with_position_swaps_in_the_holding_plan():
     held = analyze(confirmed_rows(), entry_price="101.5")
     held["merged"] = merged
     out = _render({"trade_signal": held, "_tradeSignalBase": base})
-    assert "내 보유 단가" in out["fx-map-section"]["html"] and "보유 기준 손절" in out["fx-map-section"]["html"]
-    assert "돌파·이탈 분석 · 구조 손절" not in out["fx-map-section"]["html"]
+    assert "내 보유 단가" in out["fx-map-section"]["html"] and "손절 검토" in out["fx-map-section"]["html"]
+    assert str(held["guide"]["stop_price"]) in out["fx-map-section"]["html"]
     assert "보유 단가 기준 계획" in out["fx-exit-section"]["html"] and "해제" in out["fx-exit-section"]["html"]
 
 
@@ -197,7 +197,8 @@ def test_renderer_handles_missing_and_insufficient_blocks():
                        market="KRX", env={}, today=dt.date(2026, 12, 11))
     short["merged"] = fm.merge(response_for(), short)
     out = _render({"trade_signal": short})
-    assert "INSUFFICIENT DATA" in out["fx-entry-section"]["html"] and not out["fx-exit-section"]["html"]
+    assert "INSUFFICIENT DATA" in out["fx-entry-section"]["html"]
+    assert "데이터 부족 또는 판단 불가" in out["fx-exit-section"]["html"]
 
 
 def test_stock_route_attaches_the_merged_view(monkeypatch):
