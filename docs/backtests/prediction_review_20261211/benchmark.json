@@ -1,0 +1,14 @@
+{
+  "before": {
+    "median_ms": 20.0142003595829,
+    "min_ms": 17.990199849009514,
+    "repetitions": 9,
+    "bars": 252
+  },
+  "after": {
+    "median_ms": 23.94650038331747,
+    "min_ms": 21.114599891006947,
+    "repetitions": 9,
+    "bars": 252
+  }
+}

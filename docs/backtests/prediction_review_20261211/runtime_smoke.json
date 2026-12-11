@@ -1,0 +1,33 @@
+{
+  "packages": {
+    "numpy": "2.3.5",
+    "pandas": "2.3.3",
+    "yfinance": "1.2.0",
+    "pytest": "9.0.2"
+  },
+  "available_quality_tools": {
+    "coverage": true,
+    "ruff": false,
+    "pyright": false
+  },
+  "home": {
+    "status": 200,
+    "bytes": 649195
+  },
+  "live_stock": {
+    "http_status": 200,
+    "symbol": "AAPL",
+    "error": null,
+    "trade_status": "ok",
+    "buy_code": "WAIT",
+    "sell_code": "SELL",
+    "guide_rows": 10,
+    "completed_bar": "2026-12-10",
+    "source": "\uc57c\ud6c4 \ud30c\uc774\ub0b8\uc2a4 \uc77c\ubd09 + \uc2e4\uc2dc\uac04(\ud504\ub9ac\ub9c8\ucf13 \u00b7 Naver \uc99d\uad8c)",
+    "seconds": 25.836236299946904
+  },
+  "source_sha256": {
+    "api/index.py": "99edabd49f102026d32c9df98efb2cac3b6d71214b6aaf49e04224ea2f613eb6",
+    "market_briefing/trade_signals.py": "f73197d3bf45d62941a0076d551dc8ca082cc5792d2a986d696c338209ac53db"
+  }
+}

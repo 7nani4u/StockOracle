@@ -1,0 +1,60 @@
+{
+  "python_compile_exit": 0,
+  "inline_javascript": [
+    {
+      "script": 1,
+      "exit_code": 0,
+      "error": ""
+    },
+    {
+      "script": 2,
+      "exit_code": 0,
+      "error": ""
+    }
+  ],
+  "changed_existing_source_files": [
+    "market_briefing/breakout_signals.py",
+    "market_briefing/dynamic_rsi.py",
+    "market_briefing/forecast_merge.py",
+    "market_briefing/ml_features.py",
+    "market_briefing/trade_config.py",
+    "market_briefing/trade_signals.py",
+    "api/index.py",
+    "scripts/backtest_trade_signals.py",
+    "tests/test_forecast_merge.py",
+    "tests/test_trade_signals.py"
+  ],
+  "new_source_files": [
+    "market_briefing/indicator_math.py",
+    "scripts/audit_prediction_system.py",
+    "scripts/report_prediction_review.py",
+    "tests/test_prediction_review_20261211.py"
+  ],
+  "added_credential_assignment_hits": 0,
+  "lint": "not run: ruff unavailable",
+  "types": "not run: pyright unavailable",
+  "browser": {
+    "fixture": "explicitly labeled synthetic UI data, actual CSS and render functions",
+    "desktop_width": 1440,
+    "mobile_width": 390,
+    "horizontal_overflow": false,
+    "console_errors": 0
+  },
+  "target_deployment": "not performed; local task only",
+  "source_sha256": {
+    "market_briefing/breakout_signals.py": "2be85502f27b75ebf487df3025472063c0e205233261c30e2f08e242cd117706",
+    "market_briefing/dynamic_rsi.py": "f1a1c328959b79572802ebfe02de19a51ad8fbfdc1f093a5bba5c3041fc9f785",
+    "market_briefing/forecast_merge.py": "f368a3ae01eb17a92ef4cd35e828cfc2992e0adbb6dc04c4c34d47e7de5caa7d",
+    "market_briefing/ml_features.py": "97eeb24665a370b3a250fa8072d639bd9937fe1c6095af7b5ab6540a2710574a",
+    "market_briefing/trade_config.py": "9d1277e8a12212ef35ec64e264cddc490b6f9c866b2119066a6edefadffaf227",
+    "market_briefing/trade_signals.py": "f73197d3bf45d62941a0076d551dc8ca082cc5792d2a986d696c338209ac53db",
+    "api/index.py": "99edabd49f102026d32c9df98efb2cac3b6d71214b6aaf49e04224ea2f613eb6",
+    "scripts/backtest_trade_signals.py": "239f4c25be851f374df2152dd1ad59d849300c61a3dfbe1389b2f2e4fd570ee5",
+    "tests/test_forecast_merge.py": "c948da8f1c8197c1a1649e23d3efb74e39cff5557684be6acb0e5fc5c776e0c2",
+    "tests/test_trade_signals.py": "1531aa1b9a82258a1c4b8b0798d3fbff64b86f2824f97282be47521a793a3368",
+    "market_briefing/indicator_math.py": "f366946be18ecb1f887c81caa956d4c40e330f911cd502cfb27e092441e50c36",
+    "scripts/audit_prediction_system.py": "8502faff61d066ce31a192b7db38f075db5fa14263aff7d428d8e6f0124ab6d9",
+    "scripts/report_prediction_review.py": "f2c16d9199f7ddb988f13614d8ab21e2e086314e67f2547f827ee77a04bf2d38",
+    "tests/test_prediction_review_20261211.py": "2bc319c0467a757a4f621ecff755d9805a74b1a957d389898b7512ced6c2b71e"
+  }
+}
