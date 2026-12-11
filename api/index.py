@@ -18060,6 +18060,9 @@ def _attach_trade_signal(response: Dict, daily: Dict, symbol: str, company: str,
             # 보유 단가 재분석(POST /api/trade-signal)이 같은 맥락을 쓰도록 함께 보낸다.
             block["context"] = {k: context[k] for k in ("days_to_earnings", "decision_caution", "decision_label")}
             response["trade_signal"] = block
+            # 🔮 예측 탭 통합: 세 분석의 종합 판단·가격 지도(표시 전용). 실패해도 분석 블록은 남긴다.
+            from market_briefing.forecast_merge import merge
+            block["merged"] = merge(response, block)
     except Exception as exc:
         _log_route_issue(symbol, "trade_signal", exc)
 
@@ -21176,8 +21179,19 @@ input::placeholder{color:#484f58}
 .pattern-desc{font-size:12px;color:#8b949e;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere}
 .pattern-evid{font-size:11px;color:#6e7681;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere;border-top:1px dashed #30363d;padding-top:6px;width:100%}
 .sr-level-note{margin-top:8px;font-size:11px;color:#8b949e;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere}
-/* 🚦 돌파·이탈 매매 분석 — 색과 함께 글자·기호를 항상 같이 쓴다 */
-#trade-signal-section{font-size:12px;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere}
+/* 🚦 돌파·이탈 분석(예측 탭 통합) — 색과 함께 글자·기호를 항상 같이 쓴다 */
+.fx{font-size:12px;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere;color:#c9d1d9}
+.fx:empty{display:none}
+#fx-verdict-section{margin-bottom:12px}
+.fx-block{margin-top:12px}
+.fx-reference{border-style:dashed}
+.ts-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+@media(max-width:760px){.ts-grid3{grid-template-columns:minmax(0,1fr)}}
+.ts-box h4 .ts-badge{font-size:12px;padding:2px 9px;margin-left:6px}
+.ts-target{color:#58a6ff}.ts-now{color:#e6edf3;font-weight:700}
+.fx-now-row td{background:#21262d;font-weight:700}
+.ts-toggle{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer}
+.ts-toggle input{width:auto;margin:0}
 .ts-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 .ts-badge{display:inline-flex;gap:6px;align-items:center;padding:5px 12px;border-radius:999px;font-weight:700;font-size:15px;border:1px solid currentColor}
 .ts-buy{color:#3fb950}.ts-sell{color:#f85149}.ts-wait{color:#d29922}.ts-none{color:#8b949e}
@@ -21193,8 +21207,8 @@ input::placeholder{color:#484f58}
 .ts-table{width:100%;border-collapse:collapse;font-size:11px}
 .ts-table th,.ts-table td{padding:4px 6px;border-bottom:1px solid #21262d;text-align:left;vertical-align:top}
 .ts-table th{color:#8b949e;font-weight:600;white-space:nowrap}
-.ts-box details,#trade-signal-section details{margin-top:8px}
-#trade-signal-section summary{cursor:pointer;color:#58a6ff}
+.fx details{margin-top:8px}
+.fx summary{cursor:pointer;color:#58a6ff}
 .ts-position{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
 .ts-position input[type=text],.ts-position input[type=date]{background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;padding:6px 8px;font-size:12px;width:140px}
 .ts-position button{background:#21262d;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;padding:6px 12px;font-size:12px;cursor:pointer}
@@ -22448,10 +22462,7 @@ input::placeholder{color:#484f58}
           <div class="card-title">가격 차트 (캔들 + MA + 볼린저 + 거래량)</div>
           <div id="price-chart" style="height:380px"></div>
           <div id="sr-level-note" class="sr-level-note" style="display:none"></div>
-        </div>
-        <div class="card" id="trade-signal-card" style="display:none">
-          <div class="card-title">🚦 돌파·이탈 매매 분석 (일봉)</div>
-          <div id="trade-signal-section"></div>
+          <div id="ts-overlay-toggle" class="sr-level-note" style="display:none"><label class="ts-toggle"><input type="checkbox" id="ts-overlay-check" checked onchange="_toggleTradeOverlay(this.checked)">돌파·이탈 표식·가격선 표시</label> · 자세한 분석은 🔮 예측 탭에 있습니다.</div>
         </div>
         <div class="two-col-grid" style="gap:12px">
           <div class="card">
@@ -22492,6 +22503,7 @@ input::placeholder{color:#484f58}
       <div id="tab-forecast" style="display:none">
         <div class="card">
           <div class="card-title">🔮 핵심 판단과 현재 상태</div>
+          <div id="fx-verdict-section" class="fx"></div>
           <div id="prediction-overview-section"></div>
         </div>
         <div class="card">
@@ -22501,12 +22513,18 @@ input::placeholder{color:#484f58}
         <div class="card forecast-scenario-group">
           <div class="card-title">🧭 조건부 시나리오와 무효화 조건</div>
           <div id="prediction-scenarios-section"></div>
+          <div id="fx-scenarios-section" class="fx"></div>
+        </div>
+        <div class="card" id="fx-map-card" style="display:none">
+          <div class="card-title">📍 통합 가격 지도</div>
+          <div id="fx-map-section" class="fx"></div>
         </div>
         <!-- 매수 전략 카드: 현재가 분석 → 가격 구간 → 분할 매수 흐름 통합 -->
         <div class="card forecast-entry-group">
           <div class="card-title" id="forecast-entry-title">🎯 진입 전략</div>
           <div class="forecast-guide" id="forecast-entry-guide"><b>진입 원칙:</b> 1차는 가볍게 반등을 확인하는 소액 구간, 2차는 버티는 힘이 재확인되면 비중을 늘리는 본격 구간입니다. 두 구간 모두 ‘하루 마감가가 가격을 지키고 + 거래량이 다시 늘 때’만 단계적으로 접근하세요.</div>
           <div id="buy-price-section"></div>
+          <div id="fx-entry-section" class="fx"></div>
         </div>
         <div id="box-execution-section" hidden></div>
         <!-- 리스크 관리와 목표 청산 -->
@@ -22514,6 +22532,7 @@ input::placeholder{color:#484f58}
           <div class="card-title" id="forecast-risk-title">🛡️ 리스크 관리와 목표 청산</div>
           <div id="risk-event-banner"></div>
           <div class="risk-grid" id="risk-grid"></div>
+          <div id="fx-exit-section" class="fx"></div>
         </div>
       </div>
       <!-- 뉴스 탭 -->
@@ -27136,6 +27155,45 @@ function _tradeAutoscale(original) {
   return Object.assign({}, info, { priceRange: { minValue: low, maxValue: high } });
 }
 
+// 표식 글자는 화면의 실제 간격으로 솎는다(확대하면 다시 보인다). 빠진 사건은 예측 탭의 기록 표에 남는다.
+// rank 가 작은 것(같으면 최근 것)부터 남기고, 현재 신호 옆의 돌파·이탈은 글자를 합친다.
+function _thinTradeMarkers(markers, xOf) {
+  const kept = [];
+  const widthOf = text => String(text).length * 12 + 4;
+  markers.slice().sort((a, b) => (a.rank - b.rank) || String(b.time).localeCompare(String(a.time))).forEach(m => {
+    const x = xOf(m.time);
+    if (x == null) return;
+    const width = widthOf(m.text);
+    const near = kept.find(k => k.marker.position === m.position && Math.abs(k.x - x) < (k.width + width) / 2);
+    if (!near) {
+      kept.push({ x, width, rank: m.rank, marker: { time: m.time, text: m.text, color: m.color, shape: m.shape, position: m.position } });
+    } else if (near.rank === 0 && m.rank === 1 && !near.marker.text.includes('·')) {
+      near.marker.text = `${m.text}·${near.marker.text}`;
+      near.width = widthOf(near.marker.text);
+    }
+  });
+  return kept.map(k => k.marker).sort((a, b) => String(a.time).localeCompare(String(b.time)));
+}
+
+function _setTradeMarkers() {
+  const ref = _tradeChart;
+  if (!ref || typeof ref.candle.setMarkers !== 'function') return;
+  const scale = ref.chart && ref.chart.timeScale();
+  const measurable = !!(scale && scale.width && scale.width() > 0);
+  const index = new Map(ref.volData.map((v, i) => [v.time, i]));   // 숨은 상태에서는 봉 간격 2.5px 로 가정
+  ref.candle.setMarkers(_thinTradeMarkers(ref.markers || [], time => measurable
+    ? scale.timeToCoordinate(time) : (index.has(time) ? index.get(time) * 2.5 : null)));
+}
+
+// 가격선 이름표가 최근 봉의 표식을 가리지 않도록 오른쪽에 빈 칸을 둔다.
+function _tradeLabelRoom(chart, bars) {
+  const scale = chart.timeScale();
+  const width = scale.width ? scale.width() : 0;
+  const room = 100;
+  if (!(width > 3 * room) || !bars) return;
+  scale.setVisibleLogicalRange({ from: -0.5, to: bars - 0.5 + bars * room / (width - room) });
+}
+
 function _applyTradeOverlay(d) {
   const ref = _tradeChart;
   if (!ref) return;
@@ -27147,7 +27205,8 @@ function _applyTradeOverlay(d) {
   const highlight = {};
   if (show) (chart.volume_highlights || []).forEach(h => { highlight[h.time] = h.color; });
   ref.volume.setData(ref.volData.map(v => highlight[v.time] ? Object.assign({}, v, { color: highlight[v.time] }) : v));
-  if (typeof ref.candle.setMarkers === 'function') ref.candle.setMarkers(show ? (chart.markers || []) : []);
+  ref.markers = show ? (chart.markers || []) : [];
+  _setTradeMarkers();
   if (!show) return;
   const styles = { solid: 0, dotted: 1, dashed: 2 };
   (chart.lines || []).forEach(l => {
@@ -27156,7 +27215,7 @@ function _applyTradeOverlay(d) {
     ref.prices.push(price);
     ref.lines.push(ref.candle.createPriceLine({
       price, color: l.color, lineWidth: 1, lineStyle: styles[l.style] || 0,
-      axisLabelVisible: true, title: l.title,
+      axisLabelVisible: l.label !== false, title: l.label !== false ? l.title : '',
     }));
   });
 }
@@ -27166,65 +27225,164 @@ function _toggleTradeOverlay(checked) {
   _applyTradeOverlay(currentData);
 }
 
+// 예측 탭 통합 위치: ① 핵심 판단(종합) ② 시나리오 ③ 통합 가격 지도 ④ 진입 전략(돌파 매수) ⑤ 리스크 관리(매도·손절)
 function renderTradeSignal(d, isKrx) {
-  const card = document.getElementById('trade-signal-card');
-  const box = document.getElementById('trade-signal-section');
-  if (!card || !box) return;
+  const [verdictEl, scenarioEl, mapEl, entryEl, exitEl] =
+    ['fx-verdict-section', 'fx-scenarios-section', 'fx-map-section', 'fx-entry-section', 'fx-exit-section']
+      .map(id => document.getElementById(id));
+  [verdictEl, scenarioEl, mapEl, entryEl, exitEl].forEach(el => { if (el) el.innerHTML = ''; });
   const ts = d && d.trade_signal;
-  card.style.display = ts ? 'block' : 'none';
-  if (!ts) { box.innerHTML = ''; return; }
-  const E = _escPrediction;
-  const money = v => fmtPrice(v, isKrx);
-  const pct = v => _isFiniteNumber(v) ? (Number(v) > 0 ? '+' : '') + Number(v).toFixed(2) + '%' : '-';
-  const num = (v, digits) => _isFiniteNumber(v) ? Number(v).toFixed(digits == null ? 2 : digits) : '-';
-  const list = items => (items && items.length)
-    ? `<ul class="ts-list">${items.map(x => `<li>${E(x)}</li>`).join('')}</ul>` : '<span class="ts-note">없음</span>';
-  const rows = pairs => `<dl class="ts-rows">${pairs.filter(Boolean).map(p => `<dt>${E(p[0])}</dt><dd>${p[1]}</dd>`).join('')}</dl>`;
-  const badge = s => `<span class="ts-badge ts-${E(s.tone || 'none')}">${E(s.icon || '')} ${E(s.code || '-')} · ${E(s.label || '')}</span>`;
-  const sig = ts.signal || {};
+  const mapCard = document.getElementById('fx-map-card');
+  const toggle = document.getElementById('ts-overlay-toggle');
+  const check = document.getElementById('ts-overlay-check');
+  if (mapCard) mapCard.style.display = 'none';
+  if (toggle) toggle.style.display = ts && ts.chart ? 'block' : 'none';
+  if (check) check.checked = _tradeOverlayOn;
+  if (!ts) return;
 
+  const h = _fxHelpers(isKrx);
+  const merged = ts.merged || null;
+  if (merged && verdictEl) verdictEl.innerHTML = _fxVerdictHtml(merged, h);
   if (ts.status !== 'ok') {
-    box.innerHTML = `<div class="ts-head">${badge(sig)}</div><div class="ts-note">${E(ts.reason || '')}</div>`
-      + `<div class="ts-note">마지막 완료 일봉: ${E(ts.last_completed_bar || '-')} · 출처: ${E(ts.data_source || '-')}</div>`;
+    if (entryEl) entryEl.innerHTML = `<div class="ts-box fx-block"><h4>🚦 돌파·이탈 분석 ${h.badge(ts.signal || {})}</h4>`
+      + `<div>${h.E(ts.reason || '')}</div><div class="ts-note">마지막 완료 일봉: ${h.E(ts.last_completed_bar || '-')} · 출처: ${h.E(ts.data_source || '-')}</div></div>`;
     return;
   }
+  if (scenarioEl) scenarioEl.innerHTML = _fxScenarioHtml(ts, merged, h);
+  const map = merged ? _fxMapHtml(ts, merged, h) : '';
+  if (mapEl && map) { mapEl.innerHTML = map; if (mapCard) mapCard.style.display = 'block'; }
+  if (entryEl) entryEl.innerHTML = _fxEntryHtml(ts, merged, h);
+  if (exitEl) exitEl.innerHTML = _fxExitHtml(d, ts, h);
+}
 
-  const buy = ts.buy || {}, sell = ts.sell || {}, plan = sell.plan || {}, state = ts.market_state || {};
-  const band = buy.band, trail = plan.trailing || {}, vol = buy.volume || {}, fake = buy.fake_risk || {};
-  const range = pair => pair ? `${money(pair[0])} ~ ${money(pair[1])}` : '-';
+function _fxHelpers(isKrx) {
+  const E = _escPrediction;
+  const money = v => fmtPrice(v, isKrx);
+  const num = (v, digits) => _isFiniteNumber(v) ? Number(v).toFixed(digits == null ? 2 : digits) : '-';
+  return {
+    E, money, num,
+    pct: v => _isFiniteNumber(v) ? (Number(v) > 0 ? '+' : '') + Number(v).toFixed(2) + '%' : '-',
+    list: items => (items && items.length)
+      ? `<ul class="ts-list">${items.map(x => `<li>${E(x)}</li>`).join('')}</ul>` : '<div class="ts-note">없음</div>',
+    rows: pairs => `<dl class="ts-rows">${pairs.filter(Boolean).map(p => `<dt>${E(p[0])}</dt><dd>${p[1]}</dd>`).join('')}</dl>`,
+    badge: s => `<span class="ts-badge ts-${E(s.tone || 'none')}">${E(s.icon || '')} ${E(s.code || '-')} · ${E(s.label || '')}</span>`,
+    range: pair => pair ? `${money(pair[0])} ~ ${money(pair[1])}` : '-',
+    table: (head, body) => `<div class="ts-table-wrap"><table class="ts-table"><thead><tr>${head.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`,
+  };
+}
+
+function _fxScoreTable(title, items, h) {
+  const body = (items || []).map(p => `<tr><td>${h.E(p.label)}</td><td>${h.num(p.weight, 0)}</td><td>${Math.round(Number(p.fulfilled) * 100)}%</td><td>${h.num(p.points, 1)}</td></tr>`).join('');
+  return `<div class="ts-note">${title}</div>${h.table(['항목', '가중치', '충족', '점수'], body)}`;
+}
+
+function _fxVerdictHtml(merged, h) {
+  const v = merged.verdict || {};
+  const views = (merged.views || []).map(x => `<div class="ts-box${x.applied ? '' : ' fx-reference'}">`
+    + `<div class="ts-note" style="margin:0">${h.E(x.name)} · ${h.E(x.role)}</div>`
+    + `<div class="ts-${h.E(x.tone)}" style="font-weight:700">${h.E(x.label)}</div>`
+    + `<div>${h.E(x.detail)}</div></div>`).join('');
+  const changes = (v.changes || []).map(c => `<li><b>${h.E(c.source)}</b> — ${h.E(c.text)}</li>`).join('');
+  return `<div class="ts-head"><span class="ts-badge ts-${h.E(v.tone || 'none')}">종합 · ${h.E(v.headline || '-')}</span>`
+    + `<span class="ts-note" style="margin:0">신규 매수 기준</span></div>`
+    + `<div style="margin-top:6px">${h.E(v.text || '')}</div>`
+    + `<div class="ts-grid3">${views}</div>`
+    + (changes ? `<div class="ts-note">무엇이 확인되면 판단이 달라지나</div><ul class="ts-list">${changes}</ul>` : '');
+}
+
+function _fxScenarioHtml(ts, merged, h) {
+  const sig = ts.signal || {}, sc = sig.scenarios || {}, checks = (merged && merged.scenarios) || {};
+  const cell = (title, tone, text, key) => `<div class="ts-box"><div class="ts-${tone}" style="font-weight:700">${title}</div>`
+    + `<div>${h.E(text || '-')}</div>${checks[key] && checks[key].check ? `<div class="ts-note">${h.E(checks[key].check)}</div>` : ''}</div>`;
+  return `<div class="ts-note">돌파·이탈 규칙으로 본 같은 세 갈래 (일봉 종가 기준 · 확률 아님)</div>`
+    + `<div class="ts-grid3">${cell('▲ 상승', 'buy', sc.up, 'upside')}${cell('■ 횡보', 'wait', sc.sideways, 'sideways')}${cell('▼ 하락', 'sell', sc.down, 'downside')}</div>`
+    + `<div class="ts-note"><b>무효화</b> — ${h.E(sig.invalidation || '-')}</div>`;
+}
+
+function _fxMapHtml(ts, merged, h) {
+  let rows = (merged.price_map || []).slice();
+  if (!rows.length) return '';
+  const quote = Number(ts.bar && ts.bar.quote);
+  if (ts.position && quote > 0) {
+    // 보유 단가를 넣으면 가정 계획 대신 보유 기준 값(서버 계산)을 싣는다.
+    const plan = (ts.sell || {}).plan || {};
+    rows = rows.filter(r => !(r.source === '돌파·이탈 분석' && (r.kind === 'stop' || r.kind === 'target')));
+    const add = (kind, label, price) => {
+      if (Number(price) > 0) rows.push({ kind, source: '보유 입력', label, low: price, high: price, pct: (price / quote - 1) * 100, overlap: [] });
+    };
+    add('position', '내 보유 단가', plan.entry);
+    add('stop', '보유 기준 손절', plan.stop);
+    (plan.targets || []).forEach(t => add('target', `보유 기준 ${t.order}차 목표`, t.price));
+    rows.sort((a, b) => (Number(b.low) + Number(b.high)) - (Number(a.low) + Number(a.high)));
+  }
+  const kinds = { resistance: ['저항', 'none'], target: ['목표', 'target'], now: ['현재가', 'now'], entry: ['매수', 'buy'],
+                  support: ['지지', 'none'], stop: ['손절', 'sell'], position: ['보유', 'wait'] };
+  const body = rows.map(r => {
+    const [label, tone] = kinds[r.kind] || [r.kind, 'none'];
+    const price = Number(r.low) === Number(r.high) ? h.money(r.low) : `${h.money(r.low)}<wbr> ~ ${h.money(r.high)}`;
+    return `<tr class="${r.kind === 'now' ? 'fx-now-row' : ''}"><td class="ts-${tone}" style="white-space:nowrap">${label}</td>`
+      + `<td>${price}</td><td style="white-space:nowrap">${r.kind === 'now' ? '-' : h.pct(r.pct)}</td>`
+      + `<td>${h.E(r.source)} · ${h.E(r.label)}${r.conditional ? ' <span class="ts-note">(조건부)</span>' : ''}`
+      + `${(r.overlap || []).length ? `<div class="ts-note" style="margin:0">↔ 비슷한 가격: ${h.E(r.overlap.join(', '))}</div>` : ''}</td></tr>`;
+  }).join('');
+  const ladder = (merged.stop_ladder || []).map(s => `${h.money(s.price)} <span class="ts-note">(${h.pct(s.pct)} · ${h.E(s.source)})</span>`).join(' → ');
+  return `<div class="ts-note" style="margin-top:0">진입 전략·박스 실행 플랜·리스크 관리·돌파 분석의 가격을 높은 순으로 모았습니다.</div>`
+    + h.table(['구분', '가격', '현재가 대비', '출처 · 근거'], body)
+    + (ladder ? `<div style="margin-top:6px"><b>내려갈 때 먼저 닿는 손절 순서</b> — ${ladder}</div>` : '')
+    + `<div class="ts-note">방법마다 손절·목표가 다릅니다. 섞어 쓰지 말고 진입에 사용한 방법의 값을 따르세요.</div>`;
+}
+
+function _fxEntryHtml(ts, merged, h) {
+  const { E, money, num, list, rows, range } = h;
+  const buy = ts.buy || {}, state = ts.market_state || {}, sig = ts.signal || {};
+  const band = buy.band, vol = buy.volume || {}, fake = buy.fake_risk || {};
   const level = lv => lv ? `${money(lv.price)} (${Number(lv.touches)}회 반응)` : '확인된 선 없음';
   const rvol = (v, label) => _isFiniteNumber(v) ? `${num(v)}배 · ${E(label)}` : E(label || '-');
-
-  const basic = rows([
-    ['종목', `${E(ts.company || d.company)} (${E(ts.symbol || d.symbol)})`],
-    ['분석 기준', `${E(ts.last_completed_bar || '-')} 완료 일봉 · ${E(ts.timeframe || '')}`],
-    ['데이터', `${E(ts.data_source || '-')}${ts.data_as_of ? ' · 갱신 ' + E(ts.data_as_of) : ''}`],
-    ['현재가', money(ts.bar && ts.bar.quote)],
-    ['시장 추세', `일봉 ${E(state.daily_trend_label || '-')} · 주봉 ${E(state.weekly_trend_label || '-')} · 추세 강도 ${E(state.trend_strength || '-')} (ADX ${num(state.adx, 0)})`],
-    ['지지', level(state.support)],
-    ['저항', level(state.resistance)],
-  ]);
-
-  const checks = (buy.checks || []).map(c => `<tr><td>${c.ok ? '✅ 충족' : '⬜ 미충족'}</td><td>${E(c.label)}</td><td>${E(c.detail)}</td></tr>`).join('');
+  const checks = (buy.checks || []).map(c => `<tr><td style="white-space:nowrap">${c.ok ? '✅ 충족' : '⬜ 미충족'}</td><td>${E(c.label)}</td><td>${E(c.detail)}</td></tr>`).join('');
   const styles = buy.entry_styles || {};
   const styleText = ['aggressive', 'conservative'].map(k => styles[k]
     ? `<li>${styles[k].eligible ? '✅' : '⬜'} <b>${E(styles[k].label)}</b> — ${E(styles[k].rule)}</li>` : '').join('');
-  const buyBox = `<div class="ts-box"><h4>매수 분석</h4>` + rows([
-    ['신호', `<span class="ts-${E(buy.tone || 'none')}">${E(buy.icon || '')} ${E(buy.code)} · ${E(buy.label)}</span>`],
-    ['판단', E(buy.headline || '-')],
-    ['점수', `${num(buy.score, 0)} / 100 <span class="ts-note">(확률 아님)</span>`],
-    ['매수 시점', E(buy.timing || '-')],
-    ['기준 가격', buy.reference_price != null ? `${money(buy.reference_price)} <span class="ts-note">${E(buy.reference_kind || '')}</span>` : '돌파 기준선 없음'],
-    ['이상 범위', band ? `${range(band.ideal_tick)} <span class="ts-note">±${num(band.ideal_pct, 1)}%</span>` : '-'],
-    ['최대 허용', band ? `${range(band.max_tick)} <span class="ts-note">±${num(band.max_pct, 1)}%</span>` : '-'],
-    ['현재 위치', buy.chase_warning ? `<span class="ts-wait">⚠ ${E(buy.zone_label)} — 추격 매수 경고</span>` : E(buy.zone_label || '-')],
-    ['돌파 유형', E(buy.pattern_label || '확정된 돌파 유형 없음')],
-    ['거래량', `최근 봉 ${rvol(vol.latest_rvol, vol.latest_label)}<br>돌파 봉 ${rvol(vol.breakout_rvol, vol.breakout_label)}`],
-    ['가짜 돌파', `위험 ${E(fake.level || '-')}${(fake.flags || []).length ? ' — ' + E(fake.flags.join(', ')) : ''}`],
-  ]) + `<div class="ts-note">추가 확인 조건</div>${(buy.checks || []).length ? list(buy.pending_conditions) : '<div>아직 돌파 전 — 위 매수 시점 조건을 먼저 확인합니다.</div>'}`
-    + (buy.blockers && buy.blockers.length ? `<div class="ts-note">거래 부적합 사유</div>${list(buy.blockers)}` : '')
-    + `<div class="ts-note">진입 방식</div><ul class="ts-list">${styleText}</ul></div>`;
+  const events = (ts.events || []).map(e => `<tr><td style="white-space:nowrap">${E(e.date)}</td><td>${E(e.name)}</td><td>${money(e.line)}</td><td>${E(e.risk || '-')}</td><td>${E(e.condition)}</td></tr>`).join('');
+  const override = merged && merged.verdict && merged.verdict.override;
+  const note = override ? '위 종합 판단에 반영된 위험이 있습니다.'
+    : '과거 검증에서 우위가 확인되지 않은 신호라 위 종합 판단에는 반영하지 않습니다.';
 
+  return `<div class="ts-box fx-block"><h4>🚦 돌파 매수 점검 ${h.badge(buy)}</h4>`
+    + `<div>${E(buy.headline || '-')}</div>`
+    + `<div class="ts-note">${note} 점수는 규칙 충족 정도이며 상승 확률이 아닙니다.</div>`
+    + `<div class="ts-grid"><div>` + rows([
+      ['매수 시점', E(buy.timing || '-')],
+      ['기준 가격', buy.reference_price != null ? `${money(buy.reference_price)} <span class="ts-note">${E(buy.reference_kind || '')}</span>` : '돌파 기준선 없음'],
+      ['이상 범위', band ? `${range(band.ideal_tick)} <span class="ts-note">±${num(band.ideal_pct, 1)}%</span>` : '-'],
+      ['최대 허용', band ? `${range(band.max_tick)} <span class="ts-note">±${num(band.max_pct, 1)}%</span>` : '-'],
+      ['현재 위치', buy.chase_warning ? `<span class="ts-wait">⚠ ${E(buy.zone_label)} — 추격 매수 경고</span>` : E(buy.zone_label || '-')],
+      ['돌파 유형', E(buy.pattern_label || '확정된 돌파 유형 없음')],
+      ['거래량', `최근 봉 ${rvol(vol.latest_rvol, vol.latest_label)}<br>돌파 봉 ${rvol(vol.breakout_rvol, vol.breakout_label)}`],
+      ['가짜 돌파', `위험 ${E(fake.level || '-')}${(fake.flags || []).length ? ' — ' + E(fake.flags.join(', ')) : ''}`],
+      ['점수', `${num(buy.score, 0)} / 100`],
+    ]) + `</div><div>`
+    + `<div class="ts-note" style="margin-top:0">매수 조건 점검</div>`
+    + (checks ? h.table(['상태', '조건', '값'], checks) : '<div>아직 돌파 전 — 왼쪽의 매수 시점 조건을 먼저 확인합니다.</div>')
+    + (buy.blockers && buy.blockers.length ? `<div class="ts-note">거래 부적합 사유</div>${list(buy.blockers)}` : '')
+    + `<div class="ts-note">진입 방식</div><ul class="ts-list">${styleText}</ul></div></div>`
+    + `<div class="ts-note">시장 상태 (${E(ts.last_completed_bar || '-')} 완료 일봉)</div>` + rows([
+      ['추세', `일봉 ${E(state.daily_trend_label || '-')} · 주봉 ${E(state.weekly_trend_label || '-')} · 강도 ${E(state.trend_strength || '-')} (ADX ${num(state.adx, 0)})`],
+      ['지지', level(state.support)],
+      ['저항', level(state.resistance)],
+    ])
+    + `<div class="ts-grid"><div><div class="ts-note" style="margin-top:0">핵심 근거</div>${list(sig.reasons)}</div>`
+    + `<div><div class="ts-note" style="margin-top:0">지표 충돌과 우선순위</div>${list(sig.conflicts)}</div></div>`
+    + `<details><summary>점수 계산 방식</summary><div class="ts-note">${E(buy.score_formula || '')}</div>${_fxScoreTable('매수 신호 점수', buy.score_parts, h)}</details>`
+    + `<details><summary>최근 돌파·가짜 돌파·이탈 기록 (${(ts.events || []).length}건)</summary>`
+    + (events ? h.table(['확인일', '구분', '기준선', '위험', '판정 조건'], events) : '<div class="ts-note">최근 60봉에 기록 없음</div>')
+    + `</details>`
+    + (ts.evidence && ts.evidence.summary ? `<div class="ts-note">과거 데이터 검증 결과</div>${list(ts.evidence.summary)}` : '')
+    + `</div>`;
+}
+
+function _fxExitHtml(d, ts, h) {
+  const { E, money, num, pct, list, rows, range } = h;
+  const sell = ts.sell || {}, plan = sell.plan || {}, trail = plan.trailing || {}, sig = ts.signal || {};
   const targets = (plan.targets || []).map(t => `<tr><td style="white-space:nowrap">${Number(t.order)}차 · ${Math.round(Number(t.ratio) * 100)}%</td>`
     + `<td style="white-space:nowrap">${money(t.price)}<br><span class="ts-note">${pct(t.return_pct)} · 손익비 ${num(t.reward_risk)}</span></td>`
     + `<td>${range(t.zone)}<br><span class="ts-note">${E(t.basis)}</span></td></tr>`).join('');
@@ -27232,59 +27390,36 @@ function renderTradeSignal(d, isKrx) {
   const planKind = sell.plan_kind;
   const planTitle = planKind === 'position' ? '보유 단가 기준 계획'
     : planKind === 'breakout' ? '돌파 진입 기준 계획' : '조건부 계획 — 돌파 후 진입했을 때';
-  const sellBox = `<div class="ts-box"><h4>매도 분석</h4>` + rows([
-    ['신호', `<span class="ts-${E(sell.tone || 'none')}">${E(sell.icon || '')} ${E(sell.code)} · ${E(sell.label)}</span>`],
-    ['적용 대상', E(sell.applies_to || '-')],
-    ['매도 압력', `${num(sell.score, 0)} / 100 <span class="ts-note">(확률 아님)</span>`],
-    ['매도 시점', E(sell.timing || '-')],
-    sell.breakdown_view ? ['이탈 판정', E(sell.breakdown_view)] : null,
-  ]) + `<div class="ts-note"><b>${E(planTitle)}</b>${planKind === 'conditional' ? ' · 지금 보유분의 손절선이 아닙니다.' : ''}</div>` + rows([
-    [planKind === 'position' ? '보유 단가' : '가정 진입가', `${money(plan.entry)}${plan.entry_basis ? ` <span class="ts-note">${E(plan.entry_basis)}</span>` : ''}`],
-    ['초기 손절', `${money(plan.stop)} (${pct(plan.loss_pct)}) <span class="ts-note">${E(plan.stop_basis || '')}</span>`],
-    ['추적 손절', trail.active ? `${money(trail.price)} <span class="ts-note">최고 종가 ${money(trail.peak_close)}</span>`
-      : `미작동 — 종가가 ${money(trail.activate_at)} 이상이면 작동`],
-    ['전략 무효화', `종가 ${money(plan.invalidation)} 아래`],
-    ['손익비', `1차 ${num(rr.t1)} · 2차 ${num(rr.t2)} · 3차 ${num(rr.t3)} · 분할 평균 ${num(rr.blended)}`],
-  ]) + `<div class="ts-table-wrap"><table class="ts-table"><thead><tr><th>목표</th><th>가격 · 수익</th><th>분할 구간 · 근거</th></tr></thead><tbody>${targets}</tbody></table></div>`
-    + `<div class="ts-note">매도 사유</div>${list((sell.triggers || []).map(x => x.label + (x.detail ? ' — ' + x.detail : '')))}</div>`;
-
-  const sc = sig.scenarios || {};
-  const overall = `<div class="ts-box"><h4>종합 판단</h4>` + rows([
-    ['상승', E(sc.up || '-')], ['횡보', E(sc.sideways || '-')], ['하락', E(sc.down || '-')],
-    ['무효화', E(sig.invalidation || '-')],
-  ]) + `<div class="ts-note">핵심 근거</div>${list(sig.reasons)}`
-    + ((sig.conflicts || []).length ? `<div class="ts-note">지표 충돌과 우선순위</div>${list(sig.conflicts)}` : '')
-    + `</div>`;
-  const riskBox = `<div class="ts-box"><h4>위험 · 다음 확인</h4><div class="ts-note">주요 위험</div>${list(sig.risks)}`
-    + `<div class="ts-note">다음에 확인할 것</div>${list(sig.next_checks)}</div>`;
-
-  const parts = items => (items || []).map(p => `<tr><td>${E(p.label)}</td><td>${num(p.weight, 0)}</td><td>${Math.round(Number(p.fulfilled) * 100)}%</td><td>${num(p.points, 1)}</td></tr>`).join('');
-  const partsTable = (title, items) => `<div class="ts-note">${title}</div><div class="ts-table-wrap"><table class="ts-table"><thead><tr><th>항목</th><th>가중치</th><th>충족</th><th>점수</th></tr></thead><tbody>${parts(items)}</tbody></table></div>`;
-  const events = (ts.events || []).map(e => `<tr><td>${E(e.date)}</td><td>${E(e.name)}</td><td>${money(e.line)}</td><td>${E(e.risk || '-')}</td><td>${E(e.condition)}</td></tr>`).join('');
-
-  const evidence = ts.evidence && ts.evidence.summary
-    ? `<div class="ts-box" style="margin-top:10px"><h4>과거 데이터 검증 결과</h4>${list(ts.evidence.summary)}</div>` : '';
   const warnings = (ts.config_warnings || []).concat(ts.position_note ? [ts.position_note] : []);
 
-  box.innerHTML = `<div class="ts-head">${badge(sig)}<span>${E(sig.score_kind || '')} <b>${num(sig.score, 0)}</b> / 100</span>`
-    + `<label class="ts-note" style="margin:0;display:inline-flex;align-items:center;gap:4px;white-space:nowrap"><input type="checkbox" style="width:auto;margin:0" ${_tradeOverlayOn ? 'checked' : ''} onchange="_toggleTradeOverlay(this.checked)">차트에 표식·가격선 표시</label></div>`
-    + `<div class="ts-note">점수는 규칙 충족 정도이며 상승·성공 확률이 아닙니다. 자동 주문 기능은 없습니다.</div>`
-    + `<div style="margin-top:8px">${basic}</div>`
+  return `<div class="ts-box fx-block"><h4>🚦 매도·손절 점검 (돌파·이탈 기준) ${h.badge(sell)}</h4>`
     + `<div class="ts-position"><span class="ts-note" style="margin:0">보유 중이라면</span>`
     + `<input type="text" inputmode="decimal" id="ts-entry-price" placeholder="보유 단가" value="${E(ts.position ? ts.position.entry_price : '')}" aria-label="보유 단가">`
     + `<input type="date" id="ts-entry-date" value="${E(ts.position && ts.position.entry_date ? ts.position.entry_date : '')}" aria-label="매수일(선택)">`
     + `<button type="button" id="ts-position-btn" onclick="submitTradePosition()">보유 기준 매도 점검</button>`
     + (d._tradeSignalBase ? `<button type="button" onclick="clearTradePosition()">해제</button>` : '')
     + `<span class="ts-note" id="ts-position-msg" style="margin:0">단가는 URL에 담지 않고 이번 계산에만 씁니다(저장 안 함).</span></div>`
-    + `<div class="ts-grid">${buyBox}${sellBox}${overall}${riskBox}</div>`
-    + `<details><summary>조건 점검 · 점수 계산 방식</summary>`
-    + (checks ? `<div class="ts-table-wrap"><table class="ts-table"><thead><tr><th>상태</th><th>조건</th><th>값</th></tr></thead><tbody>${checks}</tbody></table></div>` : '')
-    + `<div class="ts-note">${E(buy.score_formula || '')}</div>${partsTable('매수 신호 점수', buy.score_parts)}${partsTable('매도 압력 점수', sell.score_parts)}</details>`
-    + `<details><summary>최근 돌파·가짜 돌파·이탈 기록 (${(ts.events || []).length}건)</summary>`
-    + (events ? `<div class="ts-table-wrap"><table class="ts-table"><thead><tr><th>확인일</th><th>구분</th><th>기준선</th><th>위험</th><th>판정 조건</th></tr></thead><tbody>${events}</tbody></table></div>` : '<div class="ts-note">최근 60봉에 기록 없음</div>')
-    + `</details>${evidence}`
+    + (ts.position ? `<div class="ts-head" style="margin-top:8px">${h.badge(sig)}<span class="ts-note" style="margin:0">보유 기준 종합 신호</span></div>` : '')
+    + `<div class="ts-grid"><div>` + rows([
+      ['적용 대상', E(sell.applies_to || '-')],
+      ['매도 시점', E(sell.timing || '-')],
+      sell.breakdown_view ? ['이탈 판정', E(sell.breakdown_view)] : null,
+      ['매도 압력', `${num(sell.score, 0)} / 100 <span class="ts-note">(확률 아님)</span>`],
+    ]) + `<div class="ts-note">매도 사유</div>${list((sell.triggers || []).map(x => x.label + (x.detail ? ' — ' + x.detail : '')))}</div>`
+    + `<div><div class="ts-note" style="margin-top:0"><b>${E(planTitle)}</b>${planKind === 'conditional' ? ' · 지금 보유분의 손절선이 아닙니다.' : ''}</div>` + rows([
+      [planKind === 'position' ? '보유 단가' : '가정 진입가', `${money(plan.entry)}${plan.entry_basis ? ` <span class="ts-note">${E(plan.entry_basis)}</span>` : ''}`],
+      ['초기 손절', `${money(plan.stop)} (${pct(plan.loss_pct)}) <span class="ts-note">${E(plan.stop_basis || '')}</span>`],
+      ['추적 손절', trail.active ? `${money(trail.price)} <span class="ts-note">최고 종가 ${money(trail.peak_close)}</span>`
+        : `미작동 — 종가가 ${money(trail.activate_at)} 이상이면 작동`],
+      ['전략 무효화', `종가 ${money(plan.invalidation)} 아래`],
+      ['손익비', `1차 ${num(rr.t1)} · 2차 ${num(rr.t2)} · 3차 ${num(rr.t3)} · 분할 평균 ${num(rr.blended)}`],
+    ]) + h.table(['목표', '가격 · 수익', '분할 구간 · 근거'], targets) + `</div></div>`
+    + `<div class="ts-grid"><div><div class="ts-note" style="margin-top:0">주요 위험</div>${list(sig.risks)}</div>`
+    + `<div><div class="ts-note" style="margin-top:0">다음에 확인할 것</div>${list(sig.next_checks)}</div></div>`
+    + `<details><summary>매도 압력 점수 계산</summary>${_fxScoreTable('매도 압력 점수', sell.score_parts, h)}</details>`
     + (warnings.length ? `<div class="ts-note ts-wait">${warnings.map(E).join('<br>')}</div>` : '')
-    + `<div class="ts-note">${E(ts.bar_basis || '')} · ${E(ts.basis_note || '')}</div>`;
+    + `<div class="ts-note">${E(ts.bar_basis || '')} · ${E(ts.data_source || '-')} · ${E(ts.basis_note || '')} · 자동 주문 기능은 없습니다.</div>`
+    + `</div>`;
 }
 
 async function submitTradePosition() {
@@ -27309,7 +27444,9 @@ async function submitTradePosition() {
     if (currentData !== d) return;
     if (!r.ok || result.error || !result.trade_signal) { say(result.error || '계산하지 못했습니다.'); return; }
     d._tradeSignalBase = base;
-    d.trade_signal = Object.assign({}, result.trade_signal, { data_source: base.data_source, data_as_of: base.data_as_of });
+    // 종합 판단·가격 지도는 신규 매수 기준이라 보유 입력과 무관하다 — 처음 응답의 값을 그대로 쓴다.
+    d.trade_signal = Object.assign({}, result.trade_signal,
+      { data_source: base.data_source, data_as_of: base.data_as_of, merged: base.merged });
     renderTradeSignal(d, d.market === 'KRX');
     _applyTradeOverlay(d);
   } catch (e) {
@@ -27446,10 +27583,13 @@ function renderCharts(d, isKrx) {
       }
     }
     volSeries.setData(volData);
-    _tradeChart = { candle: candleSeries, volume: volSeries, volData, lines: [], prices: [] };
+    _tradeChart = { chart, candle: candleSeries, volume: volSeries, volData, lines: [], prices: [], markers: [] };
     candleSeries.applyOptions({ autoscaleInfoProvider: original => _tradeAutoscale(original) });
     _applyTradeOverlay(d);
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => _setTradeMarkers());
+    if (chart.timeScale().subscribeSizeChange) chart.timeScale().subscribeSizeChange(() => _setTradeMarkers());
     chart.timeScale().fitContent();
+    if (_tradeOverlayOn && d.trade_signal && d.trade_signal.chart) requestAnimationFrame(() => _tradeLabelRoom(chart, volData.length));
   }
 
   // ── RSI 차트 ──

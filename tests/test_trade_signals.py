@@ -434,6 +434,8 @@ def test_chart_payload_marks_and_lines():
         assert needed in titles
     texts = [m["text"] for m in chart["markers"]]
     assert "돌파" in texts and ("매수" in texts or "강한매수" in texts)
+    # 현재 신호가 가장 먼저 남는 중요도(0)를 가진다.
+    assert [m["rank"] for m in chart["markers"] if m["text"] in ("매수", "강한매수")] == [0]
     assert [m["time"] for m in chart["markers"]] == sorted(m["time"] for m in chart["markers"])
     assert chart["volume_highlights"]
 
