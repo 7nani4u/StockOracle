@@ -878,6 +878,26 @@ def write_evidence(out: dict) -> None:
         f"(같은 손절·목표의 무작위 시점 평균 {versus['control_mean_pct']:+.2f}%)",
         f"판정: {out['edge_verdict']} — 점수와 신호는 규칙 충족 여부이며 상승 확률이 아닙니다.",
     ]
+    results = (out.get("vs_existing") or {}).get("results") or {}
+    compared = [f"{short} {results[name]['test']['avg_net_pct']:+.2f}%"
+                for name, short in (("신규 돌파 매수", "새 돌파 매수"), ("기존 박스 실행 플랜 매수", "기존 박스 플랜"),
+                                    ("기존 HybridTurtle AUTO_YES", "HybridTurtle"), ("무작위 시점", "무작위"))
+                if ((results.get(name) or {}).get("test") or {}).get("avg_net_pct") is not None]
+    if compared:
+        summary.insert(-1, "같은 청산 조건으로 진입만 비교(2024~, 거래당 평균): " + " · ".join(compared))
+    walk = out.get("walk_forward") or {}
+    if (walk.get("oos_selected") or {}).get("avg_net_pct") is not None:
+        summary.insert(-1, f"워크포워드(설정 12개 중 직전 2년 최선을 다음 해에 적용): 거래당 평균 "
+                           f"{walk['oos_selected']['avg_net_pct']:+.2f}% · 기본 설정 {walk['oos_default']['avg_net_pct']:+.2f}%")
+    sells = out.get("sell_signals") or {}
+    parts = []
+    for code in ("SELL", "STRONG SELL"):
+        row = sells.get(code) or {}
+        if row.get("mean_pct") is not None:
+            lower = row["mean_pct"] < 0 and (row.get("p_holm") if row.get("p_holm") is not None else 1) < 0.05
+            parts.append(f"{code} {row['mean_pct']:+.2f}%({'낮았음' if lower else '차이 확인 안 됨'})")
+    if parts:
+        summary.insert(-1, "매도 신호 뒤 10거래일의 시장 평균 대비 수익: " + " · ".join(parts))
     with open(EVIDENCE, "w", encoding="utf-8") as handle:
         json.dump({"as_of": out["as_of"], "verdict": out["edge_verdict"], "summary": summary,
                    "source": "docs/backtests/trade_signal_backtest_20261211.json"}, handle, ensure_ascii=False, indent=1)
