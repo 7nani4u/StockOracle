@@ -2317,10 +2317,11 @@ def add_indicators(df: pd.DataFrame, market: str = "US", core_only: bool = False
     df["Signal_Line"] = df["MACD"].ewm(span=9, adjust=False).mean()
 
     delta = c.diff()
-    # Wilder's Smoothing (공식 RSI 계산법 — TradingView 동일)
+    # alpha=1/14 평활. 기존 EWM 초기값 유지(차트 제공자별 SMA 시드와는 다를 수 있음).
     gain = delta.where(delta > 0, 0.0).ewm(alpha=1 / 14, adjust=False).mean()
     loss = (-delta.where(delta < 0, 0.0)).ewm(alpha=1 / 14, adjust=False).mean()
-    df["RSI"] = 100 - (100 / (1 + gain / loss.replace(0, np.nan)))
+    from market_briefing.indicator_math import rsi_from_averages
+    df["RSI"] = rsi_from_averages(gain, loss)
     df["BB_Middle"] = c.rolling(20).mean()
     bb_std = c.rolling(20).std()
     df["BB_Upper"] = df["BB_Middle"] + 2 * bb_std
@@ -2330,7 +2331,7 @@ def add_indicators(df: pd.DataFrame, market: str = "US", core_only: bool = False
     hc = (df["High"] - df["Close"].shift()).abs()
     lc = (df["Low"] - df["Close"].shift()).abs()
     tr = pd.concat([hl, hc, lc], axis=1).max(axis=1)
-    # Wilder RMA: 첫 14봉 평균 후 (prev*13 + tr)/14
+    # 기존 EWM 시드 후 (prev*13 + tr)/14; 첫 SMA 시드 방식과 초기 구간은 다름.
     df["ATR"] = tr.ewm(alpha=1/14, adjust=False, min_periods=14).mean()
     low14 = df["Low"].rolling(14).min()
     high14 = df["High"].rolling(14).max()
@@ -11258,27 +11259,23 @@ def calc_risk(price: float, atr: float, market: str = "KRX", dd: Dict = None,
     return result
 
 def calc_pivot_points(dd: Dict, market: str = "KRX", last_bar_date: Any = None) -> Dict:
-    """피봇 포인트 계산: 클래식, 피보나치, 카마리야, 우디스, 디마크.
+    """피봇 포인트 계산: 클래식, 피보나치, 카마리야.
 
     기준봉은 항상 [-2](전일) 고정이다. 마감 후·주말에 마지막 막대가 이미 확정이면
     하루 묵은 기준이 되지만 영향이 작아(예측 시나리오 S/R 레벨만) 그대로 둔다.
     ``market``·``last_bar_date`` 인자는 하위호환용으로만 받고 사용하지 않는다.
     """
-    highs  = [float(x) for x in dd.get("High",  []) if x is not None]
-    lows   = [float(x) for x in dd.get("Low",   []) if x is not None]
-    closes = [float(x) for x in dd.get("Close", []) if x is not None]
-    opens  = [float(x) for x in dd.get("Open",  []) if x is not None]
-    if len(highs) < 2:
+    highs, lows, closes = (dd.get(key) or [] for key in ("High", "Low", "Close"))
+    if len(highs) < 2 or len({len(highs), len(lows), len(closes)}) != 1:
         return {}
     # ── 기준봉 고정: 전일 ──
     ref_idx = -2
     try:
-        h = highs[ref_idx]; l = lows[ref_idx]; c = closes[ref_idx]
-        o = opens[ref_idx] if len(opens) >= abs(ref_idx) else c
-    except IndexError:
-        h = highs[-2]; l = lows[-2]; c = closes[-2]
-        o = opens[-2] if len(opens) >= 2 else c
-        ref_idx = -2
+        h, l, c = (float(values[ref_idx]) for values in (highs, lows, closes))
+    except (IndexError, TypeError, ValueError, OverflowError):
+        return {}
+    if not all(math.isfinite(x) and x > 0 for x in (h, l, c)) or not l <= c <= h:
+        return {}
     r = lambda v: round(v, 2)
     rng = h - l
 
@@ -27244,8 +27241,10 @@ function renderTradeSignal(d, isKrx) {
   const merged = ts.merged || null;
   if (merged && verdictEl) verdictEl.innerHTML = _fxVerdictHtml(merged, h);
   if (ts.status !== 'ok') {
-    if (entryEl) entryEl.innerHTML = `<div class="ts-box fx-block"><h4>🚦 돌파·이탈 분석 ${h.badge(ts.signal || {})}</h4>`
+    if (entryEl) entryEl.innerHTML = `<div class="ts-box fx-block"><h4>🚦 돌파 매수 점검 · ⚪ 데이터 부족 또는 판단 불가</h4>`
+      + `<div class="ts-note">${h.E((ts.signal || {}).code || 'INSUFFICIENT DATA')}</div>`
       + `<div>${h.E(ts.reason || '')}</div><div class="ts-note">마지막 완료 일봉: ${h.E(ts.last_completed_bar || '-')} · 출처: ${h.E(ts.data_source || '-')}</div></div>`;
+    if (exitEl) exitEl.innerHTML = `<div class="ts-box fx-block"><h4>🚦 매도·손절 점검 (돌파·이탈 기준) · ⚪ 데이터 부족 또는 판단 불가</h4><div>${h.E(ts.reason || '')}</div></div>`;
     return;
   }
   if (scenarioEl) scenarioEl.innerHTML = _fxScenarioHtml(ts, merged, h);
@@ -27300,10 +27299,12 @@ function _fxScenarioHtml(ts, merged, h) {
 }
 
 function _fxMapHtml(ts, merged, h) {
-  let rows = (merged.price_map || []).slice();
+  const guide = ts.guide || {};
+  const entryState = merged.entry_state || guide.buy_state || {};
+  let rows = (guide.price_map || merged.price_map || []).slice();
   if (!rows.length) return '';
   const quote = Number(ts.bar && ts.bar.quote);
-  if (ts.position && quote > 0) {
+  if (!guide.price_map && ts.position && quote > 0) {
     // 보유 단가를 넣으면 가정 계획 대신 보유 기준 값(서버 계산)을 싣는다.
     const plan = (ts.sell || {}).plan || {};
     rows = rows.filter(r => !(r.source === '돌파·이탈 분석' && (r.kind === 'stop' || r.kind === 'target')));
@@ -27317,24 +27318,30 @@ function _fxMapHtml(ts, merged, h) {
   }
   const kinds = { resistance: ['저항', 'none'], target: ['목표', 'target'], now: ['현재가', 'now'], entry: ['매수', 'buy'],
                   support: ['지지', 'none'], stop: ['손절', 'sell'], position: ['보유', 'wait'] };
-  const body = rows.map(r => {
+  const rowHtml = r => {
     const [label, tone] = kinds[r.kind] || [r.kind, 'none'];
     const price = Number(r.low) === Number(r.high) ? h.money(r.low) : `${h.money(r.low)}<wbr> ~ ${h.money(r.high)}`;
     return `<tr class="${r.kind === 'now' ? 'fx-now-row' : ''}"><td class="ts-${tone}" style="white-space:nowrap">${label}</td>`
-      + `<td>${price}</td><td style="white-space:nowrap">${r.kind === 'now' ? '-' : h.pct(r.pct)}</td>`
-      + `<td>${h.E(r.source)} · ${h.E(r.label)}${r.conditional ? ' <span class="ts-note">(조건부)</span>' : ''}`
+      + `<td>${price}</td><td style="white-space:nowrap">${r.kind === 'now' ? '-' : h.pct(r.pct)}${r.low !== r.high && r.pct_high != null ? ' ~ ' + h.pct(r.pct_high) : ''}</td>`
+      + `<td>${h.E(r.label)}${r.detail ? '<div class="ts-note" style="margin:0">' + h.E(r.detail) + '</div>' : ' · ' + h.E(r.source)}${r.conditional ? ' <span class="ts-note">(조건 충족 후)</span>' : ''}`
       + `${(r.overlap || []).length ? `<div class="ts-note" style="margin:0">↔ 비슷한 가격: ${h.E(r.overlap.join(', '))}</div>` : ''}</td></tr>`;
-  }).join('');
+  };
+  const body = rows.map(rowHtml).join('');
   const ladder = (merged.stop_ladder || []).map(s => `${h.money(s.price)} <span class="ts-note">(${h.pct(s.pct)} · ${h.E(s.source)})</span>`).join(' → ');
-  return `<div class="ts-note" style="margin-top:0">진입 전략·박스 실행 플랜·리스크 관리·돌파 분석의 가격을 높은 순으로 모았습니다.</div>`
-    + h.table(['구분', '가격', '현재가 대비', '출처 · 근거'], body)
+  const summary = guide.summary ? `${h.money(quote)} · ${entryState.label || '-'} · ${(guide.sell_state || {}).label || '-'}` : '현재가와 주요 가격을 확인하세요';
+  return `<div style="font-weight:700">${h.E(summary)}</div>`
+    + `<div class="ts-note">${h.E(guide.basis || '분석별 가격')} · 아래 매수·매도 점검과 같은 가격 기준입니다.</div>`
+    + h.table(['구분', '가격', '현재가 대비', '의미 · 확인 조건'], body)
+    + `<details><summary>다른 분석의 가격과 기존 손절 순서 비교</summary>`
+    + h.table(['구분', '가격', '현재가 대비', '출처 · 근거'], (merged.price_map || []).map(rowHtml).join(''))
     + (ladder ? `<div style="margin-top:6px"><b>내려갈 때 먼저 닿는 손절 순서</b> — ${ladder}</div>` : '')
-    + `<div class="ts-note">방법마다 손절·목표가 다릅니다. 섞어 쓰지 말고 진입에 사용한 방법의 값을 따르세요.</div>`;
+    + `<div class="ts-note">비교용 가격입니다. 기본 지도와 아래 점검에는 공통 기준을 사용합니다.</div></details>`;
 }
 
 function _fxEntryHtml(ts, merged, h) {
   const { E, money, num, list, rows, range } = h;
   const buy = ts.buy || {}, state = ts.market_state || {}, sig = ts.signal || {};
+  const guide = ts.guide || {}, status = (merged && merged.entry_state) || guide.buy_state;
   const band = buy.band, vol = buy.volume || {}, fake = buy.fake_risk || {};
   const level = lv => lv ? `${money(lv.price)} (${Number(lv.touches)}회 반응)` : '확인된 선 없음';
   const rvol = (v, label) => _isFiniteNumber(v) ? `${num(v)}배 · ${E(label)}` : E(label || '-');
@@ -27347,8 +27354,28 @@ function _fxEntryHtml(ts, merged, h) {
   const note = override ? '위 종합 판단에 반영된 위험이 있습니다.'
     : '과거 검증에서 우위가 확인되지 않은 신호라 위 종합 판단에는 반영하지 않습니다.';
 
-  return `<div class="ts-box fx-block"><h4>🚦 돌파 매수 점검 ${h.badge(buy)}</h4>`
+  const prices = guide.price_map || [];
+  const entry = prices.find(r => r.key === 'entry');
+  const targets = prices.filter(r => r.kind === 'target').sort((a, b) => a.low - b.low);
+  const integratedWait = status && status.key !== (guide.buy_state || {}).key;
+  const nextCheck = integratedWait
+    ? ((((merged || {}).verdict || {}).changes || [])[0] || {}).text || '통합 판단의 대기·위험 조건이 해소되는지 먼저 확인하세요'
+    : guide.next_check || buy.timing || '-';
+  return `<div class="ts-box fx-block"><h4>🚦 돌파 매수 점검 ${status ? `<span class="ts-badge ts-${E(status.tone)}">${E(status.icon)} ${E(status.label)}</span>` : h.badge(buy)}</h4>`
     + `<div>${E(buy.headline || '-')}</div>`
+    + rows([
+      ['돌파 확인 가격', `${money(guide.confirmation_price)}${buy.stage === 'confirmed' ? ' · 후속 봉 확인됨' : ' 이상 종가 마감 대기'}`],
+      ['돌파 확인', buy.stage === 'confirmed' ? '후속 완료 봉까지 확인됨' : '아직 후속 확인 필요'],
+      ['거래량 확인', E((buy.volume || {}).breakout_label || '돌파 거래량 확인 대기')],
+      ['매수 검토 구간', entry ? range([entry.low, entry.high]) : '조건 충족 전 · 진입 구간 없음'],
+      ['추격 매수', buy.chase_warning ? '주의 · 가격이 허용 범위를 넘었습니다' : '현재 허용 상한 이내 · 다른 조건도 확인'],
+      ['판단 취소', `일봉 종가 ${money((ts.sell.plan || {}).invalidation)} 아래`],
+      ['예상 목표', targets.length ? targets.map(r => `${E(r.label)} ${money(r.low)}`).join(' · ') : '산출할 근거 부족'],
+      ['다음 확인', E(nextCheck)],
+    ])
+    + `<div class="ts-note">${E(guide.uncertainty || note)}</div>`
+    + (integratedWait ? `<div class="ts-note">돌파 규칙은 충족했지만 종합 판단의 대기·위험 조건을 우선합니다.</div>` : '')
+    + `<details><summary>상세 분석 · 조건·진입 방식·점수·과거 검증</summary>`
     + `<div class="ts-note">${note} 점수는 규칙 충족 정도이며 상승 확률이 아닙니다.</div>`
     + `<div class="ts-grid"><div>` + rows([
       ['매수 시점', E(buy.timing || '-')],
@@ -27377,12 +27404,13 @@ function _fxEntryHtml(ts, merged, h) {
     + (events ? h.table(['확인일', '구분', '기준선', '위험', '판정 조건'], events) : '<div class="ts-note">최근 60봉에 기록 없음</div>')
     + `</details>`
     + (ts.evidence && ts.evidence.summary ? `<div class="ts-note">과거 데이터 검증 결과</div>${list(ts.evidence.summary)}` : '')
-    + `</div>`;
+    + `</details></div>`;
 }
 
 function _fxExitHtml(d, ts, h) {
   const { E, money, num, pct, list, rows, range } = h;
   const sell = ts.sell || {}, plan = sell.plan || {}, trail = plan.trailing || {}, sig = ts.signal || {};
+  const guide = ts.guide || {}, status = guide.sell_state;
   const targets = (plan.targets || []).map(t => `<tr><td style="white-space:nowrap">${Number(t.order)}차 · ${Math.round(Number(t.ratio) * 100)}%</td>`
     + `<td style="white-space:nowrap">${money(t.price)}<br><span class="ts-note">${pct(t.return_pct)} · 손익비 ${num(t.reward_risk)}</span></td>`
     + `<td>${range(t.zone)}<br><span class="ts-note">${E(t.basis)}</span></td></tr>`).join('');
@@ -27392,14 +27420,27 @@ function _fxExitHtml(d, ts, h) {
     : planKind === 'breakout' ? '돌파 진입 기준 계획' : '조건부 계획 — 돌파 후 진입했을 때';
   const warnings = (ts.config_warnings || []).concat(ts.position_note ? [ts.position_note] : []);
 
-  return `<div class="ts-box fx-block"><h4>🚦 매도·손절 점검 (돌파·이탈 기준) ${h.badge(sell)}</h4>`
+  return `<div class="ts-box fx-block"><h4>🚦 매도·손절 점검 (돌파·이탈 기준) ${status ? `<span class="ts-badge ts-${E(status.tone)}">${E(status.icon)} ${E(status.label)}</span>` : h.badge(sell)}</h4>`
+    + rows([
+      ['보유 유지 조건', E(guide.hold_condition || sell.timing || '-')],
+      ['익절 검토', (plan.targets || []).slice(0, 2).map(t => `${t.order}차 ${money(t.price)}`).join(' · ')],
+      ['매도 검토', `일봉 종가 ${money(plan.invalidation)} 아래`],
+      ['지지 이탈 경고', money(guide.breakdown_price)],
+      ['손절 검토', money(guide.stop_price || plan.stop)],
+      ['추가 하락 위험', E(guide.downside_risk || sell.breakdown_view || '지지선 유지 여부를 확인하세요')],
+      ['핵심 이유', E((sell.triggers || []).slice(0, 2).map(t => t.label).join(' · ') || '현재 뚜렷한 매도 조건 없음')],
+      ['다음 확인', E((sig.next_checks || [])[0] || sell.timing || '-')],
+      ['재진입 확인', E(guide.reentry_condition || '새 돌파·지지 확인을 기다리세요')],
+    ])
+    + (planKind === 'conditional' ? '<div class="ts-note">돌파 후 진입했을 때의 가정 계획입니다. 보유 중이면 단가·매수일을 입력하세요.</div>' : '')
     + `<div class="ts-position"><span class="ts-note" style="margin:0">보유 중이라면</span>`
     + `<input type="text" inputmode="decimal" id="ts-entry-price" placeholder="보유 단가" value="${E(ts.position ? ts.position.entry_price : '')}" aria-label="보유 단가">`
-    + `<input type="date" id="ts-entry-date" value="${E(ts.position && ts.position.entry_date ? ts.position.entry_date : '')}" aria-label="매수일(선택)">`
+    + `<input type="date" id="ts-entry-date" value="${E(ts.position && ts.position.entry_date ? ts.position.entry_date : '')}" aria-label="매수일(거래소 날짜, 선택)" title="거래소 날짜 기준 매수일">`
     + `<button type="button" id="ts-position-btn" onclick="submitTradePosition()">보유 기준 매도 점검</button>`
     + (d._tradeSignalBase ? `<button type="button" onclick="clearTradePosition()">해제</button>` : '')
     + `<span class="ts-note" id="ts-position-msg" style="margin:0">단가는 URL에 담지 않고 이번 계산에만 씁니다(저장 안 함).</span></div>`
     + (ts.position ? `<div class="ts-head" style="margin-top:8px">${h.badge(sig)}<span class="ts-note" style="margin:0">보유 기준 종합 신호</span></div>` : '')
+    + `<details><summary>상세 분석 · 매도 근거·분할 익절·위험·점수</summary>`
     + `<div class="ts-grid"><div>` + rows([
       ['적용 대상', E(sell.applies_to || '-')],
       ['매도 시점', E(sell.timing || '-')],
@@ -27419,7 +27460,7 @@ function _fxExitHtml(d, ts, h) {
     + `<details><summary>매도 압력 점수 계산</summary>${_fxScoreTable('매도 압력 점수', sell.score_parts, h)}</details>`
     + (warnings.length ? `<div class="ts-note ts-wait">${warnings.map(E).join('<br>')}</div>` : '')
     + `<div class="ts-note">${E(ts.bar_basis || '')} · ${E(ts.data_source || '-')} · ${E(ts.basis_note || '')} · 자동 주문 기능은 없습니다.</div>`
-    + `</div>`;
+    + `</details></div>`;
 }
 
 async function submitTradePosition() {
