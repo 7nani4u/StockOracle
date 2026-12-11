@@ -71,15 +71,13 @@ def test_sector_flow_renders_cached_or_placeholder_cards_before_network_finishes
 
 
 def test_sector_flow_timeout_adapts_to_browser_network_quality():
+    # 값·분기의 실제 동작은 tests/test_home_loading_resilience.py 가 node 로 실행해 확인한다.
+    # (예전 단언은 '빠른 4G 는 7초에 중단'하던 계산식을 그대로 고정하고 있었다.)
     html = index.HTML
 
-    assert "function _sectorFlowNetworkBudget()" in html
+    assert "function _homeNetworkBudget(kind, attempt = 0)" in html
+    assert "_homeNetworkBudget('sectorTop')" in html
     assert "navigator.connection || navigator.mozConnection || navigator.webkitConnection" in html
-    assert "type === 'slow-2g' ? 20000" in html
-    assert "type === '2g' ? 16000" in html
-    assert "type === '3g' ? 12000" in html
-    assert "rtt >= 1500" in html
-    assert "downlink < 0.25" in html
+    assert "performance.getEntriesByType('navigation')" in html      # 미지원 브라우저 대체 수단
     assert "connection.saveData" in html
-    assert "Math.min(timeoutMs, 20000)" in html
     assert "navigator.onLine === false" in html

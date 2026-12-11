@@ -19511,8 +19511,13 @@ def route(path: str, params: Dict) -> Dict:
             _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
             from market_briefing.data_fetcher import fetch_macro_context
             from market_briefing.core_summary import build_core_summary
-            ctx = fetch_macro_context()
-            return build_core_summary(ctx)
+            ctx = fetch_macro_context(force=str(params.get("refresh") or "") == "1")
+            summary = build_core_summary(ctx)
+            # 화면이 '수신 중·이전 값'을 구분해 보여줄 수 있도록 출처별 상태를 함께 보낸다.
+            summary["data_status"] = ctx.get("source_status") or {}
+            summary["partial"] = bool(ctx.get("partial"))
+            summary["refresh_after_seconds"] = ctx.get("refresh_after_seconds")
+            return summary
         except Exception as e:
             return {"error": f"거시 요약 조회 실패: {e}"}
 
@@ -19554,8 +19559,15 @@ def route(path: str, params: Dict) -> Dict:
             import sys as _sys
             import os as _os
             _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-            from market_briefing.hankyung_industry import fetch_kospi_industry_summary
-            return fetch_kospi_industry_summary()
+            from market_briefing.hankyung_industry import (
+                fetch_kospi_industry_summary,
+                refresh_after_seconds,
+            )
+            if str(params.get("refresh") or "") == "1":
+                result = fetch_kospi_industry_summary(force=True)
+            else:
+                result = fetch_kospi_industry_summary()
+            return {**result, "refresh_after_seconds": refresh_after_seconds()}
         except Exception as e:
             print(f"[sector-flow] 한국경제 업종 조회 실패, 대체 데이터 사용: {e}")
             try:
@@ -19651,10 +19663,10 @@ def route(path: str, params: Dict) -> Dict:
         # 코스피·코스닥 주간 방향 예측 캘린더 (market_briefing/weekly_forecast.py)
         # 실패해도 마지막 정상 결과를 '오래된 데이터'로 돌려주며 임의 예측값을 만들지 않는다.
         try:
-            from market_briefing.weekly_forecast import build_weekly_payload, start_scheduler_once
+            from market_briefing.weekly_forecast import serve_weekly_payload, start_scheduler_once
             start_scheduler_once()
             refresh = str(params.get("refresh") or "") in ("1", "true", "yes")
-            return build_weekly_payload(force=refresh)
+            return serve_weekly_payload(force=refresh)
         except Exception as e:
             print(f"[weekly-forecast] 오류: {e}\n{traceback.format_exc()}")
             return {"ok": False, "error": f"주간 예측 생성 실패: {e}", "data_stale": True}
@@ -20827,7 +20839,7 @@ HTML = r"""<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>주식 AI 예측 시스템 (KRX/US)</title>
-<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<script defer id="chart-lib" src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" onerror="window.__chartLibFailed=true"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#0d1117;color:#e6edf3;font-family:'Segoe UI','Noto Sans KR',sans-serif;display:flex;height:100vh;overflow:hidden}
@@ -21524,6 +21536,8 @@ input::placeholder{color:#484f58}
 .core-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px}
 .core-header-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .core-title{font-size:14px;font-weight:700;color:#e6edf3}
+.home-status{font-size:10px;color:#6e7681;line-height:1.4}
+.home-status.warn{color:#d29922}
 .mood-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:16px;font-size:11px;font-weight:600}
 .mood-positive{background:#0d2d1a;color:#3fb950;border:1px solid #1a4730}
 .mood-neutral{background:#21262d;color:#8b949e;border:1px solid #30363d}
@@ -22146,7 +22160,7 @@ input::placeholder{color:#484f58}
       <div id="market-core" class="home-section">
         <div class="core-loading" id="core-loading">
           <div class="spinner" style="margin:0 auto 10px"></div>
-          시장 현황 로딩 중...
+          <span id="core-loading-text">시장 현황 로딩 중...</span>
         </div>
         <div id="core-content" style="display:none">
           <div class="core-header">
@@ -22155,6 +22169,7 @@ input::placeholder{color:#484f58}
               <button type="button" id="core-mood-badge-kr" class="mood-badge mood-neutral market-mood-btn" onclick="openMarketDrawer('KR')" aria-label="한국 시장 위험 면역 상세 보기" title="클릭 — 한국 시장 위험 면역 시스템">🇰🇷 한국 —</button>
               <button type="button" id="core-mood-badge-us" class="mood-badge mood-neutral market-mood-btn" onclick="openMarketDrawer('US')" aria-label="미국 시장 위험 면역 상세 보기" title="클릭 — 미국 시장 위험 면역 시스템">🇺🇸 미국 —</button>
               <span id="core-vix-badge" style="display:none;font-size:10px;padding:2px 7px;border-radius:10px;background:#2d0d0d;color:#f85149;border:1px solid #4d1515"></span>
+              <span id="core-status" class="home-status" role="status"></span>
             </div>
             <button class="header-alert-btn" onclick="openAlertsSheet()" aria-label="알림 관리">
               🔔 알림 관리
@@ -22165,7 +22180,8 @@ input::placeholder{color:#484f58}
         </div>
         <div id="core-error" style="display:none;text-align:center;padding:20px;color:#484f58;font-size:13px">
           시장 데이터를 불러오지 못했습니다
-          <button onclick="loadMarketCore()" class="home-section-refresh" style="margin-left:8px">재시도</button>
+          <button onclick="loadMarketCore(true)" class="home-section-refresh" style="margin-left:8px">재시도</button>
+          <div id="core-error-detail" class="home-status" style="margin-top:6px"></div>
         </div>
       </div>
 
@@ -22182,7 +22198,7 @@ input::placeholder{color:#484f58}
         </div>
         <div id="wf-loading" class="wf-state">
           <div class="spinner" style="margin:0 auto 8px;width:22px;height:22px;border-width:3px"></div>
-          주간 예측을 계산하고 있습니다...
+          <span id="wf-loading-text">주간 예측을 계산하고 있습니다...</span>
         </div>
         <div id="wf-error" class="wf-state" hidden>
           주간 예측을 불러오지 못했습니다 — 가짜 예측값은 표시하지 않습니다.
@@ -26903,10 +26919,23 @@ function _bindInteractivePatternOverlays(priceEl, chart, candleSeries, cd, overl
   };
 }
 
+// 차트 도구는 첫 화면을 막지 않도록 defer 로 받는다. 아직 못 받았으면 받은 뒤 그린다.
+function _renderChartsWhenReady(d, isKrx) {
+  const priceEl = document.getElementById('price-chart');
+  const failed = () => {
+    if (priceEl) priceEl.innerHTML = '<p class="home-status warn" style="padding:16px">차트 도구를 불러오지 못했습니다. 연결을 확인한 뒤 페이지를 새로고침해 주세요.</p>';
+  };
+  const library = document.getElementById('chart-lib');
+  if (window.__chartLibFailed || !library) { failed(); return; }
+  library.addEventListener('load', () => { if (currentData === d) renderCharts(d, isKrx); }, {once: true});
+  library.addEventListener('error', failed, {once: true});
+}
+
 function renderCharts(d, isKrx) {
   const cd = d.chart_data;
   const n = cd.dates.length;
   if (n < 2) return;
+  if (typeof LightweightCharts === 'undefined') { _renderChartsWhenReady(d, isKrx); return; }
   const upClr = isKrx ? '#f85149' : '#3fb950';
   const dnClr = isKrx ? '#388bfd' : '#f85149';
   // \uac70\ub798\ub7c9 \ubc14 rgba (hex\ub97c \uc9c1\uc811 replace \ud558\uba74 \uc548 \ub428)
@@ -27249,27 +27278,365 @@ function renderScreener() {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// 🌐 홈 화면 공통 로딩 계층 — 네트워크 추정 · 제한 시간 · 재시도 · 순서 보장
+// 시장 현황·주간 예측·업종 흐름은 각자 요청·표시·재시도하며 서로 기다리지 않는다.
+// 지연의 대부분은 서버(냉시동·원본 수집)라 회선이 빨라도 제한 시간을 줄이지 않고,
+// 느린 회선에서만 더한다. 제한 시간은 항상 서버의 응답 대기 상한보다 길게 둔다.
+// ═══════════════════════════════════════════════════════════════
+const _HOME_BASE_TIMEOUT_MS = {summary: 18000, sector: 20000, weekly: 30000, sectorTop: 15000};
+const _HOME_TIMEOUT_CAP_MS = 45000;
+const _HOME_RETRY_DELAYS_MS = [2000, 6000, 15000, 300000, 300000];  // 실패 재시도 최대 5회, 다 쓰면 멈춘다
+const _HOME_FOLLOWUP_DELAYS_MS = [4000, 10000, 30000];              // '일부 수신 중' 응답 재확인 최대 3회
+const _HOME_SLOW_NOTICE_MS = 6000;
+const _HOME_MIN_RELOAD_MS = 3000;   // 이 안의 반복 새로고침은 진행 중인 요청을 그대로 쓴다
+const _HOME_LEVEL_LABELS = {offline: '오프라인', 'very-slow': '매우 느린 망', slow: '느린 망', fast: '원활', unknown: '표준'};
+const _homeObservedMs = {};
+const _homeFeeds = [];
+
+// 추가 트래픽 없이 추정한다. Network Information API 가 있으면 그 값, 없으면(iOS Safari·Firefox)
+// 이 페이지를 내려받을 때의 Navigation Timing 처리량, 둘 다 없으면 'unknown'(표준 설정).
+function _homeNetworkQuality() {
+  if (navigator.onLine === false) return {level: 'offline', label: _HOME_LEVEL_LABELS.offline, saveData: false, source: 'onLine'};
+  const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if (connection) {
+    const type = String(connection.effectiveType || '').toLowerCase();
+    const rtt = Number(connection.rtt) || 0;
+    const downlink = Number(connection.downlink) || 0;
+    const level = (type === 'slow-2g' || type === '2g' || rtt >= 1200 || (downlink > 0 && downlink < 0.4)) ? 'very-slow'
+      : (type === '3g' || rtt >= 450 || (downlink > 0 && downlink < 1.5)) ? 'slow' : 'fast';
+    return {level, label: _HOME_LEVEL_LABELS[level], saveData: !!connection.saveData, source: 'connection'};
+  }
+  let level = 'unknown';
+  try {
+    const nav = performance.getEntriesByType('navigation')[0];
+    const ms = nav ? nav.responseEnd - nav.responseStart : 0;
+    if (nav && nav.transferSize > 30000 && ms > 50) {
+      const kbps = nav.transferSize * 8 / ms;
+      level = kbps < 400 ? 'very-slow' : kbps < 1500 ? 'slow' : 'fast';
+    }
+  } catch (_) {}
+  return {level, label: _HOME_LEVEL_LABELS[level], saveData: false, source: 'navigation'};
+}
+
+function _homeNetworkBudget(kind, attempt = 0) {
+  const quality = _homeNetworkQuality();
+  const allowance = quality.level === 'very-slow' ? 15000 : quality.level === 'slow' ? 8000 : 0;
+  const base = (_HOME_BASE_TIMEOUT_MS[kind] || 20000) + allowance;
+  const observed = (_homeObservedMs[kind] || 0) * 2.5;   // 실제로 느렸던 요청은 다음 제한 시간을 늘린다
+  const timeoutMs = Math.round(Math.min(Math.max(base, observed) + Math.min(attempt, 2) * 5000, _HOME_TIMEOUT_CAP_MS));
+  return {timeoutMs, level: quality.level, label: quality.label, saveData: quality.saveData};
+}
+
+function _homeRecordLatency(kind, ms) {
+  const previous = _homeObservedMs[kind];
+  _homeObservedMs[kind] = previous ? previous * 0.6 + ms * 0.4 : ms;
+}
+
+// 지수 백오프 + ±30% 지터(여러 사용자의 동시 재시도 분산). 서버의 Retry-After 가 더 길면 따른다.
+function _homeRetryDelay(attempt, retryAfterSeconds, random = Math.random) {
+  const base = _HOME_RETRY_DELAYS_MS[attempt];
+  if (base == null) return null;
+  const jittered = base * (0.7 + random() * 0.6);
+  const server = Math.min(Number(retryAfterSeconds) || 0, 600) * 1000;
+  return Math.round(Math.max(jittered, server));
+}
+
+function _homeFailure(error, timedOut) {
+  if (navigator.onLine === false) return {reason: '인터넷 연결 끊김', retryable: true};
+  if (timedOut) return {reason: '서버 응답 시간 초과', retryable: true};
+  const status = error && error.status;
+  if (status === 429) return {reason: '요청이 많아 잠시 제한됨(429)', retryable: true, retryAfter: error.retryAfter};
+  if (status >= 500) return {reason: `서버 오류(${status})`, retryable: true, retryAfter: error.retryAfter};
+  if (status >= 400 && status !== 408) return {reason: `요청 거부(${status})`, retryable: false};
+  if (error && error.name === 'SyntaxError') return {reason: '응답 형식 오류', retryable: true};
+  return {reason: '네트워크 연결 오류', retryable: true};
+}
+
+function _homeRetryText(info) {
+  if (navigator.onLine === false) return '연결되면 자동으로 다시 불러옵니다';
+  if (info.retryInMs == null) return '자동 재시도를 멈췄습니다 — 🔄 새로고침으로 다시 시도';
+  const seconds = Math.max(1, Math.round(info.retryInMs / 1000));
+  return seconds >= 90 ? `약 ${Math.round(seconds / 60)}분 후 자동 재시도` : `약 ${seconds}초 후 자동 재시도`;
+}
+
+// 데이터 시각 표시(한국 시간). 시간대 표기가 없는 서버 문자열은 한국 시간이다.
+function _homeClock(value) {
+  if (value == null || value === '') return '';
+  let text = value;
+  if (typeof text === 'string' && !/(Z|[+-]\d\d:?\d\d)$/.test(text)) text = text.replace(' ', 'T') + '+09:00';
+  const date = new Date(text);
+  if (isNaN(date.getTime())) return '';
+  const day = d => d.toLocaleDateString('ko-KR', {timeZone: 'Asia/Seoul'});
+  const options = {timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false};
+  if (day(date) !== day(new Date())) Object.assign(options, {month: 'numeric', day: 'numeric'});
+  return date.toLocaleString('ko-KR', options);
+}
+
+function _homeIsShown() {
+  const el = document.getElementById('state-empty');
+  return !!el && el.offsetParent !== null;
+}
+
+async function _homeFetchJson(url, signal) {
+  const response = await fetch(url, {signal, cache: 'no-cache'});
+  if (!response.ok) {
+    const error = new Error('HTTP ' + response.status);
+    error.status = response.status;
+    error.retryAfter = response.headers.get('Retry-After');
+    throw error;
+  }
+  return response.json();
+}
+
+// 한 구역의 불러오기 관리자.
+// cfg: {kind, url(force), apply(data) → {ok, reason, partial, nextSeconds}, onStart(), onSlow(), onFail(failure, info), onDone(), onOffline()}
+function _homeFeed(cfg) {
+  let sequence = 0, active = null, timer = null, attempt = 0, followUps = 0;
+  let dueAt = 0, failed = false, waiting = false, lastStartedAt = 0, lastReason = '';
+
+  const schedule = ms => {
+    clearTimeout(timer);
+    timer = null;
+    dueAt = ms == null ? 0 : Date.now() + ms;
+    if (ms != null) timer = setTimeout(tick, ms);
+  };
+  const tick = () => {
+    timer = null;
+    // 숨긴 탭·오프라인이면 요청하지 않고 돌아왔을 때 이어간다. 다른 메뉴를 보는 중이면 잠시 뒤 다시 확인한다.
+    if (document.hidden || navigator.onLine === false) { waiting = true; return; }
+    if (!_homeIsShown()) { timer = setTimeout(tick, 30000); return; }
+    run(false, true);
+  };
+  const fail = failure => {
+    failed = true;
+    lastReason = failure.reason;
+    const retryInMs = failure.retryable === false ? null : _homeRetryDelay(attempt, failure.retryAfter);
+    attempt += 1;
+    schedule(retryInMs);
+    cfg.onFail(failure, {retryInMs});
+  };
+  const run = (force, auto) => {
+    if (active) {
+      if (!force || active.force || Date.now() - active.startedAt < _HOME_MIN_RELOAD_MS) return active.promise;
+      active.controller.abort();   // 더 새 요청이 대신한다. 이전 결과는 순번 확인에서 버려진다.
+    }
+    schedule(null);
+    waiting = false;
+    if (!auto) { attempt = 0; followUps = 0; }
+    const mine = ++sequence;
+    const controller = new AbortController();
+    const networkBudget = _homeNetworkBudget(cfg.kind, attempt);
+    const timeoutId = setTimeout(() => controller.abort(), networkBudget.timeoutMs);
+    const slowId = setTimeout(() => { if (mine === sequence && cfg.onSlow) cfg.onSlow(); }, _HOME_SLOW_NOTICE_MS);
+    const current = {controller, force, startedAt: Date.now(), promise: null};
+    active = current;
+    lastStartedAt = current.startedAt;
+    if (cfg.onStart) cfg.onStart(lastReason);   // 재시도 중에도 직전 실패 원인을 알린다
+    current.promise = (async () => {
+      try {
+        let data;
+        try {
+          data = await _homeFetchJson(cfg.url(force), controller.signal);
+        } catch (error) {
+          if (mine === sequence) {
+            console.warn('[home:' + cfg.kind + '] 요청 실패:', error.message);
+            fail(_homeFailure(error, controller.signal.aborted));
+          }
+          return;
+        }
+        if (mine !== sequence) return;   // 더 새 요청이 있으면 늦게 온 결과로 덮지 않는다
+        const verdict = cfg.apply(data);
+        if (!verdict.ok) { fail({reason: verdict.reason, retryable: true}); return; }
+        _homeRecordLatency(cfg.kind, Date.now() - current.startedAt);
+        failed = false;
+        lastReason = '';
+        attempt = 0;
+        if (verdict.partial && followUps < _HOME_FOLLOWUP_DELAYS_MS.length) {
+          schedule(Math.round(_HOME_FOLLOWUP_DELAYS_MS[followUps++] * (0.8 + Math.random() * 0.4)));
+          return;
+        }
+        if (!verdict.partial) followUps = 0;
+        const quality = _homeNetworkQuality();
+        const factor = (quality.saveData || quality.level === 'slow' || quality.level === 'very-slow') ? 2 : 1;
+        schedule(Math.max(60, Math.min(3600, Number(verdict.nextSeconds) || 600)) * 1000 * factor);
+      } catch (error) {
+        console.warn('[home:' + cfg.kind + '] 표시 실패:', error);
+        if (mine === sequence) fail({reason: '화면 표시 오류', retryable: false});
+      } finally {
+        clearTimeout(timeoutId);
+        clearTimeout(slowId);
+        if (mine === sequence) {
+          if (active === current) active = null;
+          if (cfg.onDone) cfg.onDone();
+        }
+      }
+    })();
+    return current.promise;
+  };
+
+  const feed = {
+    load: force => run(!!force, false),
+    // 탭 복귀·네트워크 복구 때 호출. reconnected 면 예정 시각 전이라도 바로 다시 받는다.
+    resume(reconnected) {
+      if (active || Date.now() - lastStartedAt < _HOME_MIN_RELOAD_MS) return;
+      if (!(reconnected || waiting || failed || (dueAt && Date.now() >= dueAt))) return;
+      if (failed) attempt = 0;
+      clearTimeout(timer);
+      tick();
+    },
+    offline() { if (cfg.onOffline) cfg.onOffline(); },
+    state: () => ({inFlight: !!active, attempt, followUps, failed, sequence, dueInMs: dueAt ? dueAt - Date.now() : null}),
+  };
+  _homeFeeds.push(feed);
+  return feed;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) _homeFeeds.forEach(feed => feed.resume(false));
+});
+window.addEventListener('online', () => _homeFeeds.forEach(feed => feed.resume(true)));
+window.addEventListener('offline', () => _homeFeeds.forEach(feed => feed.offline()));
+
+// ═══════════════════════════════════════════════════════════════
 // 📊 시장 현황 — 거시 시장 요약
 // ═══════════════════════════════════════════════════════════════
-async function loadMarketCore() {
-  document.getElementById('core-loading').style.display = 'block';
-  document.getElementById('core-content').style.display = 'none';
-  document.getElementById('core-error').style.display = 'none';
-  document.getElementById('market-news').style.display = 'none';
+const _CORE_CACHE_KEY = 'stockoracle:market-core:v1';
+const _CORE_CACHE_MAX_AGE = 6 * 60 * 60 * 1000;   // 저장값은 시각 표시와 함께 6시간까지만 첫 화면에 쓴다
+const _CORE_SOURCE_NAMES = {indices: '지수', overnight: '해외', fx: '환율', crypto_krw: '가상자산', news: '뉴스'};
+let _coreFeedInstance = null;
+let _coreFromCache = false;
+
+function _coreHasIndex(d) {
+  return !!d && Object.values(d.indices || {}).some(x => x && x.available !== false && x.value);
+}
+
+function _coreReadCache() {
   try {
-    const r = await fetch('/api/market/summary');
-    if (!r.ok) throw new Error('서버 오류 ' + r.status);
-    const d = await r.json();
-    if (d.error) throw new Error(d.error);
-    renderMarketCore(d);
-    document.getElementById('core-loading').style.display = 'none';
-    document.getElementById('core-content').style.display = 'block';
-    document.getElementById('market-news').style.display = '';   // 뉴스 섹션 노출
-  } catch(e) {
-    document.getElementById('core-loading').style.display = 'none';
-    document.getElementById('core-error').style.display = 'block';
-    console.warn('[market-core] 로드 실패:', e.message);
+    const cached = JSON.parse(localStorage.getItem(_CORE_CACHE_KEY) || 'null');
+    if (!cached || !cached.savedAt || !_coreHasIndex(cached.data)) return null;
+    if (Date.now() - cached.savedAt > _CORE_CACHE_MAX_AGE) return null;
+    return cached.data;
+  } catch (_) { return null; }
+}
+
+function _coreWriteCache(data) {
+  try { localStorage.setItem(_CORE_CACHE_KEY, JSON.stringify({savedAt: Date.now(), data})); } catch (_) {}
+}
+
+function _coreShow(state) {
+  const set = (id, display) => { const el = document.getElementById(id); if (el) el.style.display = display; };
+  set('core-loading', state === 'loading' ? 'block' : 'none');
+  set('core-content', state === 'content' ? 'block' : 'none');
+  set('core-error', state === 'error' ? 'block' : 'none');
+  set('market-news', state === 'content' ? '' : 'none');   // 뉴스 섹션은 본문과 함께 노출
+}
+
+function _coreText(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function _coreStatus(text, warn) {
+  const el = document.getElementById('core-status');
+  if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('warn', !!warn);
+}
+
+function _coreBasisClock() {
+  const snapshot = _marketCoreSnapshot || {};
+  const index = Object.values(snapshot.indices || {}).find(x => x && x.available !== false && x.value);
+  return _homeClock((index && index.as_of) || snapshot.generated_at);
+}
+
+function _coreApply(d) {
+  if (!d || d.error || !d.indices) return {ok: false, reason: '서버 데이터 오류'};
+  const previous = _marketCoreSnapshot;
+  const view = {...d};
+  const kept = [];
+  const keep = fields => fields.forEach(field => { view[field] = previous[field]; });
+  // 이번 응답에 빠진 항목은 화면에 있던 값을 지우지 않는다. 남긴 값은 상태 줄에 '이전 수신'으로 알린다.
+  if (!_coreHasIndex(d) && _coreHasIndex(previous)) {
+    keep(['indices', 'index_data_status', 'market_mood', 'mood_label', 'kr_market_mood', 'kr_mood_label']);
+    kept.push('지수');
   }
+  if (previous && !(d.overnight || []).length && (previous.overnight || []).length) {
+    keep(['overnight', 'us_market_mood', 'us_mood_label', 'vix_signal']);
+    kept.push('해외');
+  }
+  if (previous && !(d.fx || []).length && (previous.fx || []).length) keep(['fx']);
+  if (previous && !(d.top_news || []).length && (previous.top_news || []).length) { keep(['top_news']); kept.push('뉴스'); }
+  renderMarketCore(view);
+  _coreShow('content');
+  _coreFromCache = false;
+
+  const sources = d.data_status || {};
+  const indexState = (sources.indices || {}).state;
+  const names = state => Object.entries(sources)
+    .filter(([name, item]) => name !== 'indices' && item && item.state === state)
+    .map(([name]) => _CORE_SOURCE_NAMES[name] || name);
+  const parts = [];
+  if (kept.includes('지수') || indexState === 'stale') parts.push(`지수 갱신 지연 · ${_coreBasisClock()} 수신 값`);
+  else if (_coreHasIndex(view)) parts.push(`${_coreBasisClock()} 수신`);
+  else parts.push(indexState === 'pending' ? '지수 수신 중' : '지수 원본 응답 없음');
+  if (names('pending').length) parts.push(names('pending').join('·') + ' 수신 중');
+  if (names('stale').length) parts.push(names('stale').join('·') + ' 이전 값');
+  if (names('failed').length) parts.push(names('failed').join('·') + ' 수신 실패');
+  const warn = kept.length > 0 || !_coreHasIndex(view) || (!!indexState && indexState !== 'fresh');
+  _coreStatus(parts.join(' · '), warn);
+  // 낡은 값으로 저장 시각을 새로 찍지 않도록, 지수를 새로 받은 응답만 저장한다.
+  if (_coreHasIndex(d) && (!indexState || indexState === 'fresh')) _coreWriteCache(view);
+  if (!_coreHasIndex(d) && indexState === 'failed') return {ok: false, reason: '국내 지수 원본 응답 없음'};
+  return {ok: true, partial: !!d.partial, nextSeconds: d.refresh_after_seconds};
+}
+
+function _coreFeed() {
+  return _coreFeedInstance || (_coreFeedInstance = _homeFeed({
+    kind: 'summary',
+    url: force => '/api/market/summary' + (force ? '?refresh=1' : ''),
+    apply: _coreApply,
+    onStart(lastReason) {
+      if (!_marketCoreSnapshot) {
+        _coreText('core-loading-text', lastReason ? `시장 현황 다시 불러오는 중... (직전: ${lastReason})` : '시장 현황 로딩 중...');
+        _coreShow('loading');
+      } else if (_coreHasIndex(_marketCoreSnapshot)) {
+        _coreStatus((_coreFromCache ? '저장 데이터 · ' : '') + `${_coreBasisClock()} 수신 · 최신 값 확인 중`, _coreFromCache);
+      } else {
+        _coreStatus('지수 다시 확인 중', false);
+      }
+    },
+    onSlow() {
+      if (!_marketCoreSnapshot) _coreText('core-loading-text', '시장 현황 로딩 중... 서버 응답이 늦어지고 있습니다');
+      else _coreStatus(_coreHasIndex(_marketCoreSnapshot)
+        ? `응답 지연 · ${_coreBasisClock()} 수신 값 표시 중` : '응답 지연 · 지수 수신 대기 중', true);
+    },
+    onFail(failure, info) {
+      const retry = _homeRetryText(info);
+      if (_marketCoreSnapshot) {
+        _coreShow('content');
+        const basis = _coreHasIndex(_marketCoreSnapshot) ? `${_coreBasisClock()} 수신 값 표시 · ` : '';
+        _coreStatus(`${failure.reason} · ${basis}${retry}`, true);
+      } else {
+        _coreText('core-error-detail', `${failure.reason} · ${retry}`);
+        _coreShow('error');
+      }
+    },
+    onOffline() {
+      if (_marketCoreSnapshot) _coreStatus(`인터넷 연결 끊김 · ${_coreBasisClock()} 수신 값 표시`, true);
+    },
+  }));
+}
+
+function loadMarketCore(force = false) {
+  if (!_marketCoreSnapshot) {
+    const cached = _coreReadCache();
+    if (cached) {
+      renderMarketCore(cached);
+      _coreFromCache = true;
+      _coreShow('content');
+    }
+  }
+  return _coreFeed().load(force);
 }
 
 function renderMarketCore(d) {
@@ -27282,7 +27649,8 @@ function renderMarketCore(d) {
   };
   // 한국 배지 (kr_market_mood 우선, 없으면 기존 market_mood 폴백)
   const krMood = d.kr_market_mood || d.market_mood || 'neutral';
-  const [krCls, krTxt] = moodMap[krMood] || moodMap.neutral;
+  // 받은 지수·해외 지표가 없으면 '혼조'로 판정하지 않고 '—' 로 둔다.
+  const [krCls, krTxt] = _coreHasIndex(d) ? (moodMap[krMood] || moodMap.neutral) : ['mood-neutral', '—'];
   const krBadge = document.getElementById('core-mood-badge-kr');
   if (krBadge) {
     krBadge.className = 'mood-badge market-mood-btn ' + krCls;
@@ -27290,7 +27658,7 @@ function renderMarketCore(d) {
   }
   // 미국 배지 (us_market_mood)
   const usMood = d.us_market_mood || 'neutral';
-  const [usCls, usTxt] = moodMap[usMood] || moodMap.neutral;
+  const [usCls, usTxt] = (d.overnight || []).length ? (moodMap[usMood] || moodMap.neutral) : ['mood-neutral', '—'];
   const usBadge = document.getElementById('core-mood-badge-us');
   if (usBadge) {
     usBadge.className = 'mood-badge market-mood-btn ' + usCls;
@@ -27317,9 +27685,10 @@ function renderMarketCore(d) {
     const idx = indices[k] || {};
     if (idx.available === false || !idx.value) {
       const reason = _escPrediction(idx.unavailable_reason || '원본 데이터 미수신');
+      const state = idx.market_status === '수신 중' ? '수신 중…' : '데이터 미수신';
       return `<div class="core-index-card" title="${reason}">
         <div class="ci-name">${idxLabels[k] || k}</div>
-        <div class="ci-val" style="color:#8b949e;font-size:13px">데이터 미수신</div>
+        <div class="ci-val" style="color:#8b949e;font-size:13px">${state}</div>
         <div class="ci-chg" style="color:#484f58">—</div>
       </div>`;
     }
@@ -27340,13 +27709,12 @@ function renderMarketCore(d) {
   // 주요 뉴스 (최대 6건) — #market-news 섹션 안의 #core-news에 렌더
   const news   = (d.top_news || []).slice(0, 6);
   const newsEl = document.getElementById('core-news');
-  if (!news.length) {
-    newsEl.innerHTML = '<p style="font-size:13px;color:#484f58;padding:8px 0">뉴스를 불러올 수 없습니다.</p>';
-    return;
-  }
+  const newsPending = (((d.data_status || {}).news) || {}).state === 'pending';
   const impCls = { positive: 'cn-positive', negative: 'cn-negative', neutral: 'cn-neutral' };
   const impTxt = { positive: '호재', negative: '악재', neutral: '중립' };
-  newsEl.innerHTML = news.map(n => {
+  newsEl.innerHTML = !news.length
+    ? `<p style="font-size:13px;color:#484f58;padding:8px 0">${newsPending ? '뉴스를 불러오는 중입니다…' : '뉴스를 불러올 수 없습니다.'}</p>`
+    : news.map(n => {
     const imp = n.impact || 'neutral';
     return `<div class="core-news-item">
       <span class="cn-impact ${impCls[imp] || 'cn-neutral'}">${impTxt[imp] || '중립'}</span>
@@ -27369,16 +27737,15 @@ function renderMarketCore(d) {
 //       임의 값으로 채우지 않는다. 예측(사전)·장중 수정·실제 결과를 따로 표시한다.
 // ═══════════════════════════════════════════════════════════════
 const _WF_CACHE_KEY  = 'stockoracle:weekly-forecast:v2';
-const _WF_CLIENT_TTL = 10 * 60 * 1000;     // 첫 화면용 브라우저 캐시(표시 후 곧바로 서버 갱신)
+const _WF_CLIENT_MAX_AGE = 12 * 60 * 60 * 1000;   // 첫 화면용 저장 결과 — 같은 한국 날짜에 계산한 것만 쓴다
+const _WF_PENDING_LIMIT = 4;                       // '서버 계산 중' 응답이 이보다 이어지면 실패로 알린다
 const _WF_NAMES = {KOSPI: '코스피', KOSDAQ: '코스닥'};
 const _WF_CODES = ['KOSPI', 'KOSDAQ'];
 const _WF_DOW = ['월', '화', '수', '목', '금', '토', '일'];
 let _wfData = null;
 let _wfSelected = null;
-let _wfRequestSeq = 0;
-let _wfInflight = null;
-let _wfTimer = null;
-let _wfPendingRefresh = false;
+let _wfFeedInstance = null;
+let _wfPendingCount = 0;
 let _wfScrolledOnce = false;
 
 function _wfEl(id) { return document.getElementById(id); }
@@ -27388,11 +27755,16 @@ function _wfShow(state) {
   Object.entries(map).forEach(([key, id]) => { const el = _wfEl(id); if (el) el.hidden = key !== state; });
 }
 
+function _wfKstDate() {
+  return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 function _wfReadClientCache() {
   try {
     const cached = JSON.parse(localStorage.getItem(_WF_CACHE_KEY) || 'null');
     if (!cached || !cached.savedAt || !cached.data || !Array.isArray(cached.data.days)) return null;
-    if (Date.now() - cached.savedAt > _WF_CLIENT_TTL) return null;
+    if (Date.now() - cached.savedAt > _WF_CLIENT_MAX_AGE) return null;
+    if (cached.data.today !== _wfKstDate()) return null;   // 어제의 '오늘' 표시를 보여주지 않는다
     return cached.data;
   } catch (_) { return null; }
 }
@@ -27401,77 +27773,88 @@ function _wfWriteClientCache(data) {
   try { localStorage.setItem(_WF_CACHE_KEY, JSON.stringify({savedAt: Date.now(), data})); } catch (_) {}
 }
 
-function _wfSchedule(seconds) {
-  clearTimeout(_wfTimer);
-  const sec = Math.max(60, Math.min(3600, Number(seconds) || 600));
-  _wfTimer = setTimeout(() => {
-    if (document.hidden) { _wfPendingRefresh = true; return; }
-    loadWeeklyForecast(false);
-  }, sec * 1000);
+function _wfButton(busy) {
+  const btn = _wfEl('wf-refresh-btn');
+  if (btn) { btn.disabled = busy; btn.textContent = busy ? '⏳ 계산 중' : '🔄 새로고침'; }
 }
 
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden || !_wfData) return;
-  const age = Date.now() - new Date(_wfData.generated_at || 0).getTime();
-  const limit = (((_wfData.refresh || {}).next_refresh_seconds) || 600) * 1000;
-  if (_wfPendingRefresh || age > limit) {
-    _wfPendingRefresh = false;
-    loadWeeklyForecast(false);
+function _wfLoadingText(text) {
+  const el = _wfEl('wf-loading-text');
+  if (el) el.textContent = text;
+}
+
+function _wfApply(d) {
+  const next = ((d && d.refresh) || {}).next_refresh_seconds;
+  const hasDays = !!d && Array.isArray(d.days) && d.ok !== false;
+  if (d && d.pending) {
+    // 서버가 아직 계산 중 — 값을 지어내지 않고, 있는 결과만 표시한 채 다시 확인한다.
+    _wfPendingCount += 1;
+    if (hasDays) {
+      _wfData = d;
+      _wfRender(d, '서버에서 새로 계산 중');
+      _wfShow('content');
+    } else if (_wfData) {
+      _wfRender(_wfData, '서버에서 새로 계산 중 · 이전 결과 표시');
+      _wfShow('content');
+    } else {
+      _wfLoadingText('서버에서 계산 중입니다. 끝나면 자동으로 표시합니다.');
+      _wfShow('loading');
+    }
+    if (_wfPendingCount > _WF_PENDING_LIMIT) return {ok: false, reason: '서버 계산이 제시간에 끝나지 않음'};
+    return {ok: true, partial: true, nextSeconds: next};
   }
-});
+  if (!hasDays) return {ok: false, reason: (d && d.error) || '예측 생성 실패'};
+  _wfPendingCount = 0;
+  _wfData = d;
+  if (!d.data_stale) _wfWriteClientCache(d);
+  _wfRender(d, '');
+  _wfShow('content');
+  return {ok: true, partial: false, nextSeconds: next};
+}
+
+function _wfFeed() {
+  return _wfFeedInstance || (_wfFeedInstance = _homeFeed({
+    kind: 'weekly',
+    url: force => '/api/kr/weekly-forecast' + (force ? '?refresh=1' : ''),
+    apply: _wfApply,
+    onStart(lastReason) {
+      _wfButton(true);
+      if (!_wfData) {
+        _wfLoadingText('주간 예측을 계산하고 있습니다...' + (lastReason ? ' (직전: ' + lastReason + ' → 다시 시도)' : ''));
+        _wfShow('loading');
+      }
+    },
+    onSlow() {
+      if (!_wfData) _wfLoadingText('주간 예측을 계산하고 있습니다... 첫 계산은 시간이 더 걸릴 수 있습니다');
+    },
+    onFail(failure, info) {
+      const message = failure.reason + ' · ' + _homeRetryText(info);
+      if (_wfData) {
+        _wfRender(_wfData, '갱신 실패(' + message + ') · 마지막 계산 결과 표시 중');
+        _wfShow('content');
+      } else {
+        const detail = _wfEl('wf-error-detail');
+        if (detail) detail.textContent = message;
+        _wfShow('error');
+      }
+    },
+    onDone() { _wfButton(false); },
+    onOffline() { if (_wfData) _wfRender(_wfData, '인터넷 연결 끊김 · 마지막 계산 결과 표시 중'); },
+  }));
+}
 
 function loadWeeklyForecast(force) {
   if (!_wfEl('weekly-forecast')) return Promise.resolve();
-  if (_wfInflight && !force) return _wfInflight;
-  const seq = ++_wfRequestSeq;
   if (!_wfData) {
     const cached = _wfReadClientCache();
     if (cached) {
       _wfData = cached;
-      _wfRender(cached, '이전 계산 결과 표시 · 최신 데이터 확인 중');
+      _wfRender(cached, '저장 결과(' + _wfTime(cached.generated_at) + ' 계산) · 최신 데이터 확인 중');
       _wfShow('content');
-    } else {
-      _wfShow('loading');
     }
   }
-  const btn = _wfEl('wf-refresh-btn');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ 계산 중'; }
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 45000);
-  const request = (async () => {
-    try {
-      const r = await fetch('/api/kr/weekly-forecast' + (force ? '?refresh=1' : ''),
-                            {signal: controller.signal, cache: force ? 'reload' : 'default'});
-      if (!r.ok) throw new Error('서버 응답 ' + r.status);
-      const d = await r.json();
-      if (seq !== _wfRequestSeq) return;
-      if (!d || d.ok === false || !Array.isArray(d.days)) throw new Error((d && d.error) || '예측 생성 실패');
-      _wfData = d;
-      _wfWriteClientCache(d);
-      _wfRender(d, '');
-      _wfShow('content');
-      _wfSchedule((d.refresh || {}).next_refresh_seconds);
-    } catch (e) {
-      if (seq !== _wfRequestSeq) return;
-      const msg = e && e.name === 'AbortError' ? '응답 시간 초과' : ((e && e.message) || '알 수 없는 오류');
-      if (_wfData) {
-        _wfRender(_wfData, '갱신 실패(' + msg + ') · 마지막 계산 결과 표시 중');
-        _wfShow('content');
-      } else {
-        const det = _wfEl('wf-error-detail');
-        if (det) det.textContent = msg;
-        _wfShow('error');
-      }
-      _wfSchedule(120);
-      console.warn('[weekly-forecast] 로드 실패:', e);
-    } finally {
-      clearTimeout(timeoutId);
-      if (btn) { btn.disabled = false; btn.textContent = '🔄 새로고침'; }
-      if (_wfInflight === request) _wfInflight = null;
-    }
-  })();
-  _wfInflight = request;
-  return request;
+  if (force) _wfPendingCount = 0;
+  return _wfFeed().load(force);
 }
 
 // ── 형식 도우미 ────────────────────────────────────────────────
@@ -27795,9 +28178,8 @@ function _wfSelect(dateIso) {
 })();
 
 const _SECTOR_FLOW_CACHE_KEY = 'stockoracle:sector-flow:v1';
-let _sectorFlowAutoRetry = 0;   // 골격만 보일 때 자동 재시도 횟수(무한 반복 방지)
 const _SECTOR_FLOW_CLIENT_TTL = 30 * 60 * 1000;
-let _sectorFlowRequest = null;
+let _sectorFeedInstance = null;
 
 function _sectorFlowPlaceholder() {
   const rows = [
@@ -27830,112 +28212,82 @@ function _writeSectorFlowClientCache(data) {
   } catch (_) {}
 }
 
-function _sectorFlowNetworkBudget() {
-  // Network Information API 미지원 브라우저(iOS Safari 포함)는 검증된 기본값을 사용한다.
-  if (navigator.onLine === false) return {timeoutMs:2500, label:'오프라인'};
-  const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-  if (!connection) return {timeoutMs:8000, label:'표준망'};
+function _sectorHasRates(d) {
+  return !!d && (d.sectors || []).some(s => s.avg_change_pct != null);
+}
 
-  const type = String(connection.effectiveType || '').toLowerCase();
-  const rtt = Number(connection.rtt);
-  const downlink = Number(connection.downlink);
-  let timeoutMs = type === 'slow-2g' ? 20000
-                : type === '2g' ? 16000
-                : type === '3g' ? 12000
-                : 8000;
+function _sectorStatus(text, warn) {
+  const el = document.getElementById('sector-flow-status');
+  if (!el) return;
+  el.textContent = text || '';
+  el.style.color = warn ? '#d29922' : '#6e7681';
+}
 
-  // effectiveType 값이 실제 혼잡을 늦게 반영하는 경우 RTT·대역폭으로 재보정한다.
-  if (Number.isFinite(rtt) && rtt > 0) {
-    if (rtt >= 1500) timeoutMs = Math.max(timeoutMs, 20000);
-    else if (rtt >= 800) timeoutMs = Math.max(timeoutMs, 16000);
-    else if (rtt >= 400) timeoutMs = Math.max(timeoutMs, 12000);
-    else if (rtt <= 150 && type === '4g') timeoutMs = Math.min(timeoutMs, 7000);
+function _sectorBasisClock() {
+  return _homeClock((_sectorFlowSnapshot || {}).generated_at);
+}
+
+function _sectorApply(d) {
+  if (!d || d.error || !Array.isArray(d.sectors)) return {ok: false, reason: '서버 데이터 오류'};
+  if (!_sectorHasRates(d)) {
+    // 원본 수집이 실패한 업종 골격: 화면에 실제 등락률이 있으면 덮어쓰지 않는다.
+    if (!_sectorHasRates(_sectorFlowSnapshot)) renderSectorFlow(d);
+    return {ok: false, reason: '업종 원본 데이터 수신 실패'};
   }
-  if (Number.isFinite(downlink) && downlink > 0) {
-    if (downlink < 0.25) timeoutMs = Math.max(timeoutMs, 20000);
-    else if (downlink < 0.75) timeoutMs = Math.max(timeoutMs, 16000);
-    else if (downlink < 1.5) timeoutMs = Math.max(timeoutMs, 12000);
-  }
-  if (connection.saveData) timeoutMs = Math.max(timeoutMs, 16000);
+  renderSectorFlow(d);
+  if (!d.is_fallback && !d.is_placeholder) _writeSectorFlowClientCache(d);
+  const clock = _sectorBasisClock();
+  _sectorStatus(d.is_stale ? `서버 캐시 · ${clock} 기준 · 갱신 중` : `최신 데이터 · ${clock} 기준`, !!d.is_stale);
+  return {ok: true, partial: !!d.is_stale, nextSeconds: d.refresh_after_seconds};
+}
 
-  timeoutMs = Math.max(2500, Math.min(timeoutMs, 20000));
-  const label = timeoutMs >= 16000 ? '저속망' : timeoutMs >= 12000 ? '보통망' : '고속망';
-  return {timeoutMs, label};
+function _sectorFeed() {
+  return _sectorFeedInstance || (_sectorFeedInstance = _homeFeed({
+    kind: 'sector',
+    url: force => '/api/market/sector-summary' + (force ? '?refresh=1' : ''),
+    apply: _sectorApply,
+    onStart(lastReason) {
+      const snapshot = _sectorFlowSnapshot || {};
+      if (!_sectorHasRates(snapshot)) {
+        _sectorStatus(lastReason ? `최신 등락률 다시 확인 중 (직전: ${lastReason})` : '최신 등락률 확인 중', !!lastReason);
+      }
+      else _sectorStatus(`${snapshot.is_client_cache ? '저장 데이터' : '이전 데이터'} · ${_sectorBasisClock()} 기준 · 최신 갱신 중`,
+                         !!snapshot.is_client_cache);
+    },
+    onSlow() {
+      _sectorStatus(_sectorHasRates(_sectorFlowSnapshot)
+        ? `응답 지연 · ${_sectorBasisClock()} 데이터 표시 중`
+        : '서버 응답이 늦어지고 있습니다 · 등락률 확인 중', true);
+    },
+    onFail(failure, info) {
+      const retry = _homeRetryText(info);
+      _sectorStatus(_sectorHasRates(_sectorFlowSnapshot)
+        ? `${failure.reason} · ${_sectorBasisClock()} 데이터 유지 · ${retry}`
+        : `${failure.reason} · 등락률 미수신 — ${retry}`, true);
+    },
+    onOffline() {
+      if (_sectorHasRates(_sectorFlowSnapshot)) _sectorStatus(`인터넷 연결 끊김 · ${_sectorBasisClock()} 데이터 표시`, true);
+    },
+  }));
 }
 
 async function loadSectorFlow(force = false) {
   const elLoad = document.getElementById('sector-flow-loading');
-  const elCont = document.getElementById('sector-flow-content');
-  const elErr  = document.getElementById('sector-flow-error');
-  const elStatus = document.getElementById('sector-flow-status');
   if (!elLoad) return;
-
-  if (_sectorFlowRequest && !force) return _sectorFlowRequest;
-
-  // 네트워크보다 먼저 이전 정상 응답 또는 24개 업종 골격을 그린다.
-  const immediate = !force && _readSectorFlowClientCache();
-  if (immediate) {
-    renderSectorFlow(immediate);
-    if (elStatus) elStatus.textContent = '이전 데이터 표시 · 최신 갱신 중';
-  } else if (!_sectorFlowSnapshot || force) {
-    renderSectorFlow(_sectorFlowPlaceholder());
-    if (elStatus) elStatus.textContent = '최신 등락률 확인 중';
+  // 네트워크보다 먼저 이전 정상 응답 또는 24개 업종 골격을 그린다. 이미 그린 값은 지우지 않는다.
+  if (!_sectorFlowSnapshot) {
+    const immediate = _readSectorFlowClientCache();
+    if (_sectorHasRates(immediate)) renderSectorFlow(immediate);
+    else renderSectorFlow(_sectorFlowPlaceholder());
   }
   elLoad.style.display = 'none';
-  elCont.style.display = 'block';
-  elErr.style.display  = 'none';
-
-  const networkBudget = _sectorFlowNetworkBudget();
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), networkBudget.timeoutMs);
-  if (elStatus && !immediate) {
-    elStatus.textContent = `최신 등락률 확인 중 · ${networkBudget.label}`;
-  }
-  const requestUrl = '/api/market/sector-summary' + (force ? '?refresh=' + Date.now() : '');
-  let request = null;
-  request = (async () => {
-    try {
-      const r = await fetch(requestUrl, {signal:controller.signal, cache:force ? 'reload' : 'default'});
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const d = await r.json();
-      if (d.error) throw new Error(d.error);
-      renderSectorFlow(d);
-      _sectorFlowAutoRetry = 0;
-      if (!d.is_fallback && !d.is_placeholder) _writeSectorFlowClientCache(d);
-      if (elStatus) elStatus.textContent = d.is_stale ? '캐시 데이터 · 서버 갱신 중' : '최신 데이터';
-    } catch(e) {
-      // 이미 카드가 보이는 상태이므로 느린 네트워크에서 전체 영역을 오류로 바꾸지 않는다.
-      const snap = _sectorFlowSnapshot || {};
-      const hasVisibleData = !!(snap.sectors || []).length;
-      // 골격(placeholder)만 보이는 상태는 '표시 데이터'가 아니다 — 등락률이 없다는 사실을 알리고
-      // 서버 첫 호출(공개 토큰 조회) 지연을 고려해 한 번만 자동 재시도한다.
-      const onlySkeleton = !!snap.is_placeholder;
-      if (!hasVisibleData) {
-        elCont.style.display = 'none';
-        elErr.style.display = 'block';
-      }
-      const reason = e && e.name === 'AbortError' ? '응답 지연' : '갱신 실패';
-      if (onlySkeleton && _sectorFlowAutoRetry < 1) {
-        _sectorFlowAutoRetry += 1;
-        if (elStatus) elStatus.textContent = `${reason} · 등락률 미수신 — 잠시 후 자동 재시도`;
-        setTimeout(() => loadSectorFlow(true), 4000);
-      } else if (elStatus) {
-        elStatus.textContent = onlySkeleton
-          ? `${reason} · 등락률 미수신 — 🔄 새로고침으로 다시 시도`
-          : `${reason} · 표시 데이터 유지`;
-      }
-      console.warn('[sector-flow] 로드 실패:', e.message);
-    } finally {
-      clearTimeout(timeoutId);
-      if (_sectorFlowRequest === request) _sectorFlowRequest = null;
-    }
-  })();
-  _sectorFlowRequest = request;
-  return request;
+  document.getElementById('sector-flow-content').style.display = 'block';
+  document.getElementById('sector-flow-error').style.display = 'none';
+  return _sectorFeed().load(force);
 }
 
-// 페이지 수명 동안 hover·touch 선조회와 실제 클릭이 같은 Promise를 공유한다.
-// 동일 업종의 중복 API 호출을 없애고 이미 준비된 결과는 즉시 재사용한다.
+// hover·touch 선조회와 실제 클릭이 같은 Promise를 공유한다. 5분이 지난 결과는 다시 받는다.
+const _SECTOR_TOP_TTL = 5 * 60 * 1000;
 const _sectorTopStockRequests = new Map();
 
 function _sectorTopRequestInfo(el) {
@@ -27946,25 +28298,22 @@ function _sectorTopRequestInfo(el) {
 
 function _fetchSectorTopStocks(el) {
   const info = _sectorTopRequestInfo(el);
-  if (_sectorTopStockRequests.has(info.key)) return _sectorTopStockRequests.get(info.key);
-  const networkBudget = _sectorFlowNetworkBudget();
+  const hit = _sectorTopStockRequests.get(info.key);
+  if (hit && Date.now() - hit.at < _SECTOR_TOP_TTL) return hit.request;
+  const networkBudget = _homeNetworkBudget('sectorTop');
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), networkBudget.timeoutMs);
   const request = (async () => {
     try {
       const query = new URLSearchParams({sector:info.sector, upcode:info.upcode});
-      const response = await fetch('/api/market/sector-top-stocks?' + query.toString(), {
-        signal:controller.signal
-      });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const data = await response.json();
+      const data = await _homeFetchJson('/api/market/sector-top-stocks?' + query.toString(), controller.signal);
       if (data.error) throw new Error(data.error);
       return data;
     } finally {
       clearTimeout(timeoutId);
     }
   })();
-  _sectorTopStockRequests.set(info.key, request);
+  _sectorTopStockRequests.set(info.key, {at:Date.now(), request});
   request.catch(() => _sectorTopStockRequests.delete(info.key));
   return request;
 }
@@ -27975,6 +28324,9 @@ function prefetchSectorTopStocks(el) {
 }
 
 function _warmLeadingSectorCards(cardsEl) {
+  // 선조회는 추가 트래픽이므로 느린 망·데이터 절약 모드에서는 하지 않는다(펼치면 그때 조회).
+  const quality = _homeNetworkQuality();
+  if (quality.saveData || ['offline', 'slow', 'very-slow'].includes(quality.level)) return;
   const warm = () => Array.from(cardsEl.querySelectorAll('.sector-card')).slice(0, 2)
     .forEach(prefetchSectorTopStocks);
   if ('requestIdleCallback' in window) requestIdleCallback(warm, {timeout:1200});
@@ -28008,7 +28360,8 @@ function _buildSectorCardHtml(s) {
   const moodCls = s.mood === 'positive' ? 'sector-mood-pos'
                 : s.mood === 'negative' ? 'sector-mood-neg'
                 : 'sector-mood-neu';
-  const moodTxt = s.mood === 'positive' ? '강세' : s.mood === 'negative' ? '약세' : '혼조';
+  // 등락률을 받지 못한 카드는 '혼조'로 판정하지 않는다.
+  const moodTxt = s.mood === 'positive' ? '강세' : s.mood === 'negative' ? '약세' : pct == null ? '—' : '혼조';
 
   const initialStocks = (s.top_stocks || []).slice(0, 2);
   const sectorParam = encodeURIComponent(String(s.name || '')).replace(/'/g, '%27');
@@ -28056,7 +28409,12 @@ function renderSectorFlow(d) {
     return (a.name || '').localeCompare(b.name || '', 'ko');
   });
 
+  // 자동 갱신이 사용자가 펼쳐 둔 카드를 접지 않도록 펼침 상태를 이어받는다.
+  const opened = new Set(Array.from(cardsEl.querySelectorAll('.sector-card.expanded'), el => el.dataset.sector));
   cardsEl.innerHTML = sorted.map(_buildSectorCardHtml).join('');
+  if (opened.size) {
+    cardsEl.querySelectorAll('.sector-card').forEach(el => { if (opened.has(el.dataset.sector)) toggleSectorCard(el); });
+  }
   // 최초 렌더를 막지 않고 선두 2개 업종만 유휴 시간에 병렬 선조회한다.
   if (!d.is_placeholder && !d.is_client_cache) _warmLeadingSectorCards(cardsEl);
   if (currentData && currentData.prediction_outlook) {
@@ -29646,7 +30004,11 @@ initAlerts();       // 🔔 알림 시스템 초기화
           .then(function(){ switchTab(savedTab); });
       } else {
         // 홈 화면: 예전에는 p 가 비어 표시만 돌고 아무것도 다시 불러오지 않았다.
-        p = Promise.all([loadMarketCore(), loadSectorFlow(true), loadWeeklyForecast(true)]);
+        // 각 구역은 자기 상태를 따로 표시하므로, 당김 표시는 가장 느린 구역을 10초 넘게 기다리지 않는다.
+        p = Promise.race([
+          Promise.all([loadMarketCore(true), loadSectorFlow(true), loadWeeklyForecast(true)]),
+          new Promise(function(done){ setTimeout(done, 10000); })
+        ]);
       }
     }
 
@@ -30477,6 +30839,28 @@ def replace_nan_with_none(obj):
 
 VALID_PERIODS = {FIXED_ANALYSIS_PERIOD}
 
+_HOME_DATA_PATHS = ("/api/market/summary", "/api/market/sector-summary",
+                    "/api/market/sector-top-stocks", "/api/kr/weekly-forecast")
+
+
+def _degraded_cache_control(path: str, data: Any, request_path: str) -> Optional[str]:
+    """실패·대체·이전 값 응답이 CDN 에 정상 응답처럼 남지 않게 하는 캐시 정책(해당 없으면 None).
+
+    예전에는 업종 조회 실패(등락률 없는 골격)나 {"error": ...} 도 HTTP 200 이라 최장 45분 재사용됐다.
+    """
+    if path not in _HOME_DATA_PATHS or not isinstance(data, dict):
+        return None
+    if "refresh=" in request_path or data.get("error") or data.get("is_fallback") or data.get("is_stale"):
+        return "no-store"
+    if path == "/api/market/summary" and data.get("partial"):
+        status_map = data.get("data_status") or {}
+        if (status_map.get("indices") or {}).get("state") != "fresh":
+            return "no-store"
+        # 부가 출처만 빠진 경우: 몰리는 요청은 30초만 흡수하고 지난 응답은 재사용하지 않는다.
+        return "public, max-age=0, s-maxage=30"
+    return None
+
+
 def _send(handler_self, data: Any, status: int = 200, content_type: str = "application/json"):
     path = getattr(handler_self, 'path', '/').split('?')[0].rstrip('/') or '/'
 
@@ -30599,6 +30983,11 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
         elif path.startswith("/api/"):
             # 기타 API — 10초 캐시 (기본값 유지)
             cache_control = "public, s-maxage=10, stale-while-revalidate=60"
+
+    if status == 200:
+        degraded_policy = _degraded_cache_control(path, data, str(getattr(handler_self, "path", "")))
+        if degraded_policy:
+            cache_control = degraded_policy
 
     handler_self.send_header("Cache-Control", cache_control)
 
