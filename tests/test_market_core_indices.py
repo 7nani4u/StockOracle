@@ -46,19 +46,37 @@ def test_krx_indices_are_name_mapped_signed_and_arithmetically_verified(monkeypa
     assert all(item["validation"] == "verified" for item in result.values())
 
 
-def test_naver_fallback_uses_direction_marker_not_incorrect_blind_text(monkeypatch):
-    html = """
-    <span id="KOSPI_now">6,820.60</span><span id="KOSPI_change"><span class="ndown"></span>463.81 -6.37%<span class="blind">상승</span></span>
-    <span id="KOSDAQ_now">791.84</span><span id="KOSDAQ_change"><span class="ndown"></span>37.59 -4.53%<span class="blind">상승</span></span>
-    <span id="KPI200_now">1,080.36</span><span id="KPI200_change"><span class="ndown"></span>83.54 -7.18%<span class="blind">상승</span></span>
-    """
-    monkeypatch.setattr(data_fetcher, "_get", lambda *_args, **_kwargs: BeautifulSoup(html, "html.parser"))
+class _FakeJson:
+    def __init__(self, body):
+        self._body = body
 
-    result = data_fetcher._fetch_market_indices_naver()
+    def raise_for_status(self):
+        return None
 
+    def json(self):
+        return self._body
+
+
+def test_naver_fallback_reads_three_signed_indices_in_one_request(monkeypatch):
+    # 2026-12-11: finance.naver.com/sise/ HTML 은 새 화면으로 넘어가 비므로 지수 조회 JSON 으로 바꿨다.
+    rows = [
+        {"itemCode": code, "closePrice": price, "compareToPreviousClosePrice": diff, "fluctuationsRatio": pct,
+         "localTradedAt": "2026-07-20T15:30:00+09:00"}
+        for code, price, diff, pct in (("KOSPI", "6,820.60", "-463.81", "-6.37"),
+                                       ("KOSDAQ", "791.84", "-37.59", "-4.53"),
+                                       ("KPI200", "1,080.36", "-83.54", "-7.18"))
+    ]
+    urls = []
+    monkeypatch.setattr(data_fetcher.requests, "get", lambda url, **_: urls.append(url) or _FakeJson({"datas": rows}))
+
+    result = data_fetcher._fetch_market_indices_naver_polling()
+
+    assert len(urls) == 1 and urls[0].endswith("/domestic/index/KOSPI,KOSDAQ,KPI200")
     assert result["KOSPI"]["direction"] == "down"
     assert result["KOSPI"]["change_pct"] == "-6.37%"
+    assert result["KOSPI"]["as_of"] == "2026-07-20T15:30:00+09:00"
     assert result["KOSPI200"]["prev_close"] == 1163.9
+    assert result["KOSPI200"]["source_symbol"] == "KOSPI 200"
 
 
 def test_invalid_official_index_is_not_presented_as_current(monkeypatch):
@@ -133,21 +151,40 @@ def test_market_status_uses_krx_calendar_for_weekday_closures():
     assert holiday["KOSPI"]["market_status"].startswith("휴장(")
 
 
-def test_macro_news_fallback_uses_live_naver_route(monkeypatch):
-    requested_urls = []
+def test_macro_news_reads_naver_main_news_json_in_one_request(monkeypatch):
+    rows = [{"tit": f"증시 &quot;기사&quot; {n}", "oid": "016", "aid": f"000{n}", "ohnm": "헤럴드경제",
+             "dt": "20261211152313"} for n in range(1, 7)]
+    urls = []
+    monkeypatch.setattr(data_fetcher.requests, "get", lambda url, **_: urls.append(url) or _FakeJson(rows))
 
-    def fake_get(url):
-        requested_urls.append(url)
-        return BeautifulSoup("<html></html>", "html.parser")
+    items = data_fetcher.fetch_macro_news()
 
-    monkeypatch.setattr(data_fetcher, "_get", fake_get)
-    monkeypatch.setattr(data_fetcher, "_FEEDPARSER_AVAILABLE", False)
+    assert urls == ["https://m.stock.naver.com/api/news/list"]
+    assert len(items) == 6
+    assert items[0] == {"title": '증시 "기사" 1', "link": "https://n.news.naver.com/mnews/article/016/0001",
+                        "source": "헤럴드경제", "date": "2026-12-11 15:23", "summary": ""}
 
-    assert data_fetcher.fetch_macro_news() == []
-    assert requested_urls == [
-        "https://finance.naver.com/news/mainnews.naver",
-        "https://finance.naver.com/news/news_list.naver?mode=LSS3D&section_id=101&section_id2=258",
-    ]
+
+def test_macro_news_falls_back_to_google_rss_when_naver_fails(monkeypatch):
+    import pytest
+
+    pytest.importorskip("feedparser")
+    rss = ('<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><item>'
+           '<title>코스피 마감 - 연합뉴스</title><link>https://example.test/1</link></item></channel></rss>')
+
+    class _Rss(_FakeJson):
+        content = rss.encode("utf-8")
+
+    def fake_get(url, **_):
+        if "naver" in url:
+            raise RuntimeError("down")
+        return _Rss(None)
+
+    monkeypatch.setattr(data_fetcher.requests, "get", fake_get)
+
+    items = data_fetcher.fetch_macro_news()
+
+    assert [(item["title"], item["source"]) for item in items] == [("코스피 마감", "연합뉴스")]
 
 
 def test_ai_sector_card_removed_and_market_detail_reuses_home_snapshot():

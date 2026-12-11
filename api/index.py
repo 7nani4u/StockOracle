@@ -27502,7 +27502,7 @@ window.addEventListener('offline', () => _homeFeeds.forEach(feed => feed.offline
 // ═══════════════════════════════════════════════════════════════
 const _CORE_CACHE_KEY = 'stockoracle:market-core:v1';
 const _CORE_CACHE_MAX_AGE = 6 * 60 * 60 * 1000;   // 저장값은 시각 표시와 함께 6시간까지만 첫 화면에 쓴다
-const _CORE_SOURCE_NAMES = {indices: '지수', overnight: '해외', fx: '환율', crypto_krw: '가상자산', news: '뉴스'};
+const _CORE_SOURCE_NAMES = {indices: '지수', overnight: '해외', commodities: '원자재·달러', fx: '환율', crypto_krw: '가상자산', news: '뉴스'};
 let _coreFeedInstance = null;
 let _coreFromCache = false;
 
@@ -27560,9 +27560,15 @@ function _coreApply(d) {
     keep(['indices', 'index_data_status', 'market_mood', 'mood_label', 'kr_market_mood', 'kr_mood_label']);
     kept.push('지수');
   }
-  if (previous && !(d.overnight || []).length && (previous.overnight || []).length) {
-    keep(['overnight', 'us_market_mood', 'us_mood_label', 'vix_signal']);
-    kept.push('해외');
+  if (previous) {
+    // 해외 지표는 두 출처를 합친 목록이라 한쪽만 올 수 있다. 빠진 종목은 보이던 값을 남긴다.
+    const hasUsIndex = list => (list || []).some(item => ['^GSPC', '^IXIC', '^DJI'].includes(item.symbol));
+    if (!hasUsIndex(d.overnight) && hasUsIndex(previous.overnight)) {
+      keep(['us_market_mood', 'us_mood_label', 'vix_signal']);
+      kept.push('해외');
+    }
+    const received = new Set((d.overnight || []).map(item => item.symbol));
+    view.overnight = (d.overnight || []).concat((previous.overnight || []).filter(item => !received.has(item.symbol)));
   }
   if (previous && !(d.fx || []).length && (previous.fx || []).length) keep(['fx']);
   if (previous && !(d.top_news || []).length && (previous.top_news || []).length) { keep(['top_news']); kept.push('뉴스'); }
@@ -27716,11 +27722,13 @@ function renderMarketCore(d) {
     ? `<p style="font-size:13px;color:#484f58;padding:8px 0">${newsPending ? '뉴스를 불러오는 중입니다…' : '뉴스를 불러올 수 없습니다.'}</p>`
     : news.map(n => {
     const imp = n.impact || 'neutral';
+    // 제목·언론사·주소는 외부 원본이라 그대로 HTML 에 넣지 않는다.
+    const link = /^https?:\/\//i.test(n.link || '') ? n.link : '#';
     return `<div class="core-news-item">
       <span class="cn-impact ${impCls[imp] || 'cn-neutral'}">${impTxt[imp] || '중립'}</span>
       <div style="min-width:0">
-        <a class="cn-title" href="${n.link || '#'}" target="_blank" rel="noopener">${n.title || ''}</a>
-        <div class="cn-meta">${n.source || ''}${n.date ? ' · ' + n.date : ''}</div>
+        <a class="cn-title" href="${_escPrediction(link)}" target="_blank" rel="noopener">${_escPrediction(n.title)}</a>
+        <div class="cn-meta">${_escPrediction(n.source)}${n.date ? ' · ' + _escPrediction(n.date) : ''}</div>
       </div>
     </div>`;
   }).join('');
@@ -30770,7 +30778,8 @@ function _buildImmuneHtml(d, cfg, core) {
   var basis = core.index_data_status || {};
   var updatedAt = basis.as_of || core.generated_at || d.generated_at;
   var updatedText = updatedAt ? new Date(updatedAt).toLocaleString('ko-KR') : '확인 불가';
-  var sourceText = isKr ? (basis.source || '미수신') : 'Yahoo Finance 기반 간밤 시세';
+  var usSources = Array.from(new Set(indices.map(function(item) { return item.source; }).filter(Boolean)));
+  var sourceText = isKr ? (basis.source || '미수신') : (usSources.join(' · ') || '해외 원본') + ' 간밤 시세';
   var html = '';
   html += '<div style="font-size:13px;font-weight:700;color:#e6edf3;margin-bottom:12px">' +
     _escPrediction(cfg.flag + ' ' + cfg.name) + '<span style="font-size:11px;font-weight:400;color:#8b949e;margin-left:6px">(' + _escPrediction(cfg.indexLabel) + ')</span></div>';

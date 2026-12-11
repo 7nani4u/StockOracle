@@ -90,6 +90,18 @@ def test_concurrent_requests_share_one_upstream_call():
     assert calls == [1]
 
 
+def test_cached_essential_value_keeps_the_short_wait_for_a_hung_extra():
+    # 지수가 저장돼 있으면 멈춘 부가 출처를 최대 대기(hard)까지 기다리지 않는다.
+    pool, release = SourcePool("t"), threading.Event()
+    sources = {"main": Source(lambda: "v", 60, 60), "extra": Source(lambda: release.wait(5) and "late", 60, 60)}
+    _collect(pool, sources, hard_wait=2.0, essential=("main",), grace=0.1)
+    started = time.monotonic()
+    result = _collect(pool, sources, hard_wait=2.0, essential=("main",), grace=0.1)
+    release.set()
+    assert time.monotonic() - started < 0.8
+    assert result["main"].state == "fresh" and result["extra"].state == "pending"
+
+
 def _indices(value="5,000.00"):
     return {key: {"available": True, "value": value, "market_status": "장중"} for key in ("KOSPI", "KOSDAQ", "KOSPI200")}
 
@@ -101,7 +113,8 @@ def macro(monkeypatch):
     monkeypatch.setattr(data_fetcher, "_MACRO_HARD_WAIT", 0.6)
     monkeypatch.setattr(data_fetcher, "_MACRO_GRACE", 0.2)
     for name, value in (("fetch_market_indices", _indices()), ("fetch_fx", [{"name": "USD"}]),
-                        ("fetch_overnight_markets", [{"symbol": "^GSPC"}]),
+                        ("fetch_overnight_indices", [{"symbol": "^GSPC"}]),
+                        ("fetch_overnight_commodities", [{"symbol": "CL=F"}]),
                         ("fetch_upbit_crypto", {"BTC": 1}), ("fetch_macro_news", [{"title": "t"}])):
         monkeypatch.setattr(data_fetcher, name, lambda value=value: value)
     yield monkeypatch
@@ -181,12 +194,104 @@ def test_fx_reads_the_mobile_json_and_signs_a_rise(monkeypatch):
     assert rows[0]["value"] == "1,400.00" and rows[0]["as_of"]
 
 
-def test_empty_naver_page_moves_on_to_the_next_source(monkeypatch):
-    from bs4 import BeautifulSoup
-
-    monkeypatch.setattr(data_fetcher, "_get", lambda *_a, **_k: BeautifulSoup("<html></html>", "html.parser"))
+def test_empty_naver_answer_moves_on_to_the_next_source(monkeypatch):
+    monkeypatch.setattr(data_fetcher.requests, "get", lambda *_a, **_k: _Json({"datas": []}))
     with pytest.raises(ValueError):
-        data_fetcher._fetch_market_indices_naver()
+        data_fetcher._fetch_market_indices_naver_polling()
+
+
+def test_slow_krx_is_hedged_with_naver_and_a_fast_krx_is_not(monkeypatch):
+    release, calls = threading.Event(), []
+
+    def hung_krx():
+        release.wait(5)
+        raise RuntimeError("late")
+
+    monkeypatch.setattr(data_fetcher, "_INDEX_HEDGE_AFTER", 0.05)
+    monkeypatch.setattr(data_fetcher, "_fetch_market_indices_krx", hung_krx)
+    monkeypatch.setattr(data_fetcher, "_fetch_market_indices_naver_polling",
+                        lambda: calls.append("naver") or {"KOSPI": "naver"})
+    started = time.monotonic()
+    assert data_fetcher.fetch_market_indices() == {"KOSPI": "naver"}
+    assert time.monotonic() - started < 1.0
+    release.set()
+
+    calls.clear()
+    monkeypatch.setattr(data_fetcher, "_fetch_market_indices_krx", lambda: {"KOSPI": "krx"})
+    assert data_fetcher.fetch_market_indices() == {"KOSPI": "krx"}
+    assert calls == []
+
+
+def test_slow_krx_is_still_used_when_naver_fails(monkeypatch):
+    def slow_krx():
+        time.sleep(0.2)
+        return {"KOSPI": "krx"}
+
+    def broken():
+        raise ValueError("naver down")
+
+    monkeypatch.setattr(data_fetcher, "_INDEX_HEDGE_AFTER", 0.05)
+    monkeypatch.setattr(data_fetcher, "_fetch_market_indices_krx", slow_krx)
+    monkeypatch.setattr(data_fetcher, "_fetch_market_indices_naver_polling", broken)
+    assert data_fetcher.fetch_market_indices() == {"KOSPI": "krx"}
+
+
+def test_overnight_indices_come_from_naver_and_yahoo_fills_only_the_gaps(monkeypatch):
+    import pandas as pd
+
+    def polled(price, diff, pct):
+        return {"price": price, "prev_close": price - diff, "change_pct": pct, "traded_at": "2026-12-10T16:00:00-05:00"}
+
+    quotes = {"worldstock": {".INX": polled(7046.57, -211.50, -2.91), ".DJI": polled(49148.59, -1586.58, -3.13),
+                             ".IXIC": polled(23334.34, -729.04, -3.03)},
+              "domestic": {"KOSPI": polled(5064.32, -286.77, -5.36)}}
+    asked = []
+
+    def closes(symbols, *, auto_adjust):
+        asked.append(list(symbols))
+        index = pd.to_datetime(["2026-12-09", "2026-12-10"])
+        return {symbol: pd.Series([20.0, 26.0], index=index) for symbol in symbols}
+
+    monkeypatch.setattr(data_fetcher, "_naver_polling", lambda market, codes: quotes[market])
+    monkeypatch.setattr(data_fetcher, "_history_closes", closes)
+
+    items = data_fetcher.fetch_overnight_indices()
+
+    assert asked == [["^VIX"]]
+    assert [item["symbol"] for item in items] == ["^GSPC", "^DJI", "^IXIC", "^VIX", "^KS11"]
+    assert items[0] == {"symbol": "^GSPC", "name": "S&P 500", "value": "7,046.57", "change": "-2.91%",
+                        "change_abs": "-211.50", "change_pct": -2.91, "direction": "down",
+                        "as_of": "2026-12-10", "source": "네이버 증권"}
+    assert items[3]["source"] == "Yahoo Finance"
+
+
+def test_hung_naver_does_not_delay_the_overnight_indices(monkeypatch):
+    release = threading.Event()
+
+    def hung(market, codes):
+        release.wait(5)
+        return {}
+
+    monkeypatch.setattr(data_fetcher, "_OVERNIGHT_HEDGE_AFTER", 0.05)
+    monkeypatch.setattr(data_fetcher, "_naver_polling", hung)
+    monkeypatch.setattr(data_fetcher, "_yahoo_overnight",
+                        lambda symbols: [{"symbol": symbol, "source": "Yahoo Finance"} for symbol in symbols])
+    started = time.monotonic()
+    items = data_fetcher.fetch_overnight_indices()
+    release.set()
+    assert time.monotonic() - started < 1.0
+    assert [item["symbol"] for item in items] == ["^GSPC", "^DJI", "^IXIC", "^VIX", "^KS11"]
+
+
+def test_failing_commodity_source_does_not_remove_the_us_indices(macro):
+    def boom():
+        raise RuntimeError("yahoo down")
+
+    macro.setattr(data_fetcher, "fetch_overnight_commodities", boom)
+    context = data_fetcher.fetch_macro_context()
+    assert [item["symbol"] for item in context["overnight"]] == ["^GSPC"]
+    assert context["source_status"]["commodities"]["state"] == "failed"
+    assert "commodities" not in context
 
 
 def test_yahoo_fallback_never_shows_another_series_under_an_index_name(monkeypatch):
@@ -473,19 +578,26 @@ vm.runInContext(SECTOR, sandbox);
 const run = (code, d) => { sandbox.input = d; return vm.runInContext(code, sandbox); };
 
 const good = {indices: {KOSPI: {available: true, value: '5,000.00', as_of: '2026-12-11T14:00:00+09:00'}},
-  top_news: [{title: 'a'}], overnight: [{symbol: '^GSPC'}], data_status: {indices: {state: 'fresh'}}, refresh_after_seconds: 180};
+  top_news: [{title: 'a'}], overnight: [{symbol: '^GSPC'}], us_market_mood: 'positive',
+  data_status: {indices: {state: 'fresh'}}, refresh_after_seconds: 180};
 run('_coreApply(input)', good);
 const pending = {indices: {KOSPI: {available: false, value: ''}}, top_news: [], overnight: [], partial: true,
   data_status: {indices: {state: 'pending'}, news: {state: 'pending'}}};
 const verdict = run('_coreApply(input)', pending);
 const kept = vm.runInContext('_marketCoreSnapshot', sandbox);
+const pendingStatus = elements['core-status'].textContent;
+run('_coreApply(input)', {indices: good.indices, overnight: [{symbol: 'CL=F'}], us_market_mood: 'neutral',
+  top_news: [{title: 'a'}], data_status: {indices: {state: 'fresh'}, overnight: {state: 'failed'}}});
+const half = vm.runInContext('_marketCoreSnapshot', sandbox);
 
 const rows = pct => ({generated_at: '2026-12-11 14:10:00', sectors: [{name: '제조', avg_change_pct: pct}]});
 run('_sectorApply(input)', rows(-1.2));
 const label = elements['sector-flow-status'].textContent;
 const fallback = run('_sectorApply(input)', {is_fallback: true, sectors: [{name: '제조', avg_change_pct: null}]});
 console.log(JSON.stringify({verdict, value: kept.indices.KOSPI.value, news: kept.top_news.length,
-  coreStatus: elements['core-status'].textContent, label, fallback,
+  pendingOvernight: kept.overnight.map(x => x.symbol), halfOvernight: half.overnight.map(x => x.symbol),
+  halfMood: half.us_market_mood,
+  coreStatus: pendingStatus, label, fallback,
   sectorPct: vm.runInContext('_sectorFlowSnapshot.sectors[0].avg_change_pct', sandbox)}));
 """.replace("CORE", json.dumps(core, ensure_ascii=False)).replace("SECTOR", json.dumps(sector, ensure_ascii=False))
     out = _node(harness)
@@ -495,6 +607,32 @@ console.log(JSON.stringify({verdict, value: kept.indices.KOSPI.value, news: kept
     assert out["label"] == "최신 데이터 · 14:10 기준"
     assert out["fallback"]["ok"] is False
     assert out["sectorPct"] == -1.2
+    assert out["pendingOvernight"] == ["^GSPC"]
+    assert out["halfOvernight"] == ["CL=F", "^GSPC"] and out["halfMood"] == "positive"
+
+
+@needs_node
+def test_news_from_outside_is_escaped_and_only_web_links_are_kept():
+    escape = _slice("function _escPrediction", "function _predictionTone")
+    render = _slice("function renderMarketCore", "// 📅 코스피·코스닥 주간 예측")
+    harness = r"""
+const vm = require('vm');
+const elements = {};
+const element = id => elements[id] ||= {textContent: '', innerHTML: '', style: {}};
+const sandbox = {document: {getElementById: element}, console};
+vm.createContext(sandbox);
+vm.runInContext('var _marketCoreSnapshot = null, currentData = null; const _coreHasIndex = () => false;', sandbox);
+vm.runInContext(ESCAPE, sandbox);
+vm.runInContext(RENDER, sandbox);
+sandbox.input = {top_news: [{title: '<img src=x onerror=alert(1)>', source: 'a"b', link: 'javascript:alert(1)'},
+  {title: 'ok', source: 's', link: 'https://n.news.naver.com/mnews/article/016/1'}]};
+vm.runInContext('renderMarketCore(input)', sandbox);
+console.log(JSON.stringify(elements['core-news'].innerHTML));
+""".replace("ESCAPE", json.dumps(escape, ensure_ascii=False)).replace("RENDER", json.dumps(render, ensure_ascii=False))
+    html = _node(harness)
+    assert "<img" not in html and "&lt;img" in html
+    assert "javascript:" not in html and 'href="#"' in html
+    assert 'href="https://n.news.naver.com/mnews/article/016/1"' in html
 
 
 def test_chart_library_does_not_block_the_first_screen():
