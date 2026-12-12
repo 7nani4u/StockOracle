@@ -398,6 +398,29 @@ def _load_news_helpers() -> Dict[str, Any]:
 
 _FORECAST_HELPERS: Dict[str, Any] = {}
 _FORECAST_HELPERS_ERROR: str = ""
+_SCENARIO_RANGES_MODULE: Any = None
+
+
+def _load_scenario_ranges() -> Any:
+    """시나리오 가격 범위 계산 모듈(market_briefing/scenario_ranges.py) — 패키지 init 과 무관하게 불러온다."""
+    global _SCENARIO_RANGES_MODULE
+    if _SCENARIO_RANGES_MODULE is not None:
+        return _SCENARIO_RANGES_MODULE
+    try:
+        from market_briefing import scenario_ranges as _sr_mod
+        _SCENARIO_RANGES_MODULE = _sr_mod
+        return _sr_mod
+    except Exception as _pkg_e:
+        print(f"[init] scenario_ranges package import failed ({type(_pkg_e).__name__}: {_pkg_e}) — file-direct fallback")
+    import importlib.util as _ilu
+    _path = os.path.join(_PROJECT_ROOT, "market_briefing", "scenario_ranges.py")
+    _spec = _ilu.spec_from_file_location("stockoracle_scenario_ranges", _path)
+    if _spec is None or _spec.loader is None:
+        raise ImportError(f"spec not found: {_path}")
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    _SCENARIO_RANGES_MODULE = _mod
+    return _mod
 
 
 def _load_forecast_helpers() -> Dict[str, Any]:
@@ -16222,7 +16245,7 @@ def _degraded_prediction_outlook(
              "response": "하단 지지 또는 상단 돌파를 확인합니다."},
             {"key": "downside", "label": "하락 시나리오(잠정)", "tone": "negative", "probability": down,
              "price_range": [round(max(0.01, stop), rnd), round(support, rnd)],
-             "expected_days": [2, 10],
+             "expected_days": [1, 1],
              "summary": "지지 이탈 시 진입 시나리오를 무효화하는 잠정 범위입니다.",
              "conditions": [f"지지 {_pl(support)} 아래 종가 이탈"],
              "checks": [{"label": "손실 제한", "value": round(max(0.01, stop), rnd), "note": "잠정 손절 참고가"}],
@@ -16414,7 +16437,8 @@ def build_prediction_outlook(
     if not math.isfinite(atr_value) or atr_value <= 0:
         atr_value = max(last_price * 0.02, 0.01) if math.isfinite(last_price) and last_price > 0 else 0.02
     atr_pct = atr_value / last_price * 100.0
-    rnd = 2 if market == "US" else 0
+    # 1달러 미만 종목은 센트 단위로 반올림하면 범위가 한두 칸으로 뭉개지므로 소수 넷째 자리까지 쓴다.
+    rnd = (4 if last_price < 1 else 2) if market == "US" else 0
     macd_gap = macd - macd_signal
     bb_mid = ((bb_upper + bb_lower) / 2.0) if bb_upper and bb_lower else None
     bb_width_pct = ((bb_upper - bb_lower) / bb_mid * 100.0
@@ -16650,105 +16674,41 @@ def build_prediction_outlook(
     }.get(str(period), "1개월")
 
     def _price_label(value: float) -> str:
-        return f"{value:,.0f}원" if market == "KRX" else f"${value:,.2f}"
+        if market == "KRX":
+            return f"{value:,.0f}원"
+        return f"${value:,.4f}" if abs(value) < 1 else f"${value:,.2f}"
 
     # ── 변동성 기반 기간 범위: 시나리오 가격이 보유 기간에 비현실적으로 멀어지지 않게 한다 ──
     # 패키지 init 의존성과 무관하게 동작하는 강건 로더 사용 (ModuleNotFoundError 방지).
+    # 가격 범위·예상 거래일·터치 가능성 계산은 market_briefing/scenario_ranges.py 에 있다(수정 전 계산은 legacy 모드로 보존).
     _fm = _load_forecast_helpers()
-    Z_P90 = _fm["Z_P90"]
-    Z_P95 = _fm["Z_P95"]
-    blended_daily_sigma = _fm["blended_daily_sigma"]
     build_forecast_summary = _fm["build_forecast_summary"]
-    touch_day_window = _fm["touch_day_window"]
-    touch_probability = _fm["touch_probability"]
-    # Preserve missing-bar positions so volatility never joins prices across a gap.
-    vol_model = blended_daily_sigma(_raw_close, last_price, atr_value, atr_observed)
-    sigma_d = vol_model.get("sigma")
-    sigma_h = sigma_d * math.sqrt(horizon_days) if sigma_d else None
+    _sc = _load_scenario_ranges().compute_scenario_block({
+        "symbol": symbol, "market": market, "last_price": last_price, "prev_close": prev_close,
+        "atr_value": atr_value, "atr_observed": atr_observed,
+        "support_price": support_price, "resistance_price": resistance_price,
+        "stop_loss_input": _number((pullback_analysis or {}).get("stop_loss"), last_price - atr_value * 1.8),
+        "target_price": target_price, "horizon_days": horizon_days,
+        # Preserve missing-bar positions so volatility never joins prices across a gap.
+        "raw_close": _raw_close, "closes": closes, "opens": opens, "highs": highs, "lows": lows, "volumes": volumes,
+    }, _fm)
+    vol_model, sigma_d, sigma_h = _sc["vol_model"], _sc["sigma_d"], _sc["sigma_h"]
+    raw_target_lo, raw_target_hi = _sc["raw_target_lo"], _sc["raw_target_hi"]
+    target_lo, target_hi, upside_capped = _sc["target_lo"], _sc["target_hi"], _sc["upside_capped"]
+    side_lo, side_hi = _sc["side_lo"], _sc["side_hi"]
+    stop_price = _sc["stop_price"]
+    down_lo, down_hi, downside_capped = _sc["down_lo"], _sc["down_hi"], _sc["downside_capped"]
+    up_days, up_within = _sc["up_days"], _sc["up_within"]
+    side_days = _sc["side_days"]
+    down_days, down_within = _sc["down_days"], _sc["down_within"]
+    up_touch, side_touch, down_touch = _sc["up_touch"], _sc["side_touch"], _sc["down_touch"]
+    stop_touch, support_touch = _sc["stop_touch"], _sc["support_touch"]
 
-    def _band(z: float) -> float | None:
-        return last_price * math.exp(z * sigma_h) if sigma_h else None
+    _improved_ranges = _sc.get("mode") == "improved"
 
-    raw_target_lo = max(resistance_price, float((target_price or {}).get("min_price") or resistance_price))
-    raw_target_hi = float((target_price or {}).get("max_price") or max(raw_target_lo, resistance_price + atr_value))
-    if raw_target_lo > raw_target_hi:
-        raw_target_lo, raw_target_hi = raw_target_hi, raw_target_lo
-    raw_target_lo = max(raw_target_lo, resistance_price)
-    raw_target_hi = max(raw_target_hi, raw_target_lo)
-    target_lo, target_hi = raw_target_lo, raw_target_hi
-    upside_capped = False
-    if sigma_h:
-        cap_hi = _band(Z_P95)
-        if target_hi > cap_hi:
-            # 기간 변동성 상위 5% 밖의 목표는 '기간 내 예상 범위'로 제시하지 않는다.
-            upside_capped = True
-            target_hi = max(cap_hi, resistance_price)
-            if target_lo >= target_hi:
-                target_lo = max(resistance_price, min(_band(Z_P90 * 0.5), target_hi))
-            target_hi = max(target_hi, target_lo)
-    side_lo = max(support_price, last_price - atr_value * 0.75)
-    side_hi = min(resistance_price, last_price + atr_value * 0.75)
-    if side_hi <= side_lo:
-        side_lo, side_hi = last_price - atr_value * 0.5, last_price + atr_value * 0.5
-    if sigma_h:
-        # 지지·저항이 현재가에 붙어 있으면 1개월 박스권이 ±0.2%처럼 붕괴하므로 최소 ±0.25σ√H 를 보장한다.
-        side_lo = min(side_lo, last_price * math.exp(-0.25 * sigma_h))
-        side_hi = max(side_hi, last_price * math.exp(0.25 * sigma_h))
-    raw_stop = _number((pullback_analysis or {}).get("stop_loss"), last_price - atr_value * 1.8)
-    stop_price = min(raw_stop, support_price - atr_value * 0.25, last_price - atr_value * 0.5)
-    if stop_price <= 0:
-        stop_price = max(0.01, last_price - atr_value * 1.8)
-    down_lo, down_hi = sorted((max(0.01, stop_price), support_price))
-    downside_capped = False
-    if sigma_h and down_lo < _band(-Z_P95) < down_hi:
-        downside_capped = True
-        down_lo = _band(-Z_P95)
-
-    def _vol_expected_days(lo: float, hi: float) -> tuple[list[int], bool] | None:
-        if not sigma_d:
-            return None
-        if lo <= last_price <= hi:
-            return [1, 1], True
-        edge = lo if last_price < lo else hi   # 범위에 처음 진입하는 가장 가까운 경계
-        window = touch_day_window(last_price, edge, sigma_d, horizon_days)
-        return window["days"], window["within_horizon"]
-
-    def _expected_days(lo: float, hi: float) -> list[int]:
-        try:
-            # guard atr_value and price gaps against NaN/inf
-            safe_atr = atr_value if math.isfinite(atr_value) and atr_value > 0 else max(last_price * 0.02, 0.01) if math.isfinite(last_price) and last_price > 0 else 1.0
-            lo_f = float(lo) if math.isfinite(float(lo)) else last_price
-            hi_f = float(hi) if math.isfinite(float(hi)) else last_price
-            gap = max(abs(lo_f - last_price), abs(hi_f - last_price))
-            if not math.isfinite(gap):
-                gap = safe_atr
-            denom = max(safe_atr, last_price * 0.001 if math.isfinite(last_price) and last_price > 0 else 1.0)
-            if not math.isfinite(denom) or denom <= 0:
-                denom = 1.0
-            distance_atr = gap / denom
-            if not math.isfinite(distance_atr):
-                print(f"[build_prediction_outlook] _expected_days non-finite distance_atr={distance_atr} lo={lo} hi={hi} atr={atr_value} symbol={symbol} -> fallback")
-                distance_atr = 1.0
-            center = max(1, _safe_round_int(distance_atr * 2.2, default=2, log_ctx=f"{symbol} _expected_days center"))
-            low_days = max(1, _safe_int(math.floor(center * 0.6), default=1, log_ctx=f"{symbol} low_days"))
-            high_days = max(low_days, _safe_int(math.ceil(center * 1.8), default=2, log_ctx=f"{symbol} high_days"))
-            return [min(low_days, horizon_days), min(max(low_days, high_days), horizon_days)]
-        except Exception as e:
-            print(f"[build_prediction_outlook] _expected_days exception {type(e).__name__}:{e} symbol={symbol} lo={lo} hi={hi} atr={atr_value} -> fallback [2,5]")
-            traceback.print_exc()
-            return [2, 5]
-
-    _up_window = _vol_expected_days(target_lo, target_hi)
-    _down_window = _vol_expected_days(down_lo, down_hi)
-    up_days, up_within = _up_window if _up_window else (_expected_days(target_lo, target_hi), True)
-    side_days = [1, min(max(3, int(round(horizon_days * 0.35))), horizon_days)]
-    down_days, down_within = _down_window if _down_window else (_expected_days(down_lo, down_hi), True)
-    up_touch = touch_probability(last_price, target_lo, sigma_d, horizon_days) if sigma_d else None
-    stop_touch = touch_probability(last_price, stop_price, sigma_d, horizon_days) if sigma_d else None
-    support_touch = touch_probability(last_price, support_price, sigma_d, horizon_days) if sigma_d else None
-
-    def _timing_text(days: list[int], within: bool, touch: float | None) -> str:
-        text = f"{days[0]}~{days[1]}거래일 · {horizon_label} 범위"
+    def _timing_text(days: list[int], within: bool, touch: float | None, scope: str | None = None) -> str:
+        # 개선 모드에서는 중립·하락이 각자의 고정 기간(8거래일·다음 1거래일)으로 계산되므로 그 기간을 그대로 적는다.
+        text = f"{days[0]}~{days[1]}거래일 · {scope if (scope and _improved_ranges) else horizon_label + ' 범위'}"
         if touch is not None:
             text += f" · 변동성상 터치 가능성 {touch * 100:.0f}%"
             if touch < 0.2:
@@ -16800,6 +16760,7 @@ def build_prediction_outlook(
         },
         {
             "key": "sideways", "label": "중립·횡보 시나리오", "tone": "neutral", "probability": side_prob,
+            **({"touch_probability": round(side_touch * 100.0, 1)} if side_touch is not None else {}),
             "price_range": [round(side_lo, rnd), round(side_hi, rnd)],
             "expected_days": side_days,
             "summary": "지지와 저항 사이에서 거래량이 줄면 방향성보다 박스권 대응이 우선입니다.",
@@ -16813,13 +16774,14 @@ def build_prediction_outlook(
                 {"label": "상단", "value": round(side_hi, rnd), "note": "돌파 전 추격 제한"},
                 {"label": "지표", "text": "RSI 중립 · 거래량 감소"},
                 {"label": "현재 충족", "text": f"3개 조건 중 {side_checks_met}개"},
-                {"label": "예상 확인", "text": f"{side_days[0]}~{side_days[1]}거래일 · {horizon_label} 범위"},
+                {"label": "예상 확인", "text": _timing_text(side_days, True, side_touch, "8거래일 범위") if side_touch is not None
+                 else f"{side_days[0]}~{side_days[1]}거래일 · {horizon_label} 범위"},
             ],
             "response": "박스권 안에서는 신규 진입을 서두르지 않고 하단 지지 또는 상단 돌파를 확인합니다.",
         },
         {
             "key": "downside", "label": "하락 시나리오", "tone": "negative", "probability": down_prob,
-            "touch_probability": round(support_touch * 100.0, 1) if support_touch is not None else None,
+            "touch_probability": round(down_touch * 100.0, 1) if down_touch is not None else None,
             "price_range": [round(down_lo, rnd), round(down_hi, rnd)],
             "expected_days": down_days,
             "summary": manipulation_down,
@@ -16833,7 +16795,7 @@ def build_prediction_outlook(
                 {"label": "손실 제한", "value": round(stop_price, rnd), "note": "ATR·구조 기준 손절가"},
                 {"label": "지표", "text": "MACD 열위 · RSI 40 하회"},
                 {"label": "현재 충족", "text": f"3개 조건 중 {down_checks_met}개"},
-                {"label": "예상 확인", "text": _timing_text(down_days, down_within, support_touch)},
+                {"label": "예상 확인", "text": _timing_text(down_days, down_within, down_touch, "다음 거래일 범위")},
             ],
             "response": "지지선 종가 이탈 시 진입 시나리오를 무효화하고 손절·현금 비중 관리를 우선합니다.",
         },
@@ -17044,6 +17006,14 @@ def build_prediction_outlook(
             "target_touch_probability_pct": round(up_touch * 100.0, 1) if up_touch is not None else None,
             "support_touch_probability_pct": round(support_touch * 100.0, 1) if support_touch is not None else None,
             "stop_touch_probability_pct": round(stop_touch * 100.0, 1) if stop_touch is not None else None,
+            # 시나리오 카드의 터치 가능성(각자의 기간·정의): 상승=하단 도달(1개월) · 중립=상·하단 중 한쪽 터치(8거래일) · 하락=상단 도달(다음 거래일)
+            "scenario_touch_probability_pct": {
+                "up": round(up_touch * 100.0, 1) if up_touch is not None else None,
+                "sideways": round(side_touch * 100.0, 1) if side_touch is not None else None,
+                "down": round(down_touch * 100.0, 1) if down_touch is not None else None,
+            },
+            "scenario_horizon_days": {"up": horizon_days, "sideways": _sc["side_days"][1], "down": _sc["down_days"][1]},
+            "scenario_range_mode": _sc.get("mode"),
             "upside_range_capped": upside_capped,
             "original_target_range": [_r(raw_target_lo), _r(raw_target_hi)] if upside_capped else None,
             "downside_range_capped": downside_capped,
@@ -17123,7 +17093,12 @@ def build_prediction_outlook(
         },
         "scenarios": scenarios,
         "forecast": forecast,
-        "scenario_note": f"{horizon_label} 분석 범위 · 시나리오 비중은 추세·거래량·RSI·MACD·수급·변동성·위험 신호를 종합한 상대 비교이며 확정 확률이 아닙니다.",
+        "scenario_note": (
+            f"{horizon_label} 분석 범위(상승 기준) · 중립·횡보는 1~8거래일, 하락은 다음 1거래일 범위 · 터치 가능성은 시나리오마다 "
+            "같은 기간·같은 정의의 과거 빈도로 보정한 값(상승: 하단 도달 · 중립: 상·하단 중 한쪽 터치 · 하락: 상단 도달)이며, "
+            "시나리오 비중은 추세·거래량·RSI·MACD·수급·변동성·위험 신호를 종합한 상대 비교로 확정 확률이 아닙니다."
+            if _improved_ranges else
+            f"{horizon_label} 분석 범위 · 시나리오 비중은 추세·거래량·RSI·MACD·수급·변동성·위험 신호를 종합한 상대 비교이며 확정 확률이 아닙니다."),
         "market_context": {"facts": market_facts, "data_gaps": data_gaps,
                            "basis": "시장 지표는 현재 분석 요청 시점에 확보된 데이터 기준이며, 일부는 홈 화면 데이터 재사용이 포함될 수 있습니다 (실시간 시세 아님)"},
         "pattern_context": {
@@ -21186,7 +21161,6 @@ input::placeholder{color:#484f58}
 @media(max-width:760px){.ts-grid3{grid-template-columns:minmax(0,1fr)}}
 .ts-box h4 .ts-badge{font-size:12px;padding:2px 9px;margin-left:6px}
 .ts-target{color:#58a6ff}.ts-now{color:#e6edf3;font-weight:700}
-.fx-now-row td{background:#21262d;font-weight:700}
 .ts-toggle{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer}
 .ts-toggle input{width:auto;margin:0}
 .ts-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
@@ -21206,10 +21180,6 @@ input::placeholder{color:#484f58}
 .ts-table th{color:#8b949e;font-weight:600;white-space:nowrap}
 .fx details{margin-top:8px}
 .fx summary{cursor:pointer;color:#58a6ff}
-.ts-position{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
-.ts-position input[type=text],.ts-position input[type=date]{background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;padding:6px 8px;font-size:12px;width:140px}
-.ts-position button{background:#21262d;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;padding:6px 12px;font-size:12px;cursor:pointer}
-.ts-position button:disabled{opacity:.5;cursor:default}
 .sr-level-warning{color:#d29922;font-weight:600;margin-bottom:4px}
 .pattern-bull{background:#0d2d1a}
 .pattern-bear{background:#2d0d0d}
@@ -22510,11 +22480,6 @@ input::placeholder{color:#484f58}
         <div class="card forecast-scenario-group">
           <div class="card-title">🧭 조건부 시나리오와 무효화 조건</div>
           <div id="prediction-scenarios-section"></div>
-          <div id="fx-scenarios-section" class="fx"></div>
-        </div>
-        <div class="card" id="fx-map-card" style="display:none">
-          <div class="card-title">📍 통합 가격 지도</div>
-          <div id="fx-map-section" class="fx"></div>
         </div>
         <!-- 매수 전략 카드: 현재가 분석 → 가격 구간 → 분할 매수 흐름 통합 -->
         <div class="card forecast-entry-group">
@@ -22529,7 +22494,6 @@ input::placeholder{color:#484f58}
           <div class="card-title" id="forecast-risk-title">🛡️ 리스크 관리와 목표 청산</div>
           <div id="risk-event-banner"></div>
           <div class="risk-grid" id="risk-grid"></div>
-          <div id="fx-exit-section" class="fx"></div>
         </div>
       </div>
       <!-- 뉴스 탭 -->
@@ -27222,17 +27186,15 @@ function _toggleTradeOverlay(checked) {
   _applyTradeOverlay(currentData);
 }
 
-// 예측 탭 통합 위치: ① 핵심 판단(종합) ② 시나리오 ③ 통합 가격 지도 ④ 진입 전략(돌파 매수) ⑤ 리스크 관리(매도·손절)
+// 예측 탭 통합 위치: ① 핵심 판단(종합) ② 조건부 시나리오 ③ 진입 전략 안의 돌파·이탈 분석
+// 「통합 가격 지도」「매도·손절 점검」「돌파 매수 점검」 영역은 화면에서 삭제했다. 계산값은 응답의 trade_signal 에 그대로 있고
+// (차트 표식·가격선, 종합 판단, 단기 진입 카드가 사용), 돌파·이탈 네 항목만 진입 전략 카드 안에 한 번만 보여 준다.
 function renderTradeSignal(d, isKrx) {
-  const [verdictEl, scenarioEl, mapEl, entryEl, exitEl] =
-    ['fx-verdict-section', 'fx-scenarios-section', 'fx-map-section', 'fx-entry-section', 'fx-exit-section']
-      .map(id => document.getElementById(id));
-  [verdictEl, scenarioEl, mapEl, entryEl, exitEl].forEach(el => { if (el) el.innerHTML = ''; });
+  const [verdictEl, entryEl] = ['fx-verdict-section', 'fx-entry-section'].map(id => document.getElementById(id));
+  [verdictEl, entryEl].forEach(el => { if (el) el.innerHTML = ''; });
   const ts = d && d.trade_signal;
-  const mapCard = document.getElementById('fx-map-card');
   const toggle = document.getElementById('ts-overlay-toggle');
   const check = document.getElementById('ts-overlay-check');
-  if (mapCard) mapCard.style.display = 'none';
   if (toggle) toggle.style.display = ts && ts.chart ? 'block' : 'none';
   if (check) check.checked = _tradeOverlayOn;
   if (!ts) return;
@@ -27240,39 +27202,15 @@ function renderTradeSignal(d, isKrx) {
   const h = _fxHelpers(isKrx);
   const merged = ts.merged || null;
   if (merged && verdictEl) verdictEl.innerHTML = _fxVerdictHtml(merged, h);
-  if (ts.status !== 'ok') {
-    if (entryEl) entryEl.innerHTML = `<div class="ts-box fx-block"><h4>🚦 돌파 매수 점검 · ⚪ 데이터 부족 또는 판단 불가</h4>`
-      + `<div class="ts-note">${h.E((ts.signal || {}).code || 'INSUFFICIENT DATA')}</div>`
-      + `<div>${h.E(ts.reason || '')}</div><div class="ts-note">마지막 완료 일봉: ${h.E(ts.last_completed_bar || '-')} · 출처: ${h.E(ts.data_source || '-')}</div></div>`;
-    if (exitEl) exitEl.innerHTML = `<div class="ts-box fx-block"><h4>🚦 매도·손절 점검 (돌파·이탈 기준) · ⚪ 데이터 부족 또는 판단 불가</h4><div>${h.E(ts.reason || '')}</div></div>`;
-    return;
-  }
-  if (scenarioEl) scenarioEl.innerHTML = _fxScenarioHtml(ts, merged, h);
-  const map = merged ? _fxMapHtml(ts, merged, h) : '';
-  if (mapEl && map) { mapEl.innerHTML = map; if (mapCard) mapCard.style.display = 'block'; }
-  if (entryEl) entryEl.innerHTML = _fxEntryHtml(ts, merged, h);
-  if (exitEl) exitEl.innerHTML = _fxExitHtml(d, ts, h);
+  if (entryEl) entryEl.innerHTML = _fxBreakoutHtml(ts, h);
 }
 
 function _fxHelpers(isKrx) {
   const E = _escPrediction;
-  const money = v => fmtPrice(v, isKrx);
-  const num = (v, digits) => _isFiniteNumber(v) ? Number(v).toFixed(digits == null ? 2 : digits) : '-';
   return {
-    E, money, num,
-    pct: v => _isFiniteNumber(v) ? (Number(v) > 0 ? '+' : '') + Number(v).toFixed(2) + '%' : '-',
-    list: items => (items && items.length)
-      ? `<ul class="ts-list">${items.map(x => `<li>${E(x)}</li>`).join('')}</ul>` : '<div class="ts-note">없음</div>',
-    rows: pairs => `<dl class="ts-rows">${pairs.filter(Boolean).map(p => `<dt>${E(p[0])}</dt><dd>${p[1]}</dd>`).join('')}</dl>`,
-    badge: s => `<span class="ts-badge ts-${E(s.tone || 'none')}">${E(s.icon || '')} ${E(s.code || '-')} · ${E(s.label || '')}</span>`,
-    range: pair => pair ? `${money(pair[0])} ~ ${money(pair[1])}` : '-',
+    E,
     table: (head, body) => `<div class="ts-table-wrap"><table class="ts-table"><thead><tr>${head.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`,
   };
-}
-
-function _fxScoreTable(title, items, h) {
-  const body = (items || []).map(p => `<tr><td>${h.E(p.label)}</td><td>${h.num(p.weight, 0)}</td><td>${Math.round(Number(p.fulfilled) * 100)}%</td><td>${h.num(p.points, 1)}</td></tr>`).join('');
-  return `<div class="ts-note">${title}</div>${h.table(['항목', '가중치', '충족', '점수'], body)}`;
 }
 
 function _fxVerdictHtml(merged, h) {
@@ -27289,221 +27227,23 @@ function _fxVerdictHtml(merged, h) {
     + (changes ? `<div class="ts-note">무엇이 확인되면 판단이 달라지나</div><ul class="ts-list">${changes}</ul>` : '');
 }
 
-function _fxScenarioHtml(ts, merged, h) {
-  const sig = ts.signal || {}, sc = sig.scenarios || {}, checks = (merged && merged.scenarios) || {};
-  const cell = (title, tone, text, key) => `<div class="ts-box"><div class="ts-${tone}" style="font-weight:700">${title}</div>`
-    + `<div>${h.E(text || '-')}</div>${checks[key] && checks[key].check ? `<div class="ts-note">${h.E(checks[key].check)}</div>` : ''}</div>`;
-  return `<div class="ts-note">돌파·이탈 규칙으로 본 같은 세 갈래 (일봉 종가 기준 · 확률 아님)</div>`
-    + `<div class="ts-grid3">${cell('▲ 상승', 'buy', sc.up, 'upside')}${cell('■ 횡보', 'wait', sc.sideways, 'sideways')}${cell('▼ 하락', 'sell', sc.down, 'downside')}</div>`
-    + `<div class="ts-note"><b>무효화</b> — ${h.E(sig.invalidation || '-')}</div>`;
-}
-
-function _fxMapHtml(ts, merged, h) {
-  const guide = ts.guide || {};
-  const entryState = merged.entry_state || guide.buy_state || {};
-  let rows = (guide.price_map || merged.price_map || []).slice();
-  if (!rows.length) return '';
-  const quote = Number(ts.bar && ts.bar.quote);
-  if (!guide.price_map && ts.position && quote > 0) {
-    // 보유 단가를 넣으면 가정 계획 대신 보유 기준 값(서버 계산)을 싣는다.
-    const plan = (ts.sell || {}).plan || {};
-    rows = rows.filter(r => !(r.source === '돌파·이탈 분석' && (r.kind === 'stop' || r.kind === 'target')));
-    const add = (kind, label, price) => {
-      if (Number(price) > 0) rows.push({ kind, source: '보유 입력', label, low: price, high: price, pct: (price / quote - 1) * 100, overlap: [] });
-    };
-    add('position', '내 보유 단가', plan.entry);
-    add('stop', '보유 기준 손절', plan.stop);
-    (plan.targets || []).forEach(t => add('target', `보유 기준 ${t.order}차 목표`, t.price));
-    rows.sort((a, b) => (Number(b.low) + Number(b.high)) - (Number(a.low) + Number(a.high)));
+// 진입 전략 카드 안의 돌파·이탈 분석: 돌파 유형 · 실제 돌파 · 가짜 돌파 · 하방 이탈 (서버가 이미 계산한 상태값)
+function _fxBreakoutHtml(ts, h) {
+  const E = h.E;
+  if (ts.status !== 'ok') {
+    return `<div class="ts-box fx-block"><h4>🚦 돌파·이탈 분석 · ⚪ 데이터 부족 또는 판단 불가</h4>`
+      + `<div class="ts-note">${E(ts.reason || '')}</div></div>`;
   }
-  const kinds = { resistance: ['저항', 'none'], target: ['목표', 'target'], now: ['현재가', 'now'], entry: ['매수', 'buy'],
-                  support: ['지지', 'none'], stop: ['손절', 'sell'], position: ['보유', 'wait'] };
-  const rowHtml = r => {
-    const [label, tone] = kinds[r.kind] || [r.kind, 'none'];
-    const price = Number(r.low) === Number(r.high) ? h.money(r.low) : `${h.money(r.low)}<wbr> ~ ${h.money(r.high)}`;
-    return `<tr class="${r.kind === 'now' ? 'fx-now-row' : ''}"><td class="ts-${tone}" style="white-space:nowrap">${label}</td>`
-      + `<td>${price}</td><td style="white-space:nowrap">${r.kind === 'now' ? '-' : h.pct(r.pct)}${r.low !== r.high && r.pct_high != null ? ' ~ ' + h.pct(r.pct_high) : ''}</td>`
-      + `<td>${h.E(r.label)}${r.detail ? '<div class="ts-note" style="margin:0">' + h.E(r.detail) + '</div>' : ' · ' + h.E(r.source)}${r.conditional ? ' <span class="ts-note">(조건 충족 후)</span>' : ''}`
-      + `${(r.overlap || []).length ? `<div class="ts-note" style="margin:0">↔ 비슷한 가격: ${h.E(r.overlap.join(', '))}</div>` : ''}</td></tr>`;
-  };
-  const body = rows.map(rowHtml).join('');
-  const ladder = (merged.stop_ladder || []).map(s => `${h.money(s.price)} <span class="ts-note">(${h.pct(s.pct)} · ${h.E(s.source)})</span>`).join(' → ');
-  const summary = guide.summary ? `${h.money(quote)} · ${entryState.label || '-'} · ${(guide.sell_state || {}).label || '-'}` : '현재가와 주요 가격을 확인하세요';
-  return `<div style="font-weight:700">${h.E(summary)}</div>`
-    + `<div class="ts-note">${h.E(guide.basis || '분석별 가격')} · 아래 매수·매도 점검과 같은 가격 기준입니다.</div>`
-    + h.table(['구분', '가격', '현재가 대비', '의미 · 확인 조건'], body)
-    + `<details><summary>다른 분석의 가격과 기존 손절 순서 비교</summary>`
-    + h.table(['구분', '가격', '현재가 대비', '출처 · 근거'], (merged.price_map || []).map(rowHtml).join(''))
-    + (ladder ? `<div style="margin-top:6px"><b>내려갈 때 먼저 닿는 손절 순서</b> — ${ladder}</div>` : '')
-    + `<div class="ts-note">비교용 가격입니다. 기본 지도와 아래 점검에는 공통 기준을 사용합니다.</div></details>`;
-}
-
-function _fxEntryHtml(ts, merged, h) {
-  const { E, money, num, list, rows, range } = h;
-  const buy = ts.buy || {}, state = ts.market_state || {}, sig = ts.signal || {};
-  const guide = ts.guide || {}, status = (merged && merged.entry_state) || guide.buy_state;
-  const band = buy.band, vol = buy.volume || {}, fake = buy.fake_risk || {};
-  const level = lv => lv ? `${money(lv.price)} (${Number(lv.touches)}회 반응)` : '확인된 선 없음';
-  const rvol = (v, label) => _isFiniteNumber(v) ? `${num(v)}배 · ${E(label)}` : E(label || '-');
-  const checks = (buy.checks || []).map(c => `<tr><td style="white-space:nowrap">${c.ok ? '✅ 충족' : '⬜ 미충족'}</td><td>${E(c.label)}</td><td>${E(c.detail)}</td></tr>`).join('');
-  const styles = buy.entry_styles || {};
-  const styleText = ['aggressive', 'conservative'].map(k => styles[k]
-    ? `<li>${styles[k].eligible ? '✅' : '⬜'} <b>${E(styles[k].label)}</b> — ${E(styles[k].rule)}</li>` : '').join('');
-  const events = (ts.events || []).map(e => `<tr><td style="white-space:nowrap">${E(e.date)}</td><td>${E(e.name)}</td><td>${money(e.line)}</td><td>${E(e.risk || '-')}</td><td>${E(e.condition)}</td></tr>`).join('');
-  const override = merged && merged.verdict && merged.verdict.override;
-  const note = override ? '위 종합 판단에 반영된 위험이 있습니다.'
-    : '과거 검증에서 우위가 확인되지 않은 신호라 위 종합 판단에는 반영하지 않습니다.';
-
-  const prices = guide.price_map || [];
-  const entry = prices.find(r => r.key === 'entry');
-  const targets = prices.filter(r => r.kind === 'target').sort((a, b) => a.low - b.low);
-  const integratedWait = status && status.key !== (guide.buy_state || {}).key;
-  const nextCheck = integratedWait
-    ? ((((merged || {}).verdict || {}).changes || [])[0] || {}).text || '통합 판단의 대기·위험 조건이 해소되는지 먼저 확인하세요'
-    : guide.next_check || buy.timing || '-';
-  return `<div class="ts-box fx-block"><h4>🚦 돌파 매수 점검 ${status ? `<span class="ts-badge ts-${E(status.tone)}">${E(status.icon)} ${E(status.label)}</span>` : h.badge(buy)}</h4>`
-    + `<div>${E(buy.headline || '-')}</div>`
-    + rows([
-      ['돌파 확인 가격', `${money(guide.confirmation_price)}${buy.stage === 'confirmed' ? ' · 후속 봉 확인됨' : ' 이상 종가 마감 대기'}`],
-      ['돌파 확인', buy.stage === 'confirmed' ? '후속 완료 봉까지 확인됨' : '아직 후속 확인 필요'],
-      ['거래량 확인', E((buy.volume || {}).breakout_label || '돌파 거래량 확인 대기')],
-      ['매수 검토 구간', entry ? range([entry.low, entry.high]) : '조건 충족 전 · 진입 구간 없음'],
-      ['추격 매수', buy.chase_warning ? '주의 · 가격이 허용 범위를 넘었습니다' : '현재 허용 상한 이내 · 다른 조건도 확인'],
-      ['판단 취소', `일봉 종가 ${money((ts.sell.plan || {}).invalidation)} 아래`],
-      ['예상 목표', targets.length ? targets.map(r => `${E(r.label)} ${money(r.low)}`).join(' · ') : '산출할 근거 부족'],
-      ['다음 확인', E(nextCheck)],
-    ])
-    + `<div class="ts-note">${E(guide.uncertainty || note)}</div>`
-    + (integratedWait ? `<div class="ts-note">돌파 규칙은 충족했지만 종합 판단의 대기·위험 조건을 우선합니다.</div>` : '')
-    + `<details><summary>상세 분석 · 조건·진입 방식·점수·과거 검증</summary>`
-    + `<div class="ts-note">${note} 점수는 규칙 충족 정도이며 상승 확률이 아닙니다.</div>`
-    + `<div class="ts-grid"><div>` + rows([
-      ['매수 시점', E(buy.timing || '-')],
-      ['기준 가격', buy.reference_price != null ? `${money(buy.reference_price)} <span class="ts-note">${E(buy.reference_kind || '')}</span>` : '돌파 기준선 없음'],
-      ['이상 범위', band ? `${range(band.ideal_tick)} <span class="ts-note">±${num(band.ideal_pct, 1)}%</span>` : '-'],
-      ['최대 허용', band ? `${range(band.max_tick)} <span class="ts-note">±${num(band.max_pct, 1)}%</span>` : '-'],
-      ['현재 위치', buy.chase_warning ? `<span class="ts-wait">⚠ ${E(buy.zone_label)} — 추격 매수 경고</span>` : E(buy.zone_label || '-')],
-      ['돌파 유형', E(buy.pattern_label || '확정된 돌파 유형 없음')],
-      ['거래량', `최근 봉 ${rvol(vol.latest_rvol, vol.latest_label)}<br>돌파 봉 ${rvol(vol.breakout_rvol, vol.breakout_label)}`],
-      ['가짜 돌파', `위험 ${E(fake.level || '-')}${(fake.flags || []).length ? ' — ' + E(fake.flags.join(', ')) : ''}`],
-      ['점수', `${num(buy.score, 0)} / 100`],
-    ]) + `</div><div>`
-    + `<div class="ts-note" style="margin-top:0">매수 조건 점검</div>`
-    + (checks ? h.table(['상태', '조건', '값'], checks) : '<div>아직 돌파 전 — 왼쪽의 매수 시점 조건을 먼저 확인합니다.</div>')
-    + (buy.blockers && buy.blockers.length ? `<div class="ts-note">거래 부적합 사유</div>${list(buy.blockers)}` : '')
-    + `<div class="ts-note">진입 방식</div><ul class="ts-list">${styleText}</ul></div></div>`
-    + `<div class="ts-note">시장 상태 (${E(ts.last_completed_bar || '-')} 완료 일봉)</div>` + rows([
-      ['추세', `일봉 ${E(state.daily_trend_label || '-')} · 주봉 ${E(state.weekly_trend_label || '-')} · 강도 ${E(state.trend_strength || '-')} (ADX ${num(state.adx, 0)})`],
-      ['지지', level(state.support)],
-      ['저항', level(state.resistance)],
-    ])
-    + `<div class="ts-grid"><div><div class="ts-note" style="margin-top:0">핵심 근거</div>${list(sig.reasons)}</div>`
-    + `<div><div class="ts-note" style="margin-top:0">지표 충돌과 우선순위</div>${list(sig.conflicts)}</div></div>`
-    + `<details><summary>점수 계산 방식</summary><div class="ts-note">${E(buy.score_formula || '')}</div>${_fxScoreTable('매수 신호 점수', buy.score_parts, h)}</details>`
-    + `<details><summary>최근 돌파·가짜 돌파·이탈 기록 (${(ts.events || []).length}건)</summary>`
-    + (events ? h.table(['확인일', '구분', '기준선', '위험', '판정 조건'], events) : '<div class="ts-note">최근 60봉에 기록 없음</div>')
-    + `</details>`
-    + (ts.evidence && ts.evidence.summary ? `<div class="ts-note">과거 데이터 검증 결과</div>${list(ts.evidence.summary)}` : '')
-    + `</details></div>`;
-}
-
-function _fxExitHtml(d, ts, h) {
-  const { E, money, num, pct, list, rows, range } = h;
-  const sell = ts.sell || {}, plan = sell.plan || {}, trail = plan.trailing || {}, sig = ts.signal || {};
-  const guide = ts.guide || {}, status = guide.sell_state;
-  const targets = (plan.targets || []).map(t => `<tr><td style="white-space:nowrap">${Number(t.order)}차 · ${Math.round(Number(t.ratio) * 100)}%</td>`
-    + `<td style="white-space:nowrap">${money(t.price)}<br><span class="ts-note">${pct(t.return_pct)} · 손익비 ${num(t.reward_risk)}</span></td>`
-    + `<td>${range(t.zone)}<br><span class="ts-note">${E(t.basis)}</span></td></tr>`).join('');
-  const rr = plan.reward_risk || {};
-  const planKind = sell.plan_kind;
-  const planTitle = planKind === 'position' ? '보유 단가 기준 계획'
-    : planKind === 'breakout' ? '돌파 진입 기준 계획' : '조건부 계획 — 돌파 후 진입했을 때';
-  const warnings = (ts.config_warnings || []).concat(ts.position_note ? [ts.position_note] : []);
-
-  return `<div class="ts-box fx-block"><h4>🚦 매도·손절 점검 (돌파·이탈 기준) ${status ? `<span class="ts-badge ts-${E(status.tone)}">${E(status.icon)} ${E(status.label)}</span>` : h.badge(sell)}</h4>`
-    + rows([
-      ['보유 유지 조건', E(guide.hold_condition || sell.timing || '-')],
-      ['익절 검토', (plan.targets || []).slice(0, 2).map(t => `${t.order}차 ${money(t.price)}`).join(' · ')],
-      ['매도 검토', `일봉 종가 ${money(plan.invalidation)} 아래`],
-      ['지지 이탈 경고', money(guide.breakdown_price)],
-      ['손절 검토', money(guide.stop_price || plan.stop)],
-      ['추가 하락 위험', E(guide.downside_risk || sell.breakdown_view || '지지선 유지 여부를 확인하세요')],
-      ['핵심 이유', E((sell.triggers || []).slice(0, 2).map(t => t.label).join(' · ') || '현재 뚜렷한 매도 조건 없음')],
-      ['다음 확인', E((sig.next_checks || [])[0] || sell.timing || '-')],
-      ['재진입 확인', E(guide.reentry_condition || '새 돌파·지지 확인을 기다리세요')],
-    ])
-    + (planKind === 'conditional' ? '<div class="ts-note">돌파 후 진입했을 때의 가정 계획입니다. 보유 중이면 단가·매수일을 입력하세요.</div>' : '')
-    + `<div class="ts-position"><span class="ts-note" style="margin:0">보유 중이라면</span>`
-    + `<input type="text" inputmode="decimal" id="ts-entry-price" placeholder="보유 단가" value="${E(ts.position ? ts.position.entry_price : '')}" aria-label="보유 단가">`
-    + `<input type="date" id="ts-entry-date" value="${E(ts.position && ts.position.entry_date ? ts.position.entry_date : '')}" aria-label="매수일(거래소 날짜, 선택)" title="거래소 날짜 기준 매수일">`
-    + `<button type="button" id="ts-position-btn" onclick="submitTradePosition()">보유 기준 매도 점검</button>`
-    + (d._tradeSignalBase ? `<button type="button" onclick="clearTradePosition()">해제</button>` : '')
-    + `<span class="ts-note" id="ts-position-msg" style="margin:0">단가는 URL에 담지 않고 이번 계산에만 씁니다(저장 안 함).</span></div>`
-    + (ts.position ? `<div class="ts-head" style="margin-top:8px">${h.badge(sig)}<span class="ts-note" style="margin:0">보유 기준 종합 신호</span></div>` : '')
-    + `<details><summary>상세 분석 · 매도 근거·분할 익절·위험·점수</summary>`
-    + `<div class="ts-grid"><div>` + rows([
-      ['적용 대상', E(sell.applies_to || '-')],
-      ['매도 시점', E(sell.timing || '-')],
-      sell.breakdown_view ? ['이탈 판정', E(sell.breakdown_view)] : null,
-      ['매도 압력', `${num(sell.score, 0)} / 100 <span class="ts-note">(확률 아님)</span>`],
-    ]) + `<div class="ts-note">매도 사유</div>${list((sell.triggers || []).map(x => x.label + (x.detail ? ' — ' + x.detail : '')))}</div>`
-    + `<div><div class="ts-note" style="margin-top:0"><b>${E(planTitle)}</b>${planKind === 'conditional' ? ' · 지금 보유분의 손절선이 아닙니다.' : ''}</div>` + rows([
-      [planKind === 'position' ? '보유 단가' : '가정 진입가', `${money(plan.entry)}${plan.entry_basis ? ` <span class="ts-note">${E(plan.entry_basis)}</span>` : ''}`],
-      ['초기 손절', `${money(plan.stop)} (${pct(plan.loss_pct)}) <span class="ts-note">${E(plan.stop_basis || '')}</span>`],
-      ['추적 손절', trail.active ? `${money(trail.price)} <span class="ts-note">최고 종가 ${money(trail.peak_close)}</span>`
-        : `미작동 — 종가가 ${money(trail.activate_at)} 이상이면 작동`],
-      ['전략 무효화', `종가 ${money(plan.invalidation)} 아래`],
-      ['손익비', `1차 ${num(rr.t1)} · 2차 ${num(rr.t2)} · 3차 ${num(rr.t3)} · 분할 평균 ${num(rr.blended)}`],
-    ]) + h.table(['목표', '가격 · 수익', '분할 구간 · 근거'], targets) + `</div></div>`
-    + `<div class="ts-grid"><div><div class="ts-note" style="margin-top:0">주요 위험</div>${list(sig.risks)}</div>`
-    + `<div><div class="ts-note" style="margin-top:0">다음에 확인할 것</div>${list(sig.next_checks)}</div></div>`
-    + `<details><summary>매도 압력 점수 계산</summary>${_fxScoreTable('매도 압력 점수', sell.score_parts, h)}</details>`
-    + (warnings.length ? `<div class="ts-note ts-wait">${warnings.map(E).join('<br>')}</div>` : '')
-    + `<div class="ts-note">${E(ts.bar_basis || '')} · ${E(ts.data_source || '-')} · ${E(ts.basis_note || '')} · 자동 주문 기능은 없습니다.</div>`
-    + `</details></div>`;
-}
-
-async function submitTradePosition() {
-  const d = currentData;
-  if (!d || !d.trade_signal) return;
-  const price = (document.getElementById('ts-entry-price') || {}).value || '';
-  const date = (document.getElementById('ts-entry-date') || {}).value || '';
-  const msg = document.getElementById('ts-position-msg');
-  const button = document.getElementById('ts-position-btn');
-  const say = text => { if (msg) msg.textContent = text; };
-  if (!price.trim()) { say('보유 단가를 입력해 주세요.'); return; }
-  if (button) button.disabled = true;
-  say('계산 중…');
-  try {
-    const base = d._tradeSignalBase || d.trade_signal;
-    const r = await fetch('/api/trade-signal', {
-      method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ticker: d.symbol, quote: d.last_close, entry_price: price.trim(),
-                             entry_date: date, context: base.context || {} }),
-    });
-    const result = await r.json();
-    if (currentData !== d) return;
-    if (!r.ok || result.error || !result.trade_signal) { say(result.error || '계산하지 못했습니다.'); return; }
-    d._tradeSignalBase = base;
-    // 종합 판단·가격 지도는 신규 매수 기준이라 보유 입력과 무관하다 — 처음 응답의 값을 그대로 쓴다.
-    d.trade_signal = Object.assign({}, result.trade_signal,
-      { data_source: base.data_source, data_as_of: base.data_as_of, merged: base.merged });
-    renderTradeSignal(d, d.market === 'KRX');
-    _applyTradeOverlay(d);
-  } catch (e) {
-    say('연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
-function clearTradePosition() {
-  const d = currentData;
-  if (!d || !d._tradeSignalBase) return;
-  d.trade_signal = d._tradeSignalBase;
-  delete d._tradeSignalBase;
-  renderTradeSignal(d, d.market === 'KRX');
-  _applyTradeOverlay(d);
+  const status = ts.breakout_status || {};
+  const items = Array.isArray(status.items) ? status.items : [];
+  if (!items.length) return '';
+  const rows = items.map(x => `<tr><td style="white-space:nowrap">${E(x.label)}</td>`
+    + `<td class="ts-${E(x.tone || 'none')}" style="white-space:nowrap;font-weight:700">${E(x.icon || '')} ${E(x.value)}</td>`
+    + `<td>${E(x.detail || '')}</td></tr>`).join('');
+  return `<div class="ts-box fx-block" id="fx-breakout-status"><h4>🚦 돌파·이탈 분석</h4>`
+    + h.table(['분석 항목', '감지 결과', '근거'], rows)
+    + (status.note ? `<div class="ts-note">${E(status.note)}</div>` : '')
+    + `</div>`;
 }
 
 // 차트 도구는 첫 화면을 막지 않도록 defer 로 받는다. 아직 못 받았으면 받은 뒤 그린다.

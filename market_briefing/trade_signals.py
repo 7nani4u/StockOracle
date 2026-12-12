@@ -799,7 +799,94 @@ def evaluate(result: bs.ScanResult, t: int, *, quote: float | None = None, marke
         "bar": {"index": t, "date": bars.dates[t], "close": close, "quote": quote},
     }
     analysis["guide"] = build_guide(analysis, market, cfg, buffer_line, support, atr)
+    analysis["breakout_status"] = breakout_status(
+        buy=buy, sell=sell, up=up, down=down, needle=needle, newer_breakdown=newer_breakdown,
+        resistance=resistance, market=market)
     return analysis
+
+
+# 진입 전략 영역에 보이는 돌파·이탈 분석 네 항목(돌파 유형·실제 돌파·가짜 돌파·하방 이탈). 새 판단을 만들지 않고
+# 위에서 이미 계산한 상태값(buy.stage·fake_risk·sell.triggers)을 짧은 문구로 옮긴다. 상충하거나 근거가 없으면 확정하지 않는다.
+BREAKOUT_STATUS_VERSION = 1
+
+
+def breakout_status(*, buy: dict, sell: dict, up: dict | None, down: dict | None, needle: dict | None,
+                    newer_breakdown: bool, resistance: dict | None, market: str) -> dict:
+    stage = buy.get("stage")
+    active_up = up if up and up.get("status") in ("pending", "confirmed") else None
+    down_state = down["status"] if down and down.get("status") in ("pending", "confirmed", "failed") else None
+    conflict = bool(active_up and newer_breakdown)
+    fake_level = _dict_get(buy.get("fake_risk"), "level")
+
+    def item(key: str, label: str, value: str, tone: str, icon: str, detail: str) -> dict:
+        return {"key": key, "label": label, "value": value, "tone": tone, "icon": icon, "detail": detail}
+
+    # 1) 돌파 유형
+    if stage == "confirmed":
+        kind = (buy.get("pattern_label") or bs.BREAKOUT_PATTERNS["confirmed"], "buy", "🟢",
+                f"{fmt(buy.get('reference_price'), market)} 위에서 후속 봉까지 확인")
+    elif stage == "pending":
+        kind = ("저항선 돌파(후속 봉 확인 전)", "wait", "🟡", f"{fmt(buy.get('reference_price'), market)} 위 종가 마감 · 다음 봉 확인 필요")
+    elif stage == "failed":
+        fake = bs.FAKE_TYPES.get(((up or {}).get("failure") or {}).get("fake_type"), "돌파 실패")
+        kind = ("돌파 실패", "sell", "🔴", fake)
+    elif stage == "needle":
+        kind = ("윗꼬리 돌파 시도", "wait", "🟡", bs.FAKE_TYPES["needle"])
+    elif stage == "waiting_level" and resistance:
+        kind = ("저항선 돌파 대기", "none", "⚪", f"{fmt(resistance['top'], market)} 위 종가 마감 시 돌파")
+    elif stage == "no_level":
+        kind = ("기준 저항선 없음", "none", "⚪", "2회 이상 반응한 저항선이 위쪽에 없습니다")
+    else:
+        kind = ("판단 불가", "none", "⚪", buy.get("headline") or "돌파 기준을 만들 수 없습니다")
+    if conflict:
+        kind = (kind[0], "wait", "🟡", kind[3] + " · 더 최근의 지지 이탈과 상충")
+
+    # 2) 실제 돌파
+    if conflict:
+        real = ("판단 보류", "wait", "🟡", "돌파 뒤 더 최근의 지지 이탈이 있어 확정하지 않습니다")
+    elif stage == "confirmed":
+        real = ("감지(확정)", "buy", "🟢", "종가 돌파 + 후속 봉 확인 완료")
+    elif stage == "pending":
+        real = ("감지(예비)", "wait", "🟡", "돌파 봉만 확인 · 후속 봉 확인 전")
+    elif stage in ("failed", "needle"):
+        real = ("미감지", "none", "⚪", "돌파가 유지되지 않았습니다")
+    else:
+        real = ("미감지", "none", "⚪", "아직 저항선을 종가로 넘지 못했습니다")
+
+    # 3) 가짜 돌파
+    if stage in ("failed", "needle"):
+        fake_item = ("감지", "sell", "🔴", "돌파 후 선 아래로 되돌아왔거나 윗꼬리만 넘었습니다")
+    elif active_up and fake_level in ("높음", "보통"):
+        flags = _dict_get(buy.get("fake_risk"), "flags") or []
+        fake_item = ("주의", "wait", "🟡", " · ".join(flags[:2]) or "가짜 돌파 위험 표시가 있습니다")
+    elif active_up:
+        fake_item = ("미감지", "none", "⚪", "거래량·종가 유지 조건에서 위험 표시 없음")
+    else:
+        fake_item = ("미감지", "none", "⚪", "추적 중인 돌파가 없습니다")
+
+    # 4) 하방 이탈
+    if down_state == "confirmed":
+        heavy = (sell.get("breakdown_view") or "").startswith("추세 붕괴")
+        brk = ("감지(확정)", "sell", "🔴", "지지선을 종가로 이탈한 뒤 확인됨" + (" · 거래량 동반" if heavy else ""))
+    elif down_state == "pending":
+        brk = ("의심(확인 전)", "wait", "🟡", "지지선 종가 이탈 · 다음 봉 확인 필요")
+    elif down_state == "failed":
+        brk = ("미감지", "none", "⚪", "이탈했다가 지지를 회복했습니다")
+    else:
+        brk = ("미감지", "none", "⚪", "확정된 지지선 이탈이 없습니다")
+
+    rows = [("type", "돌파 유형") + kind, ("breakout", "실제 돌파(Breakout) 감지") + real,
+            ("fake", "가짜 돌파(Fake Breakout) 감지") + fake_item, ("breakdown", "하방 이탈(Breakdown) 감지") + brk]
+    return {
+        "version": BREAKOUT_STATUS_VERSION,
+        "items": [item(*row) for row in rows],
+        "conflict": conflict,
+        "note": "일봉 종가 기준 규칙 판정이며 상승·하락 확률이 아닙니다.",
+    }
+
+
+def _dict_get(value: Any, key: str) -> Any:
+    return value.get(key) if isinstance(value, dict) else None
 
 
 def build_guide(analysis: dict, market: str, cfg: TradeConfig, confirmation: float | None,

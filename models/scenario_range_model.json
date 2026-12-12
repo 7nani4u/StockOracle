@@ -1,0 +1,89 @@
+{
+ "version": 1,
+ "fit": {
+  "script": "scripts/fit_scenario_ranges.py",
+  "created": "2026-12-12",
+  "train_start": "2016-01-04",
+  "train_end": "2023-12-31",
+  "samples": 66501,
+  "tickers": 404,
+  "by_market": {
+   "KRX": 13561,
+   "US": 52940
+  },
+  "pooled_floor_multiplier_q95": 1.8304,
+  "market_z95_not_used": {
+   "KRX": 1.6628,
+   "US": 1.8861
+  },
+  "market_half_width_u_not_used": {
+   "KRX": 0.8831,
+   "US": 0.8979
+  },
+  "note": "표본은 현재 상장 종목 위주(생존편향), 일부 극저가 종목은 분할 조정 가격(자세한 한계: docs/scenario_range_review_20261212.md)"
+ },
+ "down": {
+  "horizon_days": 1,
+  "floor_p": 0.95,
+  "ceiling_p_lo": 0.2,
+  "ceiling_p_hi": 0.6,
+  "range_beta": 0.5138,
+  "range_clip": 1.0,
+  "vol_ref": 0.02,
+  "vol_exponent": -0.0317,
+  "grid_p": [
+   0.02,
+   0.05,
+   0.1,
+   0.15,
+   0.2,
+   0.3,
+   0.4,
+   0.5,
+   0.6,
+   0.7,
+   0.8,
+   0.85,
+   0.9,
+   0.93,
+   0.95,
+   0.97,
+   0.98
+  ],
+  "z": {
+   "ALL": [
+    -0.553,
+    -0.2938,
+    -0.1093,
+    0.0,
+    0.0741,
+    0.2275,
+    0.3598,
+    0.489,
+    0.6371,
+    0.8093,
+    1.0366,
+    1.1932,
+    1.417,
+    1.6293,
+    1.8422,
+    2.1828,
+    2.506
+   ]
+  }
+ },
+ "neutral": {
+  "horizon_days": 8,
+  "half_width_u": {
+   "ALL": 0.8952
+  },
+  "touch": {
+   "ALL": 0.6076
+  },
+  "target_coverage": 0.6827
+ },
+ "touch_display_cap": [
+  0.03,
+  0.97
+ ]
+}
