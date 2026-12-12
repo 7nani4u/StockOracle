@@ -25560,11 +25560,11 @@ function renderPredictionSections(d, isKrx) {
       const stateIcon = isDone ? '✓' : (isWaiting ? '●' : '○');
       const stateColor = isDone ? '#3fb950' : (isWaiting ? '#d29922' : '#6e7681');
       const stateText = isDone ? '완료' : (isWaiting ? '진행·대기' : '미충족');
-      // 날짜/봉수는 보조로, 시각적 강도 낮춤
-      const timeNote = item.date ? `<span style="font-size:9px;color:#6e7681">· ${ _escPrediction(item.date)} · ${_escPrediction(item.detail || '').split('·').pop() || ''}</span>` : '';
+      // 설명은 자르지 않고 전부 보여준다. 문장 안의 가운뎃점('가격 저점·RSI 저점')에서 나누면 뒷부분이 사라진다.
+      const dateNote = item.date ? `<span style="font-size:9px;color:#6e7681"> · ${_escPrediction(item.date)}</span>` : '';
       return `<div class="dynamic-rsi-condition ${isDone ? 'met' : ''}" style="border-left:3px solid ${stateColor}55">
         <div class="dynamic-rsi-condition-name"><span style="color:${stateColor};font-weight:900">${stateIcon}</span> ${_escPrediction(item.label)} <span style="font-size:9px;color:${stateColor};border:1px solid ${stateColor}55;border-radius:999px;padding:1px 5px">${stateText}</span></div>
-        <div class="dynamic-rsi-condition-detail">${_escPrediction(item.detail || '').split('·')[0] || ''} ${timeNote}</div>
+        <div class="dynamic-rsi-condition-detail">${_escPrediction(item.detail || '')}${dateNote}</div>
       </div>`;
     }).join('');
     // 헤더: 기능명(동적 RSI 구매 타이밍)은 섹션 제목으로 낮추고, 현재 상태(상승 다이버전스 확인 대기 등)를 메인으로
@@ -26089,39 +26089,13 @@ function renderForecast(d, isKrx) {
         </div>`;
         const boxBandHtml = Array.isArray(b.box_entry_range) && b.box_entry_range.length === 2 && (b.steps || []).some(step => Array.isArray(step.box_entry_overlap) && step.box_entry_overlap.length === 2)
           ? `<div class="buy-band-detail" style="color:#58a6ff">• ${_escPrediction(b.box_entry_label || '박스 진입')}: ${fmtRange(b.box_entry_range[0], b.box_entry_range[1], isKrx)} · ${_escPrediction((b.box_entry_steps || (b.steps || []).filter(step => step.box_entry_overlap).map(step => step.label)).join(' · '))}에 포함<br>${_escPrediction(b.box_entry_note || '')}</div>` : '';
-        const rangeOrderDetail = `<div class="buy-band-detail">• ${_escPrediction(b.range_order_basis || '밴드별 기술 지지와 변동성에 따라 서로 다른 가격 범위를 산정')}</div>`;
-        // 가격 근거 등급: 구조(서로 다른 근거 2종 이상 겹침) / 단일 지표 / 변동성 기반. 표시를 보류하지 않고
-        // 사용자가 신뢰 수준을 판단하도록 등급·가장 가까운 근거·단계별 도달 확률 범위를 함께 보여준다.
+        // 가격 근거 등급(구조/단일 지표/변동성 추정)은 제목 옆 배지로만 보여준다.
         const evidenceColor = ({ structure: '#3fb950', indicator: '#d29922', volatility: '#f97316' })[b.evidence_level] || '#8b949e';
         const evidenceChip = b.evidence_label
           ? `<span style="font-size:9px;color:${evidenceColor};background:${evidenceColor}1f;border-radius:3px;padding:1px 5px">${_escPrediction(b.evidence_label)}</span>` : '';
-        const reachRangeText = Array.isArray(b.reach_probability_range_pct) && b.reach_probability_range_pct.length === 2
-          ? `${Number(b.reach_probability_range_pct[0]).toFixed(0)}~${Number(b.reach_probability_range_pct[1]).toFixed(0)}%` : null;
-        // 가장 가까운 근거가 밴드 안에 있으면 위 '가격 근거' 문장과 중복이므로, 밴드 밖에 있거나 근거가 없을 때만 보여준다.
-        const nearestInsideBand = b.nearest_reference && Array.isArray(b.range) && b.range.length === 2
-          && Number(b.nearest_reference.price) >= Number(b.range[0]) && Number(b.nearest_reference.price) <= Number(b.range[1]);
-        const nearestGap = b.nearest_reference && b.nearest_reference.gap_pct != null ? Number(b.nearest_reference.gap_pct) : null;
-        const nearestRef = b.nearest_reference && b.nearest_reference.label && !nearestInsideBand
-          ? `가장 가까운 가격 근거: ${_escPrediction(b.nearest_reference.label)} ${fmt(b.nearest_reference.price, isKrx)}${nearestGap != null && Number.isFinite(nearestGap) ? ` (밴드 중심보다 ${Math.abs(nearestGap).toFixed(1)}% ${nearestGap < 0 ? '아래' : '위'})` : ''}`
-          : '';
-        const evidenceHtml = `<div class="buy-band-detail">• 가격 근거(${_escPrediction(b.evidence_label || '확인 필요')}): ${_escPrediction(b.evidence_note || b.structure_note || b.tech_note || '차트 구조 확인 필요')}</div>
-              ${nearestRef ? `<div class="buy-band-detail">• ${nearestRef}</div>` : ''}
-              ${reachRangeText ? `<div class="buy-band-detail">• 단계별 도달 확률 ${reachRangeText} (30거래일 안에 한 번이라도 닿을 확률 · 무추세 변동성 모델 · 깊은 단계일수록 낮음)</div>` : ''}`;
-        // 1차 탐색 구간은 가격 표만 보여준다(설명·근거 문구는 응답에만 남긴다). 신규상장 관찰 경고는 남긴다.
-        const provisionalNote = isProvisional
+        // 1차·2차 매수 구간은 가격 표만 보여준다(설명·근거 문구는 응답에만 남긴다). 신규상장 관찰 경고는 남긴다.
+        const detailHtml = isProvisional
           ? `<div class="buy-band-detail">신규상장 관찰: 가격과 종가·거래량 흐름을 확인하는 범위이며, 실제 주문·진입 판단에는 사용하지 마세요.</div>` : '';
-        const detailHtml = !isRec
-          ? provisionalNote
-          : isProvisional
-          ? `${provisionalNote}
-              ${rangeOrderDetail}
-              ${evidenceHtml}
-              <div class="buy-band-detail">• ${b.strategy_desc || ''}</div>`
-          : `<div class="buy-band-detail">매수 가격 범위=주문을 나눠 넣는 구간 / 하락률=현재가보다 얼마나 아래인지 / 도달 확률·예상 기간=과거 변동성 기준 참고치</div>
-             ${rangeOrderDetail}
-             ${evidenceHtml}
-             <div class="buy-band-detail">• ${b.strategy_desc || ''}</div>
-              <div class="buy-band-detail">• ${b.hold_note || '버티는 힘이 다시 확인되면 본 진입'}</div>`;
         return `<div class="buy-band-card" style="${dimStyle}border:1px solid ${isPriority ? bc+'55' : '#21262d'}">
           <div class="buy-band-head">
             <div class="buy-band-title" style="color:${bc}">${b.strategy_label || `밴드 ${b.band}`}${priTag}</div>
