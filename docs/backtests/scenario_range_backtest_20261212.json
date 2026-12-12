@@ -1,0 +1,1720 @@
+{
+ "as_of": "2026-12-12",
+ "script": "scripts/backtest_scenario_ranges.py",
+ "samples": {
+  "total": 94654,
+  "tickers": 405,
+  "by_market": {
+   "KRX": 80,
+   "US": 325
+  },
+  "by_split": {
+   "train": 46916,
+   "test": 28153,
+   "val": 19585
+  },
+  "period": [
+   "2016-01-04",
+   "2026-11-11"
+  ],
+  "stride_note": "종목별 10거래일 간격 표본(겹침 완화)"
+ },
+ "legacy_parity_max_rel_diff": {
+  "down_lo": 0.0,
+  "side_lo": 0.0,
+  "target_lo": 0.0
+ },
+ "fit": {
+  "validation_model": {
+   "script": "scripts/fit_scenario_ranges.py",
+   "created": "2026-12-12",
+   "train_start": "2016-01-04",
+   "train_end": "2021-12-31",
+   "samples": 46916,
+   "tickers": 373,
+   "by_market": {
+    "KRX": 9758,
+    "US": 37158
+   },
+   "pooled_floor_multiplier_q95": 1.8245,
+   "market_z95_not_used": {
+    "KRX": 1.6557,
+    "US": 1.8905
+   },
+   "market_half_width_u_not_used": {
+    "KRX": 0.8747,
+    "US": 0.8705
+   },
+   "note": "표본은 현재 상장 종목 위주(생존편향), 일부 극저가 종목은 분할 조정 가격(자세한 한계: docs/scenario_range_review_20261212.md)"
+  },
+  "test_model": {
+   "script": "scripts/fit_scenario_ranges.py",
+   "created": "2026-12-12",
+   "train_start": "2016-01-04",
+   "train_end": "2023-12-31",
+   "samples": 66501,
+   "tickers": 404,
+   "by_market": {
+    "KRX": 13561,
+    "US": 52940
+   },
+   "pooled_floor_multiplier_q95": 1.8304,
+   "market_z95_not_used": {
+    "KRX": 1.6628,
+    "US": 1.8861
+   },
+   "market_half_width_u_not_used": {
+    "KRX": 0.8831,
+    "US": 0.8979
+   },
+   "note": "표본은 현재 상장 종목 위주(생존편향), 일부 극저가 종목은 분할 조정 가격(자세한 한계: docs/scenario_range_review_20261212.md)"
+  },
+  "down_beta": {
+   "≤2021": 0.5797,
+   "≤2023": 0.5138
+  },
+  "neutral": {
+   "≤2021": {
+    "horizon_days": 8,
+    "half_width_u": {
+     "ALL": 0.8715
+    },
+    "touch": {
+     "ALL": 0.6079
+    },
+    "target_coverage": 0.6827
+   },
+   "≤2023": {
+    "horizon_days": 8,
+    "half_width_u": {
+     "ALL": 0.8952
+    },
+    "touch": {
+     "ALL": 0.6076
+    },
+    "target_coverage": 0.6827
+   }
+  }
+ },
+ "results": {
+  "val": {
+   "before": {
+    "down": {
+     "n": 19585,
+     "floor_breach_rate": 0.05463364820015318,
+     "excess_drop_cond_mean_pct": 2.775010880705478,
+     "excess_drop_mean_pct": 0.1516089682080603,
+     "excess_drop_p95_pct": 0.17633347031541335,
+     "ceiling_reached_rate": 0.7074291549655348,
+     "low_inside_range_rate": 0.6527955067653817,
+     "floor_depth_median_pct": 5.980459976318462,
+     "ceiling_depth_median_pct": 0.5028139974593231,
+     "width_median_pct": 5.264550769008304,
+     "touch": {
+      "printed_mean": 0.9561998001241168,
+      "actual": 0.7074291549655348,
+      "brier": 0.2603190219943171,
+      "ece": 0.2487791945578133,
+      "share_ge95": 0.6632627010467195
+     },
+     "midpoint_vs_actual_low": {
+      "mae_pct": 2.7247194634997483,
+      "rmse_pct": 3.8008445033603713,
+      "wape_pct": 4.988776954015804
+     },
+     "floor_gap_median_pct": 4.3871378318389835,
+     "on_down_days": {
+      "n": 9712,
+      "floor_breach_rate": 0.10090609555189456,
+      "excess_drop_cond_mean_pct": 2.864236936413302,
+      "low_inside_range_rate": 0.8498764415156508
+     },
+     "on_big_down_days_1sigma": {
+      "n": 2542,
+      "floor_breach_rate": 0.25373721479150274,
+      "excess_drop_cond_mean_pct": 3.5540684935856035
+     }
+    },
+    "side": {
+     "n": 19585,
+     "day8_close_in_range": 0.3441409241766658,
+     "all8_closes_in_range": 0.09364309420474853,
+     "edge_touch_rate_8d": 0.9809548123563951,
+     "lower_edge_touch": 0.6440132754659178,
+     "upper_edge_touch": 0.6230788869032423,
+     "width_median_pct": 6.07013337947954,
+     "touch": {
+      "printed_mean": null,
+      "actual": 0.9809548123563951,
+      "brier": null,
+      "ece": null,
+      "share_ge95": null
+     },
+     "midpoint_vs_day8_close": {
+      "mae_pct": 6.984816026082977,
+      "rmse_pct": 10.889803449673485,
+      "wape_pct": 15.768623799537284
+     }
+    },
+    "up": {
+     "n": 19585,
+     "lower_edge_reached_22d": 0.7316824100076589,
+     "upper_edge_exceeded_22d": 0.4112841460301251,
+     "day22_close_in_range": 0.16032678069951495,
+     "width_median_pct": 5.8321089880500185,
+     "touch": {
+      "printed_mean": 0.766779333817458,
+      "actual": 0.7316824100076589,
+      "brier": 0.17053221562710377,
+      "ece": 0.035932600411521666,
+      "share_ge95": 0.11447536379882563
+     }
+    }
+   },
+   "after": {
+    "down": {
+     "n": 19585,
+     "floor_breach_rate": 0.04620883329078376,
+     "excess_drop_cond_mean_pct": 2.2475839904839194,
+     "excess_drop_mean_pct": 0.10385823392330595,
+     "excess_drop_p95_pct": 0.0,
+     "ceiling_reached_rate": 0.7088588205259126,
+     "low_inside_range_rate": 0.6626499872351289,
+     "floor_depth_median_pct": 5.209777108523253,
+     "ceiling_depth_median_pct": 0.5192868100422814,
+     "width_median_pct": 4.575384739313796,
+     "touch": {
+      "printed_mean": 0.6847116678999918,
+      "actual": 0.7088588205259126,
+      "brier": 0.19668597518508749,
+      "ece": 0.024147152625920838,
+      "share_ge95": 0.0
+     },
+     "midpoint_vs_actual_low": {
+      "mae_pct": 2.288806486150192,
+      "rmse_pct": 3.3020471510138005,
+      "wape_pct": 4.84389915220419
+     },
+     "floor_gap_median_pct": 3.5299688178328985,
+     "on_down_days": {
+      "n": 9712,
+      "floor_breach_rate": 0.09122734761120263,
+      "excess_drop_cond_mean_pct": 2.2544977938482167,
+      "low_inside_range_rate": 0.8669686985172982
+     },
+     "on_big_down_days_1sigma": {
+      "n": 2542,
+      "floor_breach_rate": 0.3021243115656963,
+      "excess_drop_cond_mean_pct": 2.4446361124065192
+     }
+    },
+    "side": {
+     "n": 19585,
+     "day8_close_in_range": 0.6442175134031146,
+     "all8_closes_in_range": 0.48480980342098545,
+     "edge_touch_rate_8d": 0.6730150625478682,
+     "lower_edge_touch": 0.36584120500382944,
+     "upper_edge_touch": 0.3366351799846822,
+     "width_median_pct": 12.760252544936346,
+     "touch": {
+      "printed_mean": 0.6079,
+      "actual": 0.6730150625478682,
+      "brier": 0.22430575950217002,
+      "ece": 0.06511506254786825,
+      "share_ge95": 0.0
+     },
+     "midpoint_vs_day8_close": {
+      "mae_pct": 6.984628067655149,
+      "rmse_pct": 10.889671500156146,
+      "wape_pct": 15.768940273528088
+     }
+    },
+    "up": {
+     "n": 19585,
+     "lower_edge_reached_22d": 0.7316824100076589,
+     "upper_edge_exceeded_22d": 0.4112841460301251,
+     "day22_close_in_range": 0.16032678069951495,
+     "width_median_pct": 5.8321089880500185,
+     "touch": {
+      "printed_mean": 0.7667433612560052,
+      "actual": 0.7316824100076589,
+      "brier": 0.17053206532086698,
+      "ece": 0.035896627850068925,
+      "share_ge95": 0.11447536379882563
+     }
+    }
+   }
+  },
+  "test": {
+   "before": {
+    "down": {
+     "n": 28153,
+     "floor_breach_rate": 0.04656697332433488,
+     "excess_drop_cond_mean_pct": 2.9130091173324795,
+     "excess_drop_mean_pct": 0.13565001786036587,
+     "excess_drop_p95_pct": 0.0,
+     "ceiling_reached_rate": 0.6924661670159485,
+     "low_inside_range_rate": 0.6458991936916136,
+     "floor_depth_median_pct": 6.161523524150377,
+     "ceiling_depth_median_pct": 0.4977779143681465,
+     "width_median_pct": 5.406254824301983,
+     "touch": {
+      "printed_mean": 0.9550955035615823,
+      "actual": 0.6924661670159485,
+      "brier": 0.272628424111836,
+      "ece": 0.26262933654563375,
+      "share_ge95": 0.6674599509821333
+     },
+     "midpoint_vs_actual_low": {
+      "mae_pct": 2.81249815962302,
+      "rmse_pct": 3.962335439320191,
+      "wape_pct": 3.2601598494282666
+     },
+     "floor_gap_median_pct": 4.5232707488554595,
+     "on_down_days": {
+      "n": 14475,
+      "floor_breach_rate": 0.086286701208981,
+      "excess_drop_cond_mean_pct": 2.969840692627149,
+      "low_inside_range_rate": 0.8520207253886011
+     },
+     "on_big_down_days_1sigma": {
+      "n": 3624,
+      "floor_breach_rate": 0.24420529801324503,
+      "excess_drop_cond_mean_pct": 3.584369387691414
+     }
+    },
+    "side": {
+     "n": 28153,
+     "day8_close_in_range": 0.3549888111391326,
+     "all8_closes_in_range": 0.10577913543849679,
+     "edge_touch_rate_8d": 0.9775157176855042,
+     "lower_edge_touch": 0.633182964515327,
+     "upper_edge_touch": 0.6357404184278762,
+     "width_median_pct": 6.1987396462721565,
+     "touch": {
+      "printed_mean": null,
+      "actual": 0.9775157176855042,
+      "brier": null,
+      "ece": null,
+      "share_ge95": null
+     },
+     "midpoint_vs_day8_close": {
+      "mae_pct": 6.995059963360206,
+      "rmse_pct": 11.756062590168314,
+      "wape_pct": 7.773931201883705
+     }
+    },
+    "up": {
+     "n": 28153,
+     "lower_edge_reached_22d": 0.7444677299044506,
+     "upper_edge_exceeded_22d": 0.4256384754733066,
+     "day22_close_in_range": 0.16573722161048557,
+     "width_median_pct": 6.044409302356447,
+     "touch": {
+      "printed_mean": 0.7484331848961594,
+      "actual": 0.7444677299044506,
+      "brier": 0.16773756929789,
+      "ece": 0.016195542308854907,
+      "share_ge95": 0.11803360210279544
+     }
+    }
+   },
+   "after": {
+    "down": {
+     "n": 28153,
+     "floor_breach_rate": 0.047170816609242355,
+     "excess_drop_cond_mean_pct": 2.3973557121838396,
+     "excess_drop_mean_pct": 0.1130852266465435,
+     "excess_drop_p95_pct": 0.0,
+     "ceiling_reached_rate": 0.6934252122331546,
+     "low_inside_range_rate": 0.6462543956239122,
+     "floor_depth_median_pct": 5.241728129372804,
+     "ceiling_depth_median_pct": 0.5194812051598419,
+     "width_median_pct": 4.543390059785978,
+     "touch": {
+      "printed_mean": 0.6878299941234578,
+      "actual": 0.6934252122331546,
+      "brier": 0.19954927377470835,
+      "ece": 0.0059956814197952265,
+      "share_ge95": 0.0
+     },
+     "midpoint_vs_actual_low": {
+      "mae_pct": 2.278631810379643,
+      "rmse_pct": 3.31214551136822,
+      "wape_pct": 2.464989254039655
+     },
+     "floor_gap_median_pct": 3.4924746342651587,
+     "on_down_days": {
+      "n": 14475,
+      "floor_breach_rate": 0.08994818652849741,
+      "excess_drop_cond_mean_pct": 2.4195600435786453,
+      "low_inside_range_rate": 0.8566493955094991
+     },
+     "on_big_down_days_1sigma": {
+      "n": 3624,
+      "floor_breach_rate": 0.320364238410596,
+      "excess_drop_cond_mean_pct": 2.6088712073242055
+     }
+    },
+    "side": {
+     "n": 28153,
+     "day8_close_in_range": 0.6653287393883422,
+     "all8_closes_in_range": 0.5153980037651404,
+     "edge_touch_rate_8d": 0.6351365751429687,
+     "lower_edge_touch": 0.3225233545270486,
+     "upper_edge_touch": 0.33864952225340106,
+     "width_median_pct": 13.378170663322225,
+     "touch": {
+      "printed_mean": 0.6075999999999999,
+      "actual": 0.6351365751429687,
+      "brier": 0.23249636902923312,
+      "ece": 0.02753657514296881,
+      "share_ge95": 0.0
+     },
+     "midpoint_vs_day8_close": {
+      "mae_pct": 6.994756303617455,
+      "rmse_pct": 11.754792408999478,
+      "wape_pct": 7.7723669145795204
+     }
+    },
+    "up": {
+     "n": 28153,
+     "lower_edge_reached_22d": 0.7444677299044506,
+     "upper_edge_exceeded_22d": 0.4256384754733066,
+     "day22_close_in_range": 0.16573722161048557,
+     "width_median_pct": 6.044409302356447,
+     "touch": {
+      "printed_mean": 0.7483772993565729,
+      "actual": 0.7444677299044506,
+      "brier": 0.16773779682417264,
+      "ece": 0.01613965676926856,
+      "share_ge95": 0.11803360210279544
+     }
+    }
+   }
+  }
+ },
+ "fixed_horizons": {
+  "side_days_unique": [
+   [
+    1,
+    8
+   ]
+  ],
+  "down_days_unique": [
+   [
+    1,
+    1
+   ]
+  ],
+  "up_days_changed_vs_legacy": 0,
+  "up_range_changed_vs_legacy": 0,
+  "range_order_violations": 0
+ },
+ "subgroups_test": {
+  "전체": {
+   "before": {
+    "n": 28153,
+    "down_floor_breach": 0.04656697332433488,
+    "down_excess_cond_pct": 2.9130091173324795,
+    "down_breach_on_down_days": 0.086286701208981,
+    "down_floor_depth_pct": 6.161523524150377,
+    "down_touch_printed": 0.9550955035615823,
+    "down_touch_actual": 0.6924661670159485,
+    "down_touch_ece": 0.26262933654563375,
+    "side_close_in": 0.3549888111391326,
+    "side_all8_in": 0.10577913543849679,
+    "side_edge_touch": 0.9775157176855042,
+    "side_width_pct": 6.1987396462721565
+   },
+   "after": {
+    "n": 28153,
+    "down_floor_breach": 0.047170816609242355,
+    "down_excess_cond_pct": 2.3973557121838396,
+    "down_breach_on_down_days": 0.08994818652849741,
+    "down_floor_depth_pct": 5.241728129372804,
+    "down_touch_printed": 0.6878299941234578,
+    "down_touch_actual": 0.6934252122331546,
+    "down_touch_ece": 0.0059956814197952265,
+    "side_close_in": 0.6653287393883422,
+    "side_all8_in": 0.5153980037651404,
+    "side_edge_touch": 0.6351365751429687,
+    "side_width_pct": 13.378170663322225
+   }
+  },
+  "저가(US<$5·KRX<5천원)": {
+   "before": {
+    "n": 3472,
+    "down_floor_breach": 0.06509216589861751,
+    "down_excess_cond_pct": 3.2743893161081123,
+    "down_breach_on_down_days": 0.11885714285714286,
+    "down_floor_depth_pct": 9.807577658484446,
+    "down_touch_printed": 0.9546631139571058,
+    "down_touch_actual": 0.7001728110599078,
+    "down_touch_ece": 0.25449030289719793,
+    "side_close_in": 0.3836405529953917,
+    "side_all8_in": 0.14112903225806453,
+    "side_edge_touch": 0.9625576036866359,
+    "side_width_pct": 11.356540223997925
+   },
+   "after": {
+    "n": 3472,
+    "down_floor_breach": 0.036002304147465435,
+    "down_excess_cond_pct": 3.2325525122354732,
+    "down_breach_on_down_days": 0.06857142857142857,
+    "down_floor_depth_pct": 9.358521602876644,
+    "down_touch_printed": 0.6851248511896698,
+    "down_touch_actual": 0.6987327188940092,
+    "down_touch_ece": 0.02040510272738101,
+    "side_close_in": 0.6972926267281107,
+    "side_all8_in": 0.5679723502304147,
+    "side_edge_touch": 0.5887096774193549,
+    "side_width_pct": 24.51521627746545
+   }
+  },
+  "고가(그 외)": {
+   "before": {
+    "n": 24681,
+    "down_floor_breach": 0.04396094161500749,
+    "down_excess_cond_pct": 2.8377354538087074,
+    "down_breach_on_down_days": 0.08180746561886051,
+    "down_floor_depth_pct": 5.81698023462209,
+    "down_touch_printed": 0.9551563299748859,
+    "down_touch_actual": 0.6913820347635833,
+    "down_touch_ece": 0.26377429521130236,
+    "side_close_in": 0.35095822697621654,
+    "side_all8_in": 0.1008062882379158,
+    "side_edge_touch": 0.9796199505692638,
+    "side_width_pct": 5.681344404588154
+   },
+   "after": {
+    "n": 24681,
+    "down_floor_breach": 0.04874194724687006,
+    "down_excess_cond_pct": 2.3105730022865374,
+    "down_breach_on_down_days": 0.09288801571709233,
+    "down_floor_depth_pct": 4.821061268778473,
+    "down_touch_printed": 0.6882105401412897,
+    "down_touch_actual": 0.6926785786637495,
+    "down_touch_ece": 0.005236531074891703,
+    "side_close_in": 0.6608322191159192,
+    "side_all8_in": 0.5080021068838377,
+    "side_edge_touch": 0.6416676795915887,
+    "side_width_pct": 12.252206271612913
+   }
+  },
+  "US 1달러 미만": {
+   "before": {
+    "n": 351,
+    "down_floor_breach": 0.07692307692307693,
+    "down_excess_cond_pct": 4.846654567837118,
+    "down_breach_on_down_days": 0.14792899408284024,
+    "down_floor_depth_pct": 13.064898240513024,
+    "down_touch_printed": 0.9524577722735735,
+    "down_touch_actual": 0.6894586894586895,
+    "down_touch_ece": 0.2629990828148839,
+    "side_close_in": 0.42165242165242167,
+    "side_all8_in": 0.18803418803418803,
+    "side_edge_touch": 0.9601139601139601,
+    "side_width_pct": 14.498411699920965
+   },
+   "after": {
+    "n": 351,
+    "down_floor_breach": 0.02849002849002849,
+    "down_excess_cond_pct": 7.431882790211246,
+    "down_breach_on_down_days": 0.05917159763313609,
+    "down_floor_depth_pct": 12.388456039859046,
+    "down_touch_printed": 0.6723419240117662,
+    "down_touch_actual": 0.6894586894586895,
+    "down_touch_ece": 0.03971475913276213,
+    "side_close_in": 0.7008547008547008,
+    "side_all8_in": 0.5982905982905983,
+    "side_edge_touch": 0.5641025641025641,
+    "side_width_pct": 31.239965118781193
+   }
+  },
+  "고변동성(σ 상위 1/3)": {
+   "before": {
+    "n": 9385,
+    "down_floor_breach": 0.06414491209376665,
+    "down_excess_cond_pct": 3.842777237154397,
+    "down_breach_on_down_days": 0.11478716965906799,
+    "down_floor_depth_pct": 11.180026038415253,
+    "down_touch_printed": 0.954645673763735,
+    "down_touch_actual": 0.7005860415556739,
+    "down_touch_ece": 0.2540596322080611,
+    "side_close_in": 0.3864677677144379,
+    "side_all8_in": 0.13351092168353756,
+    "side_edge_touch": 0.9649440596696857,
+    "side_width_pct": 11.559589035125526
+   },
+   "after": {
+    "n": 9385,
+    "down_floor_breach": 0.04027703782631859,
+    "down_excess_cond_pct": 3.950636641032053,
+    "down_breach_on_down_days": 0.0748436554367561,
+    "down_floor_depth_pct": 9.805415379641435,
+    "down_touch_printed": 0.6840614445844032,
+    "down_touch_actual": 0.7032498668087374,
+    "down_touch_ece": 0.019188422224334162,
+    "side_close_in": 0.7018646776771443,
+    "side_all8_in": 0.5599360681939265,
+    "side_edge_touch": 0.5876398508257858,
+    "side_width_pct": 24.940531429681823
+   }
+  },
+  "저변동성(σ 하위 1/3)": {
+   "before": {
+    "n": 9384,
+    "down_floor_breach": 0.031862745098039214,
+    "down_excess_cond_pct": 1.8729293632236421,
+    "down_breach_on_down_days": 0.06243225666594407,
+    "down_floor_depth_pct": 4.02917164472637,
+    "down_touch_printed": 0.9555123944539464,
+    "down_touch_actual": 0.6845694799658995,
+    "down_touch_ece": 0.27094291448804697,
+    "side_close_in": 0.33610400682011937,
+    "side_all8_in": 0.08258738277919864,
+    "side_edge_touch": 0.9880647911338448,
+    "side_width_pct": 3.51973929808361
+   },
+   "after": {
+    "n": 9384,
+    "down_floor_breach": 0.049872122762148335,
+    "down_excess_cond_pct": 1.5236273320369782,
+    "down_breach_on_down_days": 0.09906785172339042,
+    "down_floor_depth_pct": 3.0336077718231254,
+    "down_touch_printed": 0.6913615328653641,
+    "down_touch_actual": 0.6837169650468883,
+    "down_touch_ece": 0.009592360660465501,
+    "side_close_in": 0.6356564364876386,
+    "side_all8_in": 0.47474424552429667,
+    "side_edge_touch": 0.6778559249786871,
+    "side_width_pct": 7.597145735548737
+   }
+  },
+  "급등(5일 수익률 ≥ +2σ√5)": {
+   "before": {
+    "n": 851,
+    "down_floor_breach": 0.03525264394829612,
+    "down_excess_cond_pct": 6.245927538357379,
+    "down_breach_on_down_days": 0.066815144766147,
+    "down_floor_depth_pct": 8.007693866545367,
+    "down_touch_printed": 0.9163933696490275,
+    "down_touch_actual": 0.645123384253819,
+    "down_touch_ece": 0.2712699853952086,
+    "side_close_in": 0.2902467685076381,
+    "side_all8_in": 0.0799059929494712,
+    "side_edge_touch": 0.9870740305522914,
+    "side_width_pct": 6.634969471404303
+   },
+   "after": {
+    "n": 851,
+    "down_floor_breach": 0.045828437132784956,
+    "down_excess_cond_pct": 4.7620536692281865,
+    "down_breach_on_down_days": 0.08685968819599109,
+    "down_floor_depth_pct": 6.7190064743806674,
+    "down_touch_printed": 0.6347518159743343,
+    "down_touch_actual": 0.6768507638072856,
+    "down_touch_ece": 0.04303901833823923,
+    "side_close_in": 0.6157461809635723,
+    "side_all8_in": 0.4112808460634548,
+    "side_edge_touch": 0.7320799059929495,
+    "side_width_pct": 14.326913766244036
+   }
+  },
+  "급락(5일 수익률 ≤ −2σ√5)": {
+   "before": {
+    "n": 561,
+    "down_floor_breach": 0.1746880570409982,
+    "down_excess_cond_pct": 3.143503333594971,
+    "down_breach_on_down_days": 0.2983606557377049,
+    "down_floor_depth_pct": 4.4848578368663645,
+    "down_touch_printed": 0.9403597305500005,
+    "down_touch_actual": 0.6773618538324421,
+    "down_touch_ece": 0.26299787671755837,
+    "side_close_in": 0.31907308377896615,
+    "side_all8_in": 0.08021390374331551,
+    "side_edge_touch": 0.982174688057041,
+    "side_width_pct": 6.174901977314169
+   },
+   "after": {
+    "n": 561,
+    "down_floor_breach": 0.062388591800356503,
+    "down_excess_cond_pct": 4.219514786150209,
+    "down_breach_on_down_days": 0.11475409836065574,
+    "down_floor_depth_pct": 6.094708442525812,
+    "down_touch_printed": 0.6760105264163209,
+    "down_touch_actual": 0.6844919786096256,
+    "down_touch_ece": 0.036138736907660396,
+    "side_close_in": 0.6345811051693404,
+    "side_all8_in": 0.49019607843137253,
+    "side_edge_touch": 0.661319073083779,
+    "side_width_pct": 13.207014455965638
+   }
+  },
+  "상승 추세(종가>20일선>60일선)": {
+   "before": {
+    "n": 9063,
+    "down_floor_breach": 0.024053845305086616,
+    "down_excess_cond_pct": 3.3487792521883457,
+    "down_breach_on_down_days": 0.04715733803437638,
+    "down_floor_depth_pct": 5.957104007966063,
+    "down_touch_printed": 0.9521264975633709,
+    "down_touch_actual": 0.6842105263157895,
+    "down_touch_ece": 0.2679159712475816,
+    "side_close_in": 0.3326713008937438,
+    "side_all8_in": 0.08992607304424584,
+    "side_edge_touch": 0.9843318989297142,
+    "side_width_pct": 5.336233998562956
+   },
+   "after": {
+    "n": 9063,
+    "down_floor_breach": 0.04987311044907867,
+    "down_excess_cond_pct": 2.314314200926828,
+    "down_breach_on_down_days": 0.09717937417364478,
+    "down_floor_depth_pct": 4.597674581030412,
+    "down_touch_printed": 0.6823398268166655,
+    "down_touch_actual": 0.6861966236345581,
+    "down_touch_ece": 0.005533945664852722,
+    "side_close_in": 0.6381992717643165,
+    "side_all8_in": 0.48063555114200596,
+    "side_edge_touch": 0.6716319099635882,
+    "side_width_pct": 11.517775963938515
+   }
+  },
+  "하락 추세(종가<20일선<60일선)": {
+   "before": {
+    "n": 7810,
+    "down_floor_breach": 0.09449423815620998,
+    "down_excess_cond_pct": 2.604512778832244,
+    "down_breach_on_down_days": 0.16964942387840157,
+    "down_floor_depth_pct": 5.625760274606539,
+    "down_touch_printed": 0.9551938963060105,
+    "down_touch_actual": 0.6929577464788732,
+    "down_touch_ece": 0.2622361498271372,
+    "side_close_in": 0.38181818181818183,
+    "side_all8_in": 0.12509603072983355,
+    "side_edge_touch": 0.9688860435339308,
+    "side_width_pct": 7.264071603389316
+   },
+   "after": {
+    "n": 7810,
+    "down_floor_breach": 0.04801536491677337,
+    "down_excess_cond_pct": 2.5261542603256375,
+    "down_breach_on_down_days": 0.09070850698700662,
+    "down_floor_depth_pct": 5.972594772051916,
+    "down_touch_printed": 0.6843184177334486,
+    "down_touch_actual": 0.6942381562099872,
+    "down_touch_ece": 0.01621935435361938,
+    "side_close_in": 0.6950064020486556,
+    "side_all8_in": 0.5536491677336748,
+    "side_edge_touch": 0.5966709346991037,
+    "side_width_pct": 15.653277985687094
+   }
+  },
+  "횡보(그 외 추세)": {
+   "before": {
+    "n": 11280,
+    "down_floor_breach": 0.031471631205673756,
+    "down_excess_cond_pct": 3.2867342114581004,
+    "down_breach_on_down_days": 0.058552406964834415,
+    "down_floor_depth_pct": 6.665244967994982,
+    "down_touch_printed": 0.9574128487768134,
+    "down_touch_actual": 0.698758865248227,
+    "down_touch_ece": 0.25865398352858643,
+    "side_close_in": 0.3543439716312057,
+    "side_all8_in": 0.1051418439716312,
+    "side_edge_touch": 0.9780141843971631,
+    "side_width_pct": 6.247489990067059
+   },
+   "after": {
+    "n": 11280,
+    "down_floor_breach": 0.04441489361702128,
+    "down_excess_cond_pct": 2.3758693000780404,
+    "down_breach_on_down_days": 0.08381700238989416,
+    "down_floor_depth_pct": 5.323182633782656,
+    "down_touch_printed": 0.6946724407464568,
+    "down_touch_actual": 0.6986702127659574,
+    "down_touch_ece": 0.007656897829100227,
+    "side_close_in": 0.6665780141843972,
+    "side_all8_in": 0.5168439716312057,
+    "side_edge_touch": 0.6324468085106383,
+    "side_width_pct": 13.484074353945275
+   }
+  },
+  "지지 이탈(20봉 저가 하향 이탈)": {
+   "before": {
+    "n": 1593,
+    "down_floor_breach": 0.194601381042059,
+    "down_excess_cond_pct": 2.7177191064542376,
+    "down_breach_on_down_days": 0.36766623207301175,
+    "down_floor_depth_pct": 4.121507324633311,
+    "down_touch_printed": 0.9607195996405757,
+    "down_touch_actual": 0.677338355304457,
+    "down_touch_ece": 0.2833812443361188,
+    "side_close_in": 0.37225360954174513,
+    "side_all8_in": 0.11424984306340238,
+    "side_edge_touch": 0.9786566227244193,
+    "side_width_pct": 7.08504401288662
+   },
+   "after": {
+    "n": 1593,
+    "down_floor_breach": 0.04143126177024482,
+    "down_excess_cond_pct": 3.2428230245785743,
+    "down_breach_on_down_days": 0.08344198174706649,
+    "down_floor_depth_pct": 6.4638355467212305,
+    "down_touch_printed": 0.7234054163587537,
+    "down_touch_actual": 0.6754551161330823,
+    "down_touch_ece": 0.0479503002256712,
+    "side_close_in": 0.6754551161330823,
+    "side_all8_in": 0.527306967984934,
+    "side_edge_touch": 0.6333961079723791,
+    "side_width_pct": 15.286300053680346
+   }
+  },
+  "갭하락(시가 ≤ −1.5σ)": {
+   "before": {
+    "n": 458,
+    "down_floor_breach": 0.07423580786026202,
+    "down_excess_cond_pct": 6.157263111820039,
+    "down_breach_on_down_days": 0.15165876777251186,
+    "down_floor_depth_pct": 6.1464488576190455,
+    "down_touch_printed": 0.9203240171163046,
+    "down_touch_actual": 0.537117903930131,
+    "down_touch_ece": 0.3832061131861734,
+    "side_close_in": 0.3078602620087336,
+    "side_all8_in": 0.06768558951965066,
+    "side_edge_touch": 0.9847161572052402,
+    "side_width_pct": 5.8369401940433745
+   },
+   "after": {
+    "n": 458,
+    "down_floor_breach": 0.07205240174672489,
+    "down_excess_cond_pct": 4.699765534596912,
+    "down_breach_on_down_days": 0.15639810426540285,
+    "down_floor_depth_pct": 6.562725170896269,
+    "down_touch_printed": 0.6410350325540455,
+    "down_touch_actual": 0.5502183406113537,
+    "down_touch_ece": 0.09081669194269168,
+    "side_close_in": 0.6004366812227074,
+    "side_all8_in": 0.45414847161572053,
+    "side_edge_touch": 0.7008733624454149,
+    "side_width_pct": 12.507924088310968
+   }
+  },
+  "미국": {
+   "before": {
+    "n": 22558,
+    "down_floor_breach": 0.047477613263587196,
+    "down_excess_cond_pct": 3.0035211937433286,
+    "down_breach_on_down_days": 0.08837531377131481,
+    "down_floor_depth_pct": 5.856185163701119,
+    "down_touch_printed": 0.9553711245529539,
+    "down_touch_actual": 0.6907527263055235,
+    "down_touch_ece": 0.2646183982474305,
+    "side_close_in": 0.3521145491621598,
+    "side_all8_in": 0.1051511658835003,
+    "side_edge_touch": 0.9786771876939445,
+    "side_width_pct": 5.918508398252894
+   },
+   "after": {
+    "n": 22558,
+    "down_floor_breach": 0.04929515027928008,
+    "down_excess_cond_pct": 2.502327232282526,
+    "down_breach_on_down_days": 0.0942612308491301,
+    "down_floor_depth_pct": 4.9992051347710955,
+    "down_touch_printed": 0.688195542887473,
+    "down_touch_actual": 0.6911073676744393,
+    "down_touch_ece": 0.006107113300147329,
+    "side_close_in": 0.6630463693589858,
+    "side_all8_in": 0.5148949374944587,
+    "side_edge_touch": 0.6346307296746165,
+    "side_width_pct": 12.769728642710737
+   }
+  },
+  "한국": {
+   "before": {
+    "n": 5595,
+    "down_floor_breach": 0.04289544235924933,
+    "down_excess_cond_pct": 2.5090989763490663,
+    "down_breach_on_down_days": 0.07802874743326489,
+    "down_floor_depth_pct": 7.222099672520768,
+    "down_touch_printed": 0.953984250956871,
+    "down_touch_actual": 0.6993744414655942,
+    "down_touch_ece": 0.25460980949127665,
+    "side_close_in": 0.3665773011617516,
+    "side_all8_in": 0.10831099195710456,
+    "side_edge_touch": 0.9728328865058088,
+    "side_width_pct": 6.629103474915694
+   },
+   "after": {
+    "n": 5595,
+    "down_floor_breach": 0.0386058981233244,
+    "down_excess_cond_pct": 1.856946775379489,
+    "down_breach_on_down_days": 0.0728952772073922,
+    "down_floor_depth_pct": 5.695015614134562,
+    "down_touch_printed": 0.6863561694552441,
+    "down_touch_actual": 0.7027703306523682,
+    "down_touch_ece": 0.016628638408920288,
+    "side_close_in": 0.6745308310991958,
+    "side_all8_in": 0.517426273458445,
+    "side_edge_touch": 0.6371760500446828,
+    "side_width_pct": 14.314247298642707
+   }
+  },
+  "저유동성(거래대금 하위 1/3)": {
+   "before": {
+    "n": 9384,
+    "down_floor_breach": 0.060528559249786874,
+    "down_excess_cond_pct": 3.165888759202921,
+    "down_breach_on_down_days": 0.10891903000411016,
+    "down_floor_depth_pct": 8.17252265985823,
+    "down_touch_printed": 0.9564689909661332,
+    "down_touch_actual": 0.7068414322250639,
+    "down_touch_ece": 0.2496275587410693,
+    "side_close_in": 0.3781969309462916,
+    "side_all8_in": 0.12702472293265132,
+    "side_edge_touch": 0.9663256606990622,
+    "side_width_pct": 8.998999289839075
+   },
+   "after": {
+    "n": 9384,
+    "down_floor_breach": 0.04092071611253197,
+    "down_excess_cond_pct": 3.08802699903258,
+    "down_breach_on_down_days": 0.0762433210028771,
+    "down_floor_depth_pct": 7.517394106797007,
+    "down_touch_printed": 0.690110382810534,
+    "down_touch_actual": 0.7081202046035806,
+    "down_touch_ece": 0.018009821793046474,
+    "side_close_in": 0.6918158567774936,
+    "side_all8_in": 0.5515771526001705,
+    "side_edge_touch": 0.6002770673486786,
+    "side_width_pct": 19.42063761111155
+   }
+  },
+  "고유동성(거래대금 상위 1/3)": {
+   "before": {
+    "n": 9385,
+    "down_floor_breach": 0.04027703782631859,
+    "down_excess_cond_pct": 2.849602798694964,
+    "down_breach_on_down_days": 0.07496927488734126,
+    "down_floor_depth_pct": 5.466636514296394,
+    "down_touch_printed": 0.9529410368856637,
+    "down_touch_actual": 0.6797016515716569,
+    "down_touch_ece": 0.2732393853140068,
+    "side_close_in": 0.3428875865743207,
+    "side_all8_in": 0.08822589238145978,
+    "side_edge_touch": 0.9833777304208844,
+    "side_width_pct": 4.984041938618728
+   },
+   "after": {
+    "n": 9385,
+    "down_floor_breach": 0.057645178476291956,
+    "down_excess_cond_pct": 2.139615822022713,
+    "down_breach_on_down_days": 0.11020073740270381,
+    "down_floor_depth_pct": 4.3378176495549505,
+    "down_touch_printed": 0.6827906242951414,
+    "down_touch_actual": 0.6819392647842302,
+    "down_touch_ece": 0.013841523231081662,
+    "side_close_in": 0.6466702184336708,
+    "side_all8_in": 0.48588172615876396,
+    "side_edge_touch": 0.6615876398508258,
+    "side_width_pct": 10.750081543726363
+   }
+  }
+ },
+ "subgroups_val": {
+  "전체": {
+   "before": {
+    "n": 19585,
+    "down_floor_breach": 0.05463364820015318,
+    "down_excess_cond_pct": 2.775010880705478,
+    "down_breach_on_down_days": 0.10090609555189456,
+    "down_floor_depth_pct": 5.980459976318462,
+    "down_touch_printed": 0.9561998001241168,
+    "down_touch_actual": 0.7074291549655348,
+    "down_touch_ece": 0.2487791945578133,
+    "side_close_in": 0.3441409241766658,
+    "side_all8_in": 0.09364309420474853,
+    "side_edge_touch": 0.9809548123563951,
+    "side_width_pct": 6.07013337947954
+   },
+   "after": {
+    "n": 19585,
+    "down_floor_breach": 0.04620883329078376,
+    "down_excess_cond_pct": 2.2475839904839194,
+    "down_breach_on_down_days": 0.09122734761120263,
+    "down_floor_depth_pct": 5.209777108523253,
+    "down_touch_printed": 0.6847116678999918,
+    "down_touch_actual": 0.7088588205259126,
+    "down_touch_ece": 0.024147152625920838,
+    "side_close_in": 0.6442175134031146,
+    "side_all8_in": 0.48480980342098545,
+    "side_edge_touch": 0.6730150625478682,
+    "side_width_pct": 12.760252544936346
+   }
+  },
+  "저가(US<$5·KRX<5천원)": {
+   "before": {
+    "n": 2281,
+    "down_floor_breach": 0.0775975449364314,
+    "down_excess_cond_pct": 3.082447474916083,
+    "down_breach_on_down_days": 0.14248704663212436,
+    "down_floor_depth_pct": 9.191418927360786,
+    "down_touch_printed": 0.9581874732546737,
+    "down_touch_actual": 0.7159140727750987,
+    "down_touch_ece": 0.24227340047957482,
+    "side_close_in": 0.3647523016220956,
+    "side_all8_in": 0.0925032880315651,
+    "side_edge_touch": 0.9850942569048663,
+    "side_width_pct": 11.272774645694517
+   },
+   "after": {
+    "n": 2281,
+    "down_floor_breach": 0.041209995615957916,
+    "down_excess_cond_pct": 2.7073901314969846,
+    "down_breach_on_down_days": 0.07944732297063903,
+    "down_floor_depth_pct": 9.61456647122912,
+    "down_touch_printed": 0.6868878719511989,
+    "down_touch_actual": 0.7189829022358615,
+    "down_touch_ece": 0.03303398425615832,
+    "side_close_in": 0.6742656729504604,
+    "side_all8_in": 0.5252082419991232,
+    "side_edge_touch": 0.6387549320473477,
+    "side_width_pct": 23.687759140454208
+   }
+  },
+  "고가(그 외)": {
+   "before": {
+    "n": 17304,
+    "down_floor_breach": 0.05160656495607952,
+    "down_excess_cond_pct": 2.7140744001060635,
+    "down_breach_on_down_days": 0.09527706336216975,
+    "down_floor_depth_pct": 5.710216478379563,
+    "down_touch_printed": 0.9559377865774916,
+    "down_touch_actual": 0.7063106796116505,
+    "down_touch_ece": 0.24963678334031816,
+    "side_close_in": 0.3414239482200647,
+    "side_all8_in": 0.09379334257975035,
+    "side_edge_touch": 0.9804091539528432,
+    "side_width_pct": 5.554641246725301
+   },
+   "after": {
+    "n": 17304,
+    "down_floor_breach": 0.04686777623670828,
+    "down_excess_cond_pct": 2.194289567234563,
+    "down_breach_on_down_days": 0.0928220715454758,
+    "down_floor_depth_pct": 4.848081706702228,
+    "down_touch_printed": 0.6844248023520952,
+    "down_touch_actual": 0.7075242718446602,
+    "down_touch_ece": 0.023099469492564886,
+    "side_close_in": 0.640256588072122,
+    "side_all8_in": 0.47948451225150257,
+    "side_edge_touch": 0.6775312066574203,
+    "side_width_pct": 11.675001924549152
+   }
+  },
+  "US 1달러 미만": {
+   "before": {
+    "n": 165,
+    "down_floor_breach": 0.09696969696969697,
+    "down_excess_cond_pct": 4.132326062386022,
+    "down_breach_on_down_days": 0.16091954022988506,
+    "down_floor_depth_pct": 10.634427934816118,
+    "down_touch_printed": 0.9514233470464257,
+    "down_touch_actual": 0.6303030303030303,
+    "down_touch_ece": 0.3211203167433955,
+    "side_close_in": 0.3696969696969697,
+    "side_all8_in": 0.12727272727272726,
+    "side_edge_touch": 0.9575757575757575,
+    "side_width_pct": 12.89996621828124
+   },
+   "after": {
+    "n": 165,
+    "down_floor_breach": 0.05454545454545454,
+    "down_excess_cond_pct": 3.587604339873454,
+    "down_breach_on_down_days": 0.10344827586206896,
+    "down_floor_depth_pct": 11.981776410229445,
+    "down_touch_printed": 0.6604386227802008,
+    "down_touch_actual": 0.6303030303030303,
+    "down_touch_ece": 0.0809432292732471,
+    "side_close_in": 0.6363636363636364,
+    "side_all8_in": 0.49696969696969695,
+    "side_edge_touch": 0.6363636363636364,
+    "side_width_pct": 27.117497503906453
+   }
+  },
+  "고변동성(σ 상위 1/3)": {
+   "before": {
+    "n": 6529,
+    "down_floor_breach": 0.08209526726910706,
+    "down_excess_cond_pct": 3.9268547617265637,
+    "down_breach_on_down_days": 0.14446085672082717,
+    "down_floor_depth_pct": 10.968613668794173,
+    "down_touch_printed": 0.9564964969064212,
+    "down_touch_actual": 0.725838566396079,
+    "down_touch_ece": 0.23081377930061328,
+    "side_close_in": 0.3539592586919896,
+    "side_all8_in": 0.10353806095879921,
+    "side_edge_touch": 0.9779445550620309,
+    "side_width_pct": 12.18294951150044
+   },
+   "after": {
+    "n": 6529,
+    "down_floor_breach": 0.04533619237249196,
+    "down_excess_cond_pct": 3.9099883882367696,
+    "down_breach_on_down_days": 0.08567208271787297,
+    "down_floor_depth_pct": 10.49825136520684,
+    "down_touch_printed": 0.6843391298073617,
+    "down_touch_actual": 0.7262980548322867,
+    "down_touch_ece": 0.04195892502492494,
+    "side_close_in": 0.6595190687701026,
+    "side_all8_in": 0.5042119773319038,
+    "side_edge_touch": 0.6498698116097411,
+    "side_width_pct": 25.587572973208832
+   }
+  },
+  "저변동성(σ 하위 1/3)": {
+   "before": {
+    "n": 6528,
+    "down_floor_breach": 0.037377450980392156,
+    "down_excess_cond_pct": 1.405728767318458,
+    "down_breach_on_down_days": 0.07023622047244095,
+    "down_floor_depth_pct": 4.130214215924036,
+    "down_touch_printed": 0.9557432303126521,
+    "down_touch_actual": 0.7066482843137255,
+    "down_touch_ece": 0.24909494599892665,
+    "side_close_in": 0.32996323529411764,
+    "side_all8_in": 0.08272058823529412,
+    "side_edge_touch": 0.9839154411764706,
+    "side_width_pct": 3.6814650205086403
+   },
+   "after": {
+    "n": 6528,
+    "down_floor_breach": 0.04993872549019608,
+    "down_excess_cond_pct": 1.2600881469142673,
+    "down_breach_on_down_days": 0.10078740157480315,
+    "down_floor_depth_pct": 3.13482979403351,
+    "down_touch_printed": 0.6847953165511743,
+    "down_touch_actual": 0.7084865196078431,
+    "down_touch_ece": 0.024610320703727755,
+    "side_close_in": 0.6300551470588235,
+    "side_all8_in": 0.4649203431372549,
+    "side_edge_touch": 0.6997549019607843,
+    "side_width_pct": 7.736492467871694
+   }
+  },
+  "급등(5일 수익률 ≥ +2σ√5)": {
+   "before": {
+    "n": 447,
+    "down_floor_breach": 0.0447427293064877,
+    "down_excess_cond_pct": 3.652609576667256,
+    "down_breach_on_down_days": 0.07692307692307693,
+    "down_floor_depth_pct": 7.494092942239428,
+    "down_touch_printed": 0.9216305170784502,
+    "down_touch_actual": 0.6935123042505593,
+    "down_touch_ece": 0.22849279892174035,
+    "side_close_in": 0.37583892617449666,
+    "side_all8_in": 0.10514541387024609,
+    "side_edge_touch": 0.9910514541387024,
+    "side_width_pct": 6.675202115198217
+   },
+   "after": {
+    "n": 447,
+    "down_floor_breach": 0.0447427293064877,
+    "down_excess_cond_pct": 3.0742563963999,
+    "down_breach_on_down_days": 0.08097165991902834,
+    "down_floor_depth_pct": 6.396110925667014,
+    "down_touch_printed": 0.6312768538769179,
+    "down_touch_actual": 0.7158836689038032,
+    "down_touch_ece": 0.08550166961301518,
+    "side_close_in": 0.6263982102908278,
+    "side_all8_in": 0.4697986577181208,
+    "side_edge_touch": 0.6912751677852349,
+    "side_width_pct": 14.032189978949939
+   }
+  },
+  "급락(5일 수익률 ≤ −2σ√5)": {
+   "before": {
+    "n": 471,
+    "down_floor_breach": 0.2802547770700637,
+    "down_excess_cond_pct": 2.478819996637349,
+    "down_breach_on_down_days": 0.46846846846846846,
+    "down_floor_depth_pct": 4.3000047800199175,
+    "down_touch_printed": 0.954466679375092,
+    "down_touch_actual": 0.7664543524416136,
+    "down_touch_ece": 0.18801232693347827,
+    "side_close_in": 0.3481953290870488,
+    "side_all8_in": 0.06157112526539278,
+    "side_edge_touch": 0.9808917197452229,
+    "side_width_pct": 6.528054384803167
+   },
+   "after": {
+    "n": 471,
+    "down_floor_breach": 0.05732484076433121,
+    "down_excess_cond_pct": 2.282637623794649,
+    "down_breach_on_down_days": 0.10810810810810811,
+    "down_floor_depth_pct": 6.78134718873224,
+    "down_touch_printed": 0.7038233270227595,
+    "down_touch_actual": 0.772823779193206,
+    "down_touch_ece": 0.07293958219511872,
+    "side_close_in": 0.6348195329087049,
+    "side_all8_in": 0.39490445859872614,
+    "side_edge_touch": 0.7622080679405521,
+    "side_width_pct": 13.722865276530294
+   }
+  },
+  "상승 추세(종가>20일선>60일선)": {
+   "before": {
+    "n": 4957,
+    "down_floor_breach": 0.02521686503933831,
+    "down_excess_cond_pct": 3.076037474465775,
+    "down_breach_on_down_days": 0.04839349464498215,
+    "down_floor_depth_pct": 5.710959827299164,
+    "down_touch_printed": 0.9540265362081368,
+    "down_touch_actual": 0.7052652814202138,
+    "down_touch_ece": 0.24876125478792296,
+    "side_close_in": 0.35041355658664514,
+    "side_all8_in": 0.10308654428081501,
+    "side_edge_touch": 0.9806334476497882,
+    "side_width_pct": 5.211964732664495
+   },
+   "after": {
+    "n": 4957,
+    "down_floor_breach": 0.04922332055678838,
+    "down_excess_cond_pct": 2.128030041565545,
+    "down_breach_on_down_days": 0.09361364537881793,
+    "down_floor_depth_pct": 4.503961472926977,
+    "down_touch_printed": 0.6791532782993664,
+    "down_touch_actual": 0.7095017147468227,
+    "down_touch_ece": 0.030348436447456252,
+    "side_close_in": 0.6507968529352431,
+    "side_all8_in": 0.5073633245914868,
+    "side_edge_touch": 0.6542263465805931,
+    "side_width_pct": 10.953396686773898
+   }
+  },
+  "하락 추세(종가<20일선<60일선)": {
+   "before": {
+    "n": 6477,
+    "down_floor_breach": 0.11147136019762235,
+    "down_excess_cond_pct": 2.5862827442834964,
+    "down_breach_on_down_days": 0.21238938053097345,
+    "down_floor_depth_pct": 5.678202725935554,
+    "down_touch_printed": 0.955893795014249,
+    "down_touch_actual": 0.6867376872008646,
+    "down_touch_ece": 0.2691561078133844,
+    "side_close_in": 0.34892697236374864,
+    "side_all8_in": 0.08815809788482322,
+    "side_edge_touch": 0.9827080438474602,
+    "side_width_pct": 7.251613576736471
+   },
+   "after": {
+    "n": 6477,
+    "down_floor_breach": 0.04307549791570171,
+    "down_excess_cond_pct": 2.8555121752999097,
+    "down_breach_on_down_days": 0.0901343821697804,
+    "down_floor_depth_pct": 6.3291241635988715,
+    "down_touch_printed": 0.6835924480477106,
+    "down_touch_actual": 0.6873552570634553,
+    "down_touch_ece": 0.017627042294906168,
+    "side_close_in": 0.6447429365446966,
+    "side_all8_in": 0.4767639339200247,
+    "side_edge_touch": 0.6830322680253204,
+    "side_width_pct": 15.24388589388458
+   }
+  },
+  "횡보(그 외 추세)": {
+   "before": {
+    "n": 8151,
+    "down_floor_breach": 0.027358606305974725,
+    "down_excess_cond_pct": 3.217313079255403,
+    "down_breach_on_down_days": 0.050724637681159424,
+    "down_floor_depth_pct": 6.397804447406208,
+    "down_touch_printed": 0.9577646221494052,
+    "down_touch_actual": 0.7251870936081463,
+    "down_touch_ece": 0.23259807080404277,
+    "side_close_in": 0.3365231259968102,
+    "side_all8_in": 0.09225861857440805,
+    "side_edge_touch": 0.979757085020243,
+    "side_width_pct": 5.876530530096799
+   },
+   "after": {
+    "n": 8151,
+    "down_floor_breach": 0.04686541528646792,
+    "down_excess_cond_pct": 1.8799379171132966,
+    "down_breach_on_down_days": 0.09057971014492754,
+    "down_floor_depth_pct": 5.027747905178321,
+    "down_touch_printed": 0.6889813433058963,
+    "down_touch_actual": 0.7255551466077782,
+    "down_touch_ece": 0.03657380330188182,
+    "side_close_in": 0.6397987976935345,
+    "side_all8_in": 0.4774874248558459,
+    "side_edge_touch": 0.6764814133235186,
+    "side_width_pct": 12.353272813668037
+   }
+  },
+  "지지 이탈(20봉 저가 하향 이탈)": {
+   "before": {
+    "n": 1328,
+    "down_floor_breach": 0.23343373493975902,
+    "down_excess_cond_pct": 2.321329402842948,
+    "down_breach_on_down_days": 0.4112,
+    "down_floor_depth_pct": 4.060178040479653,
+    "down_touch_printed": 0.9673965134373618,
+    "down_touch_actual": 0.7673192771084337,
+    "down_touch_ece": 0.2000772363289283,
+    "side_close_in": 0.3697289156626506,
+    "side_all8_in": 0.08960843373493976,
+    "side_edge_touch": 0.9894578313253012,
+    "side_width_pct": 7.165037855182835
+   },
+   "after": {
+    "n": 1328,
+    "down_floor_breach": 0.03237951807228916,
+    "down_excess_cond_pct": 2.7524423782166756,
+    "down_breach_on_down_days": 0.0656,
+    "down_floor_depth_pct": 6.983420927121433,
+    "down_touch_printed": 0.7356493180182934,
+    "down_touch_actual": 0.7628012048192772,
+    "down_touch_ece": 0.02715188680098364,
+    "side_close_in": 0.670933734939759,
+    "side_all8_in": 0.48569277108433734,
+    "side_edge_touch": 0.6822289156626506,
+    "side_width_pct": 15.061891858132615
+   }
+  },
+  "갭하락(시가 ≤ −1.5σ)": {
+   "before": {
+    "n": 147,
+    "down_floor_breach": 0.17006802721088435,
+    "down_excess_cond_pct": 2.9540503449218436,
+    "down_breach_on_down_days": 0.27631578947368424,
+    "down_floor_depth_pct": 5.178000099860553,
+    "down_touch_printed": 0.9329698073693157,
+    "down_touch_actual": 0.673469387755102,
+    "down_touch_ece": 0.2595004196142133,
+    "side_close_in": 0.38095238095238093,
+    "side_all8_in": 0.09523809523809523,
+    "side_edge_touch": 0.9727891156462585,
+    "side_width_pct": 5.537715149803844
+   },
+   "after": {
+    "n": 147,
+    "down_floor_breach": 0.06802721088435375,
+    "down_excess_cond_pct": 3.3961965748854483,
+    "down_breach_on_down_days": 0.11842105263157894,
+    "down_floor_depth_pct": 5.5104833538420515,
+    "down_touch_printed": 0.6579977071415831,
+    "down_touch_actual": 0.6802721088435374,
+    "down_touch_ece": 0.03323151069413479,
+    "side_close_in": 0.6190476190476191,
+    "side_all8_in": 0.43537414965986393,
+    "side_edge_touch": 0.6802721088435374,
+    "side_width_pct": 11.641036434602286
+   }
+  },
+  "미국": {
+   "before": {
+    "n": 15782,
+    "down_floor_breach": 0.057914079330883286,
+    "down_excess_cond_pct": 2.97608960416116,
+    "down_breach_on_down_days": 0.10537553378548103,
+    "down_floor_depth_pct": 6.0687296830981925,
+    "down_touch_printed": 0.9568304697495295,
+    "down_touch_actual": 0.7080217969839057,
+    "down_touch_ece": 0.24881928231979616,
+    "side_close_in": 0.3393739703459638,
+    "side_all8_in": 0.08877201875554429,
+    "side_edge_touch": 0.9821949055886453,
+    "side_width_pct": 6.459220190573268
+   },
+   "after": {
+    "n": 15782,
+    "down_floor_breach": 0.048599670510708404,
+    "down_excess_cond_pct": 2.3658338577361815,
+    "down_breach_on_down_days": 0.09407184124591811,
+    "down_floor_depth_pct": 5.451246580611882,
+    "down_touch_printed": 0.6854613472581783,
+    "down_touch_actual": 0.7080217969839057,
+    "down_touch_ece": 0.022560449725727284,
+    "side_close_in": 0.6390191357242428,
+    "side_all8_in": 0.4771892028893676,
+    "side_edge_touch": 0.6819161069572931,
+    "side_width_pct": 13.577218878327551
+   }
+  },
+  "한국": {
+   "before": {
+    "n": 3803,
+    "down_floor_breach": 0.04102024717328425,
+    "down_excess_cond_pct": 1.5968957958433398,
+    "down_breach_on_down_days": 0.08057142857142857,
+    "down_floor_depth_pct": 5.75091349364509,
+    "down_touch_printed": 0.9535825958043002,
+    "down_touch_actual": 0.7049697607152248,
+    "down_touch_ece": 0.24861283508907528,
+    "side_close_in": 0.3639232185117013,
+    "side_all8_in": 0.11385748093610308,
+    "side_edge_touch": 0.9758085721798581,
+    "side_width_pct": 5.456365301916328
+   },
+   "after": {
+    "n": 3803,
+    "down_floor_breach": 0.03628714173021299,
+    "down_excess_cond_pct": 1.5903546558282318,
+    "down_breach_on_down_days": 0.07828571428571429,
+    "down_floor_depth_pct": 4.7424131019907705,
+    "down_touch_printed": 0.6816005872713041,
+    "down_touch_actual": 0.7123323691822245,
+    "down_touch_ece": 0.03073178191092032,
+    "side_close_in": 0.6657901656586905,
+    "side_all8_in": 0.516434393899553,
+    "side_edge_touch": 0.6360767814882987,
+    "side_width_pct": 11.470027901734445
+   }
+  },
+  "저유동성(거래대금 하위 1/3)": {
+   "before": {
+    "n": 6529,
+    "down_floor_breach": 0.07152703323633022,
+    "down_excess_cond_pct": 3.45087119047432,
+    "down_breach_on_down_days": 0.13085818624467438,
+    "down_floor_depth_pct": 8.130236342187267,
+    "down_touch_printed": 0.9570254642131317,
+    "down_touch_actual": 0.7261448920202175,
+    "down_touch_ece": 0.23103642098318522,
+    "side_close_in": 0.362230050543728,
+    "side_all8_in": 0.11150252718639914,
+    "side_edge_touch": 0.9758002756930617,
+    "side_width_pct": 10.224635372757355
+   },
+   "after": {
+    "n": 6529,
+    "down_floor_breach": 0.04365140143973043,
+    "down_excess_cond_pct": 3.3473771623307496,
+    "down_breach_on_down_days": 0.0852099817407182,
+    "down_floor_depth_pct": 8.468804979470171,
+    "down_touch_printed": 0.6875695631577624,
+    "down_touch_actual": 0.7279828457650482,
+    "down_touch_ece": 0.04041328260728581,
+    "side_close_in": 0.6616633481390718,
+    "side_all8_in": 0.5153928626129576,
+    "side_edge_touch": 0.6445091131873181,
+    "side_width_pct": 21.472544519369468
+   }
+  },
+  "고유동성(거래대금 상위 1/3)": {
+   "before": {
+    "n": 6529,
+    "down_floor_breach": 0.042426098943176595,
+    "down_excess_cond_pct": 1.8701805473701003,
+    "down_breach_on_down_days": 0.0798004987531172,
+    "down_floor_depth_pct": 5.219702159178006,
+    "down_touch_printed": 0.9547236220687558,
+    "down_touch_actual": 0.6869352121304947,
+    "down_touch_ece": 0.2677884099382612,
+    "side_close_in": 0.3288405575126359,
+    "side_all8_in": 0.0843927094501455,
+    "side_edge_touch": 0.9854495328534232,
+    "side_width_pct": 4.729296742200134
+   },
+   "after": {
+    "n": 6529,
+    "down_floor_breach": 0.04579568080869965,
+    "down_excess_cond_pct": 1.5328661155338204,
+    "down_breach_on_down_days": 0.09102244389027432,
+    "down_floor_depth_pct": 4.181374932488968,
+    "down_touch_printed": 0.680566133506218,
+    "down_touch_actual": 0.6892326543115331,
+    "down_touch_ece": 0.014497308433206018,
+    "side_close_in": 0.6299586460407413,
+    "side_all8_in": 0.4643896461939041,
+    "side_edge_touch": 0.6941338642977485,
+    "side_width_pct": 9.9316624331074
+   }
+  }
+ },
+ "floor_sensitivity_test": {
+  "0.9": {
+   "breach": 0.1030085603665684,
+   "floor_depth_median_pct": 4.031879686961941,
+   "width_median_pct": 3.3241529553434157,
+   "excess_cond_pct": 2.0527934493575777,
+   "breach_on_down_days": 0.19447322970639033,
+   "breach_on_big_down_days": 0.6164459161147903
+  },
+  "0.95": {
+   "breach": 0.047170816609242355,
+   "floor_depth_median_pct": 5.241728129372804,
+   "width_median_pct": 4.543390059785978,
+   "excess_cond_pct": 2.3973557121838396,
+   "breach_on_down_days": 0.08994818652849741,
+   "breach_on_big_down_days": 0.320364238410596
+  },
+  "0.98": {
+   "breach": 0.01580648598728377,
+   "floor_depth_median_pct": 7.1304802367866085,
+   "width_median_pct": 6.434533971513708,
+   "excess_cond_pct": 3.442286296672788,
+   "breach_on_down_days": 0.030328151986183074,
+   "breach_on_big_down_days": 0.11589403973509933
+  }
+ },
+ "bootstrap_test": {
+  "before": {
+   "floor_breach_rate_ci95": [
+    0.04444643991842295,
+    0.04927911733444043
+   ]
+  },
+  "after": {
+   "floor_breach_rate_ci95": [
+    0.04491167401224088,
+    0.04970898193452635
+   ]
+  }
+ },
+ "walk_forward": {
+  "2019": {
+   "before": {
+    "n": 7744,
+    "down_floor_breach": 0.029054752066115703,
+    "down_excess_cond_pct": 4.306661872088006,
+    "down_breach_on_down_days": 0.05686813186813187,
+    "down_floor_depth_pct": 4.6258499419305545,
+    "down_touch_printed": 0.9572243478590556,
+    "down_touch_actual": 0.6723915289256198,
+    "down_touch_ece": 0.28483281893343587,
+    "side_close_in": 0.3902376033057851,
+    "side_all8_in": 0.13985020661157024,
+    "side_edge_touch": 0.9669421487603306,
+    "side_width_pct": 4.2934679251381045
+   },
+   "after": {
+    "n": 7744,
+    "down_floor_breach": 0.031120867768595042,
+    "down_excess_cond_pct": 3.1581558920580863,
+    "down_breach_on_down_days": 0.06428571428571428,
+    "down_floor_depth_pct": 3.697795695210922,
+    "down_touch_printed": 0.699459702387073,
+    "down_touch_actual": 0.6682592975206612,
+    "down_touch_ece": 0.031200404866411777,
+    "side_close_in": 0.71849173553719,
+    "side_all8_in": 0.6007231404958677,
+    "side_edge_touch": 0.5450671487603306,
+    "side_width_pct": 9.509193626448273
+   }
+  },
+  "2020": {
+   "before": {
+    "n": 8237,
+    "down_floor_breach": 0.0687143377443244,
+    "down_excess_cond_pct": 5.103527447343874,
+    "down_breach_on_down_days": 0.12668840242198418,
+    "down_floor_depth_pct": 7.170429413096957,
+    "down_touch_printed": 0.9550815837752659,
+    "down_touch_actual": 0.6918781109627291,
+    "down_touch_ece": 0.26320347281253664,
+    "side_close_in": 0.4103435716887216,
+    "side_all8_in": 0.1609809396624985,
+    "side_edge_touch": 0.9480393347092388,
+    "side_width_pct": 7.254059962348042
+   },
+   "after": {
+    "n": 8237,
+    "down_floor_breach": 0.08049046983124925,
+    "down_excess_cond_pct": 4.0273620327721735,
+    "down_breach_on_down_days": 0.15067536096879366,
+    "down_floor_depth_pct": 5.916587904180163,
+    "down_touch_printed": 0.6914894067949193,
+    "down_touch_actual": 0.6898142527619279,
+    "down_touch_ece": 0.021129814610734095,
+    "side_close_in": 0.703654243049654,
+    "side_all8_in": 0.5567561005220347,
+    "side_edge_touch": 0.5624620614301323,
+    "side_width_pct": 15.702676637386237
+   }
+  },
+  "2021": {
+   "before": {
+    "n": 8871,
+    "down_floor_breach": 0.04091985120054109,
+    "down_excess_cond_pct": 3.105986846196394,
+    "down_breach_on_down_days": 0.07937649880095923,
+    "down_floor_depth_pct": 5.437999610632144,
+    "down_touch_printed": 0.9593141838869861,
+    "down_touch_actual": 0.6717393754931801,
+    "down_touch_ece": 0.2875748083938061,
+    "side_close_in": 0.3993912749408184,
+    "side_all8_in": 0.1415849396911284,
+    "side_edge_touch": 0.9625746815466125,
+    "side_width_pct": 5.860072266589069
+   },
+   "after": {
+    "n": 8871,
+    "down_floor_breach": 0.03426896629466802,
+    "down_excess_cond_pct": 2.6196480854246516,
+    "down_breach_on_down_days": 0.07194244604316546,
+    "down_floor_depth_pct": 4.918986769539183,
+    "down_touch_printed": 0.6941632373481886,
+    "down_touch_actual": 0.669259384511329,
+    "down_touch_ece": 0.028882097488446758,
+    "side_close_in": 0.7238191861120505,
+    "side_all8_in": 0.5928305715251945,
+    "side_edge_touch": 0.5613797768008116,
+    "side_width_pct": 12.558062994250616
+   }
+  },
+  "2022": {
+   "before": {
+    "n": 9697,
+    "down_floor_breach": 0.06022481179746313,
+    "down_excess_cond_pct": 2.8682870355750616,
+    "down_breach_on_down_days": 0.10623229461756374,
+    "down_floor_depth_pct": 6.412993713000406,
+    "down_touch_printed": 0.9536892214873005,
+    "down_touch_actual": 0.7143446426729917,
+    "down_touch_ece": 0.23934457881430898,
+    "side_close_in": 0.31968650097968443,
+    "side_all8_in": 0.06899040940497062,
+    "side_edge_touch": 0.988140662060431,
+    "side_width_pct": 6.336917414636758
+   },
+   "after": {
+    "n": 9697,
+    "down_floor_breach": 0.04712797772506961,
+    "down_excess_cond_pct": 2.2646276017805373,
+    "down_breach_on_down_days": 0.09125859975718333,
+    "down_floor_depth_pct": 5.588914801364108,
+    "down_touch_printed": 0.6808125828430033,
+    "down_touch_actual": 0.7165102609054347,
+    "down_touch_ece": 0.03586267754680789,
+    "side_close_in": 0.6061668557285759,
+    "side_all8_in": 0.4265236671135403,
+    "side_edge_touch": 0.734144580798185,
+    "side_width_pct": 13.307029917455676
+   }
+  },
+  "2023": {
+   "before": {
+    "n": 9888,
+    "down_floor_breach": 0.0491504854368932,
+    "down_excess_cond_pct": 2.6629259538663077,
+    "down_breach_on_down_days": 0.09538784067085954,
+    "down_floor_depth_pct": 5.521081371392174,
+    "down_touch_printed": 0.9586618835627501,
+    "down_touch_actual": 0.7006472491909385,
+    "down_touch_ece": 0.25803156802714655,
+    "side_close_in": 0.3681229773462783,
+    "side_all8_in": 0.11781957928802589,
+    "side_edge_touch": 0.9739077669902912,
+    "side_width_pct": 5.7965666684393415
+   },
+   "after": {
+    "n": 9888,
+    "down_floor_breach": 0.04480177993527508,
+    "down_excess_cond_pct": 2.2693271306633473,
+    "down_breach_on_down_days": 0.09014675052410902,
+    "down_floor_depth_pct": 4.832255572385311,
+    "down_touch_printed": 0.6932920336736066,
+    "down_touch_actual": 0.7002427184466019,
+    "down_touch_ece": 0.008535219142083985,
+    "side_close_in": 0.6943770226537217,
+    "side_all8_in": 0.559668284789644,
+    "side_edge_touch": 0.5876820388349514,
+    "side_width_pct": 12.561289441167956
+   }
+  },
+  "2024": {
+   "before": {
+    "n": 9955,
+    "down_floor_breach": 0.041988950276243095,
+    "down_excess_cond_pct": 2.7901313567534376,
+    "down_breach_on_down_days": 0.0764270813578608,
+    "down_floor_depth_pct": 5.563473748310239,
+    "down_touch_printed": 0.9556260030197897,
+    "down_touch_actual": 0.7083877448518332,
+    "down_touch_ece": 0.24723825816795636,
+    "side_close_in": 0.34997488699146156,
+    "side_all8_in": 0.10467101958814666,
+    "side_edge_touch": 0.9773982923154194,
+    "side_width_pct": 5.5493371452599
+   },
+   "after": {
+    "n": 9955,
+    "down_floor_breach": 0.04560522350577599,
+    "down_excess_cond_pct": 2.187953468691457,
+    "down_breach_on_down_days": 0.08420254124786648,
+    "down_floor_depth_pct": 4.735042966712946,
+    "down_touch_printed": 0.688608170541733,
+    "down_touch_actual": 0.7088900050226017,
+    "down_touch_ece": 0.020650782713265068,
+    "side_close_in": 0.6593671521848318,
+    "side_all8_in": 0.5122049221496735,
+    "side_edge_touch": 0.6345554997488699,
+    "side_width_pct": 11.980543258802951
+   }
+  },
+  "2025": {
+   "before": {
+    "n": 9846,
+    "down_floor_breach": 0.04011781434084907,
+    "down_excess_cond_pct": 3.0673962926035676,
+    "down_breach_on_down_days": 0.07665647298674821,
+    "down_floor_depth_pct": 6.310392592925044,
+    "down_touch_printed": 0.9550105494551598,
+    "down_touch_actual": 0.682205971968312,
+    "down_touch_ece": 0.2728045774868477,
+    "side_close_in": 0.3659354052407069,
+    "side_all8_in": 0.12167377615275239,
+    "side_edge_touch": 0.9736949014828357,
+    "side_width_pct": 6.205687490834805
+   },
+   "after": {
+    "n": 9846,
+    "down_floor_breach": 0.047328864513508026,
+    "down_excess_cond_pct": 2.581760041985799,
+    "down_breach_on_down_days": 0.09235474006116208,
+    "down_floor_depth_pct": 5.119536603022574,
+    "down_touch_printed": 0.6885397590126652,
+    "down_touch_actual": 0.6821044078813732,
+    "down_touch_ece": 0.020084312824290854,
+    "side_close_in": 0.6848466382287223,
+    "side_all8_in": 0.551696120251879,
+    "side_edge_touch": 0.6012593946780418,
+    "side_width_pct": 13.478440918158618
+   }
+  },
+  "2026": {
+   "before": {
+    "n": 8352,
+    "down_floor_breach": 0.05962643678160919,
+    "down_excess_cond_pct": 2.8936917873926404,
+    "down_breach_on_down_days": 0.10937863625785432,
+    "down_floor_depth_pct": 6.692271202474548,
+    "down_touch_printed": 0.9545633359401005,
+    "down_touch_actual": 0.6855842911877394,
+    "down_touch_ece": 0.26897904475236106,
+    "side_close_in": 0.3480603448275862,
+    "side_all8_in": 0.08836206896551724,
+    "side_edge_touch": 0.9821599616858238,
+    "side_width_pct": 7.163200018649754
+   },
+   "after": {
+    "n": 8352,
+    "down_floor_breach": 0.05268199233716475,
+    "down_excess_cond_pct": 2.414291180117415,
+    "down_breach_on_down_days": 0.10169885966953689,
+    "down_floor_depth_pct": 5.914887302300689,
+    "down_touch_printed": 0.6882988059549932,
+    "down_touch_actual": 0.6870210727969349,
+    "down_touch_ece": 0.011267956741268468,
+    "side_close_in": 0.6544540229885057,
+    "side_all8_in": 0.4849137931034483,
+    "side_edge_touch": 0.6669061302681992,
+    "side_width_pct": 15.548855280901645
+   }
+  }
+ }
+}

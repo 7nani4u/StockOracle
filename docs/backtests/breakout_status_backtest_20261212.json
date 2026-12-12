@@ -1,0 +1,202 @@
+{
+ "as_of": "2026-12-12",
+ "script": "scripts/backtest_breakout_status.py",
+ "stride": 3,
+ "horizon_bars": 10,
+ "samples": {
+  "rows": 280712,
+  "tickers": 348,
+  "by_split": {
+   "dev": 115003,
+   "test": 83640,
+   "valid": 82069
+  }
+ },
+ "note": "겹치는 표본(3봉 간격·10봉 결과)이라 신뢰구간은 (종목·월) 블록 부트스트랩. 생존편향(현재 상장 종목).",
+ "valid": {
+  "all_bars_mean_ret10_pct": 0.3792927780920436,
+  "real_breakout": {
+   "before_all_confirmed_or_pending": {
+    "n": 16580,
+    "hold_rate": 0.490832328106152,
+    "fail_rate": 0.509167671893848,
+    "mean_ret10_pct": 0.3382447274266997,
+    "up_rate": 0.5178528347406514
+   },
+   "after_excluding_conflict": {
+    "n": 16509,
+    "hold_rate": 0.4918529287055545,
+    "fail_rate": 0.5081470712944455,
+    "mean_ret10_pct": 0.3484878928998568,
+    "up_rate": 0.5183233387849052
+   },
+   "conflict_cases_now_held_back": {
+    "n": 71,
+    "hold_rate": 0.2535211267605634,
+    "fail_rate": 0.7464788732394366,
+    "mean_ret10_pct": -2.043507649986696,
+    "up_rate": 0.4084507042253521
+   },
+   "confirmed_after": {
+    "n": 9879,
+    "hold_rate": 0.5805243445692884,
+    "fail_rate": 0.41947565543071164,
+    "mean_ret10_pct": 0.2967189331426702,
+    "up_rate": 0.5168539325842697
+   },
+   "pending_after": {
+    "n": 6630,
+    "hold_rate": 0.3597285067873303,
+    "fail_rate": 0.6402714932126696,
+    "mean_ret10_pct": 0.4256259854249318,
+    "up_rate": 0.5205128205128206
+   },
+   "after_hold_rate_ci95": [
+    0.4808514881865603,
+    0.5044168073520926
+   ]
+  },
+  "fake_breakout": {
+   "already_failed_or_needle": {
+    "n": 17791,
+    "hold_rate": 0.11593697307983022,
+    "fail_rate": 0.8840630269201698,
+    "mean_ret10_pct": 0.32080432787137736,
+    "up_rate": 0.5084031251756506
+   },
+   "active_flagged_caution": {
+    "n": 12853,
+    "hold_rate": 0.4744417645685832,
+    "fail_rate": 0.5255582354314168,
+    "mean_ret10_pct": 0.29392467475861056,
+    "up_rate": 0.5236909670893954
+   },
+   "active_unflagged": {
+    "n": 3656,
+    "hold_rate": 0.5530634573304157,
+    "fail_rate": 0.44693654266958427,
+    "mean_ret10_pct": 0.5403098411409506,
+    "up_rate": 0.49945295404814005
+   }
+  },
+  "breakdown": {
+   "감지(확정)": {
+    "n": 9697,
+    "mean_ret10_pct": 0.4186844717085958,
+    "down_rate": 0.49561720119624625,
+    "fell_3pct_within_10_bars": 0.5358358255130453
+   },
+   "의심(확인 전)": {
+    "n": 6778,
+    "mean_ret10_pct": 0.35868571151862694,
+    "down_rate": 0.4893773974623783,
+    "fell_3pct_within_10_bars": 0.5230156388315137
+   },
+   "미감지": {
+    "n": 65594,
+    "mean_ret10_pct": 0.3755987427265363,
+    "down_rate": 0.4841448913010336,
+    "fell_3pct_within_10_bars": 0.49964935817300365
+   },
+   "전체 봉(기준선)": {
+    "n": 82069,
+    "mean_ret10_pct": 0.3792927780920436,
+    "down_rate": 0.4859325689358954,
+    "fell_3pct_within_10_bars": 0.5058548294727607
+   }
+  }
+ },
+ "test": {
+  "all_bars_mean_ret10_pct": 0.9495260405824817,
+  "real_breakout": {
+   "before_all_confirmed_or_pending": {
+    "n": 16765,
+    "hold_rate": 0.49841932597673727,
+    "fail_rate": 0.5015806740232627,
+    "mean_ret10_pct": 0.9993080345680954,
+    "up_rate": 0.5179838950193856
+   },
+   "after_excluding_conflict": {
+    "n": 16688,
+    "hold_rate": 0.49862176414189835,
+    "fail_rate": 0.5013782358581016,
+    "mean_ret10_pct": 0.999070908474123,
+    "up_rate": 0.5176773729626079
+   },
+   "conflict_cases_now_held_back": {
+    "n": 77,
+    "hold_rate": 0.45454545454545453,
+    "fail_rate": 0.5454545454545454,
+    "mean_ret10_pct": 1.0506997262071762,
+    "up_rate": 0.5844155844155844
+   },
+   "confirmed_after": {
+    "n": 9901,
+    "hold_rate": 0.6072113927886073,
+    "fail_rate": 0.39278860721139275,
+    "mean_ret10_pct": 1.042541539762692,
+    "up_rate": 0.5243914756085244
+   },
+   "pending_after": {
+    "n": 6787,
+    "hold_rate": 0.34020922351554445,
+    "fail_rate": 0.6597907764844555,
+    "mean_ret10_pct": 0.9356551547702591,
+    "up_rate": 0.507882716958892
+   },
+   "after_hold_rate_ci95": [
+    0.48497740851164883,
+    0.5095197350929594
+   ]
+  },
+  "fake_breakout": {
+   "already_failed_or_needle": {
+    "n": 18379,
+    "hold_rate": 0.10626347441279928,
+    "fail_rate": 0.8937365255872007,
+    "mean_ret10_pct": 0.809544169780081,
+    "up_rate": 0.5127047173404429
+   },
+   "active_flagged_caution": {
+    "n": 12683,
+    "hold_rate": 0.4739414964913664,
+    "fail_rate": 0.5260585035086336,
+    "mean_ret10_pct": 0.7402671007726602,
+    "up_rate": 0.5199085389891981
+   },
+   "active_unflagged": {
+    "n": 4005,
+    "hold_rate": 0.5767790262172284,
+    "fail_rate": 0.42322097378277157,
+    "mean_ret10_pct": 1.8186486096171073,
+    "up_rate": 0.5106117353308365
+   }
+  },
+  "breakdown": {
+   "감지(확정)": {
+    "n": 9721,
+    "mean_ret10_pct": 0.9464711984336472,
+    "down_rate": 0.4701162431848575,
+    "fell_3pct_within_10_bars": 0.5096183520213969
+   },
+   "의심(확인 전)": {
+    "n": 6559,
+    "mean_ret10_pct": 1.122929477286515,
+    "down_rate": 0.4590638816892819,
+    "fell_3pct_within_10_bars": 0.4994663820704376
+   },
+   "미감지": {
+    "n": 67360,
+    "mean_ret10_pct": 0.9330822011998668,
+    "down_rate": 0.481146080760095,
+    "fell_3pct_within_10_bars": 0.5067250593824228
+   },
+   "전체 봉(기준선)": {
+    "n": 83640,
+    "mean_ret10_pct": 0.9495260405824817,
+    "down_rate": 0.4781324725011956,
+    "fell_3pct_within_10_bars": 0.5064921090387374
+   }
+  }
+ }
+}
