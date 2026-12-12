@@ -133,17 +133,21 @@ def test_chart_marker_texts_do_not_collide_and_zoom_brings_them_back():
 def test_forecast_tab_holds_the_merged_sections_and_chart_tab_only_the_toggle():
     forecast = HTML.split('<div id="tab-forecast"', 1)[1].split('<!-- 뉴스 탭 -->', 1)[0]
     ids = ["fx-verdict-section", "prediction-overview-section", "prediction-scenarios-section",
-           "fx-scenarios-section", "fx-map-section", "buy-price-section", "fx-entry-section",
-           "risk-grid", "fx-exit-section"]
+           "buy-price-section", "fx-entry-section", "risk-grid"]
     positions = [forecast.index(f'id="{key}"') for key in ids]
     assert positions == sorted(positions)
+    # 삭제한 영역(통합 가격 지도·매도·손절 점검·돌파 매수 점검·시나리오 하단 세 갈래)은 구조 자체에 없다.
+    for removed in ("fx-scenarios-section", "fx-map-section", "fx-map-card", "fx-exit-section"):
+        assert removed not in forecast
+    for title in ("통합 가격 지도", "매도·손절 점검", "돌파 매수 점검"):
+        assert title not in forecast
     chart = HTML.split('<div id="tab-chart"', 1)[1].split('<div id="tab-forecast"', 1)[0]
     assert 'id="ts-overlay-toggle"' in chart and "trade-signal-card" not in HTML
 
 
 def _render(data):
     source = "function renderTradeSignal" + HTML.split("function renderTradeSignal", 1)[1].split(
-        "async function submitTradePosition", 1)[0]
+        "// 차트 도구는 첫 화면을 막지 않도록", 1)[0]
     script = r'''
 const vm = require('vm');
 const elements = {};
@@ -164,41 +168,44 @@ console.log(JSON.stringify(out));
     return json.loads(result.stdout)
 
 
-def test_renderer_fills_every_forecast_section():
+def test_renderer_fills_only_the_verdict_and_the_breakout_block():
     item = block("SELL", "sell")
     response = response_for()
     item["merged"] = fm.merge(response, item)
     out = _render({"trade_signal": item, "company": "<b>x</b>", "symbol": "X"})
     assert "종합 · 조건이 확인될 때까지 대기" in out["fx-verdict-section"]["html"]
     assert "참고만(판단 미반영)" in out["fx-verdict-section"]["html"]
-    assert "▼ 하락" in out["fx-scenarios-section"]["html"]
-    assert "내려갈 때 먼저 닿는 손절 순서" in out["fx-map-section"]["html"] and out["fx-map-card"]["display"] == "block"
-    assert "돌파 매수 점검" in out["fx-entry-section"]["html"]
-    assert 'id="ts-entry-price"' in out["fx-exit-section"]["html"]
+    entry = out["fx-entry-section"]["html"]
+    assert "돌파·이탈 분석" in entry
+    for label in ("돌파 유형", "실제 돌파(Breakout) 감지", "가짜 돌파(Fake Breakout) 감지", "하방 이탈(Breakdown) 감지"):
+        assert entry.count(label) == 1
+    # 삭제한 영역은 어떤 요소로도 그려지지 않는다(같은 분석을 두 곳 이상에 중복 출력하지 않는다).
+    assert set(out) <= {"fx-verdict-section", "fx-entry-section", "ts-overlay-toggle", "ts-overlay-check"}
+    for removed in ("돌파 매수 점검", "매도·손절 점검", "통합 가격 지도", "같은 세 갈래", "보유 단가", "ts-entry-price"):
+        assert not any(removed in part["html"] for part in out.values())
     for part in out.values():
         assert "undefined" not in part["html"] and "NaN" not in part["html"]
 
 
-def test_renderer_with_position_swaps_in_the_holding_plan():
-    base = block()
-    merged = fm.merge(response_for(), base)
-    held = analyze(confirmed_rows(), entry_price="101.5")
-    held["merged"] = merged
-    out = _render({"trade_signal": held, "_tradeSignalBase": base})
-    assert "내 보유 단가" in out["fx-map-section"]["html"] and "손절 검토" in out["fx-map-section"]["html"]
-    assert str(held["guide"]["stop_price"]) in out["fx-map-section"]["html"]
-    assert "보유 단가 기준 계획" in out["fx-exit-section"]["html"] and "해제" in out["fx-exit-section"]["html"]
+def test_breakout_block_shows_the_server_status_without_inventing_one():
+    result = analyze(confirmed_rows())
+    result["merged"] = fm.merge(response_for(), result)
+    items = {x["key"]: x for x in result["breakout_status"]["items"]}
+    assert list(items) == ["type", "breakout", "fake", "breakdown"]
+    html = _render({"trade_signal": result})["fx-entry-section"]["html"]
+    for item in items.values():
+        assert item["label"] in html and item["value"] in html
+    assert items["breakout"]["value"] == "감지(확정)" and items["fake"]["value"] == "미감지"
 
 
 def test_renderer_handles_missing_and_insufficient_blocks():
     empty = _render({})
-    assert all(not part["html"] for part in empty.values()) and empty["fx-map-card"]["display"] == "none"
+    assert all(not part["html"] for part in empty.values())
     short = ts.analyze({"Date": ["2026-12-10"], "Open": [1], "High": [1], "Low": [1], "Close": [1], "Volume": [1]},
                        market="KRX", env={}, today=dt.date(2026, 12, 11))
     short["merged"] = fm.merge(response_for(), short)
     out = _render({"trade_signal": short})
-    assert "INSUFFICIENT DATA" in out["fx-entry-section"]["html"]
-    assert "데이터 부족 또는 판단 불가" in out["fx-exit-section"]["html"]
+    assert "데이터 부족 또는 판단 불가" in out["fx-entry-section"]["html"]
 
 
 def test_stock_route_attaches_the_merged_view(monkeypatch):

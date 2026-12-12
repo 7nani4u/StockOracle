@@ -26436,7 +26436,8 @@ function renderForecast(d, isKrx) {
 }
 
 // 🎯 단기 최적 매수 구간 · 대체 진입 전략(미국) — 데이터: d.short_entry (market_briefing/short_entry.py)
-// 1차 탐색 구간이 1~4거래일 안에 유효하면 서버가 active=false 를 주고 여기서는 아무것도 그리지 않는다.
+// 1차 탐색 구간이 1~4거래일 안에 유효한 종목은 mode='reference'(비교 구간)로 온다. 구간을 못 만든 경우에도
+// 항목은 그대로 두고 값만 '산출 불가'로 적는다.
 function renderShortEntryCard(d, isKrx) {
   const s = d && d.short_entry;
   if (isKrx || !s || !s.active) return '';
@@ -26457,7 +26458,7 @@ function renderShortEntryCard(d, isKrx) {
     _isFiniteNumber(flow.tick_imbalance_pct) ? `최근 ${esc(flow.tick_count)}체결 순매수 비중 ${Number(flow.tick_imbalance_pct) > 0 ? '+' : ''}${num(flow.tick_imbalance_pct, 0)}%` : '',
     _isFiniteNumber(flow.book_ratio) ? `호가 잔량(체결 아님) 매수÷매도 ${num(flow.book_ratio, 2)}배 · ${esc(flow.book_note)}` : '호가 잔량 미확보',
     esc(flow.estimate_trend || ''),
-    flow.measured ? `${esc(flow.source)} · ${esc(flow.as_of || '')}${flow.session && flow.session !== 'regular' ? ' · 정규장 아닌 체결' : ''}${flow.stale ? ' · 지연' : ''}` : '실측 체결이 아닌 추정치',
+    flow.measured ? `${esc(flow.source)} · ${esc(flow.as_of || '')}${flow.session && flow.session !== 'regular' ? ' · 정규장 아닌 체결' : ''}${flow.stale ? ' · 지연' : ''}` : (flow.label ? '실측 체결이 아닌 추정치' : ''),
   ], flow.label && flow.label.indexOf('매수') === 0 ? '#3fb950' : flow.label && flow.label.indexOf('매도') === 0 ? '#f85149' : '');
   const strength = _isFiniteNumber(flow.strength_pct) ? flow.strength_pct : flow.recent_strength_pct;
   const strengthCell = cell('체결강도', _isFiniteNumber(strength) ? `${num(strength, 1)}%` : '산출 불가', [
@@ -26472,35 +26473,32 @@ function renderShortEntryCard(d, isKrx) {
     _isFiniteNumber(vol.avg_dollar_volume) ? `20일 평균 거래대금 $${(Number(vol.avg_dollar_volume) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 1 })}M` : '',
   ]);
 
-  let main = '';
-  if (hasZone) {
-    const days = Array.isArray(s.expected_days) && s.expected_days.length === 2 ? s.expected_days : null;
-    const daysText = !days ? '산출 불가' : days[0] === days[1] ? `${esc(days[0])}거래일` : `${esc(days[0])}~${esc(days[1])}거래일`;
-    const reach = s.reach || {};
-    const rebound = s.rebound || {};
-    const conf = s.confidence || {};
-    const target = s.target || {};
-    main = `<div class="se-price">
-        <div><span class="se-price-label">매수 가격 범위</span><span class="se-price-value" style="color:${tone}">${fmtRange(s.range[0], s.range[1], isKrx).replace('~', '~<wbr>')}</span></div>
-        <div><span class="se-price-label">중심 매수 참고 가격</span><span class="se-price-value">${px(s.center)}</span></div>
-        <div><span class="se-price-label">가격 범위 폭</span><span class="se-price-value">${num(s.width_pct, 2)}%</span><span class="se-price-sub">이 종목 상한 ${num(s.max_width_pct, 2)}%</span></div>
-        <div><span class="se-price-label">현재가</span><span class="se-price-value">${px(s.price)}</span></div>
-      </div>
-      <div class="se-grid">
-        ${cell('예상 기간', daysText, ['닿는 경우의 예상 시점(미국 거래일)'])}
-        ${cell('가격 도달 가능성', esc(reach.grade || '산출 불가'), [esc(reach.history || ''), esc(reach.basis || '')], gradeColor(reach.grade))}
-        ${cell('반등 가능성', esc(rebound.grade || '산출 불가'), [esc(rebound.basis || '')], gradeColor(rebound.grade))}
-        ${cell('예측 신뢰도', esc(conf.grade || '산출 불가'), [esc((conf.reasons || []).slice(0, 3).join(' · '))], gradeColor(conf.grade))}
-        ${flowCell}
-        ${strengthCell}
-        ${volumeCell}
-        ${cell('매수 판단 상태', esc(s.status_label || '—'), [esc(session.label ? `${session.label} · ${session.as_of || ''}` : '')], tone)}
-        ${cell('무효화 가격', px(s.invalidation), [`이 가격 아래면 이 구간은 취소`, _isFiniteNumber(target.price) ? `첫 저항 ${px(target.price)}(${esc(target.basis || '')})${_isFiniteNumber(s.reward_risk) ? ` · 손익비 ${num(s.reward_risk, 1)}:1(비용 ${num(s.cost_pct, 2)}% 반영)` : ''}` : ''], '#f85149')}
-      </div>`;
-  } else {
-    main = `<div class="se-none">${esc(s.summary || '')}</div>
-      ${s.status === 'unavailable' ? '' : `<div class="se-grid">${flowCell}${strengthCell}${volumeCell}</div>`}`;
-  }
+  const none = '산출 불가';
+  const noZoneNote = '가격 구간이 없어 산출하지 않습니다';
+  const days = hasZone && Array.isArray(s.expected_days) && s.expected_days.length === 2 ? s.expected_days : null;
+  const daysText = !days ? none : days[0] === days[1] ? `${esc(days[0])}거래일` : `${esc(days[0])}~${esc(days[1])}거래일`;
+  const reach = s.reach || {};
+  const rebound = s.rebound || {};
+  const conf = s.confidence || {};
+  const target = s.target || {};
+  const main = `${hasZone ? '' : `<div class="se-none">${esc(s.summary || '')}</div>`}
+    <div class="se-price">
+      <div><span class="se-price-label">매수 가격 범위</span><span class="se-price-value" style="color:${hasZone ? tone : '#8b949e'}">${hasZone ? fmtRange(s.range[0], s.range[1], isKrx).replace('~', '~<wbr>') : none}</span></div>
+      <div><span class="se-price-label">중심 매수 참고 가격</span><span class="se-price-value">${hasZone ? px(s.center) : none}</span></div>
+      <div><span class="se-price-label">가격 범위 폭</span><span class="se-price-value">${hasZone ? `${num(s.width_pct, 2)}%` : none}</span>${hasZone ? `<span class="se-price-sub">이 종목 상한 ${num(s.max_width_pct, 2)}%</span>` : ''}</div>
+      <div><span class="se-price-label">현재가</span><span class="se-price-value">${px(s.price)}</span></div>
+    </div>
+    <div class="se-grid">
+      ${cell('예상 기간', daysText, [hasZone ? '닿는 경우의 예상 시점(미국 거래일)' : noZoneNote])}
+      ${cell('가격 도달 가능성', esc(reach.grade || none), [esc(reach.history || ''), esc(reach.basis || '')], gradeColor(reach.grade))}
+      ${cell('반등 가능성', esc(rebound.grade || none), [esc(rebound.basis || '')], gradeColor(rebound.grade))}
+      ${cell('예측 신뢰도', esc(conf.grade || none), [esc((conf.reasons || []).slice(0, 3).join(' · '))], gradeColor(conf.grade))}
+      ${flowCell}
+      ${strengthCell}
+      ${volumeCell}
+      ${cell('매수 판단 상태', esc(s.status_label || '—'), [esc(session.label ? `${session.label} · ${session.as_of || ''}` : '')], tone)}
+      ${cell('무효화 가격', hasZone ? px(s.invalidation) : none, hasZone ? [`이 가격 아래면 이 구간은 취소`, _isFiniteNumber(target.price) ? `첫 저항 ${px(target.price)}(${esc(target.basis || '')})${_isFiniteNumber(s.reward_risk) ? ` · 손익비 ${num(s.reward_risk, 1)}:1(비용 ${num(s.cost_pct, 2)}% 반영)` : ''}` : ''] : [noZoneNote], hasZone ? '#f85149' : '')}
+    </div>`;
 
   const refined = s.refined_from;
   const evidence = hasZone ? [
@@ -26508,7 +26506,7 @@ function renderShortEntryCard(d, isKrx) {
     ...(s.evidence || []),
     refined ? `주변 지지 근거가 ${fmt(refined.low, isKrx)}~${fmt(refined.high, isKrx)}(폭 ${num(refined.width_pct, 2)}%)로 넓어, 그 안의 세부 구간 중 근거와 도달 가능성이 가장 큰 연속 구간을 골랐습니다.` : '',
     (flow.zone || {}).note,
-  ] : (s.no_zone_reasons || []);
+  ] : ((s.no_zone_reasons || []).length ? s.no_zone_reasons : [s.summary]);
   const sources = (s.data_sources || []).map(x => `${esc(x.name)}: ${esc(x.source)} (${esc(x.as_of)}${x.session ? ' · ' + esc(x.session) : ''})`).join(' / ');
   return `<div class="buy-card se-card" id="short-entry-card" data-status="${esc(s.status || '')}" style="padding:12px 14px">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;gap:4px">
@@ -26518,10 +26516,10 @@ function renderShortEntryCard(d, isKrx) {
         <span class="se-status" style="color:${tone};border-color:${tone}66;background:${tone}1a">${esc(s.status_label || '산출 불가')}</span>
       </div>
     </div>
-    ${block('표시 이유', lines(((s.trigger || {}).reasons || []).map(r => r.text)))}
+    ${block('표시 이유', lines(s.reference_note ? [s.reference_note] : ((s.trigger || {}).reasons || []).map(r => r.text)))}
     ${main}
     ${block('대기 사유', lines(s.wait_reasons, '#f0883e'))}
-    ${block(hasZone ? '핵심 판단 근거' : '구간을 만들지 않은 이유', lines(evidence))}
+    ${block('핵심 판단 근거', lines(evidence))}
     ${hasZone ? block('진입 조건', lines(s.conditions)) + block('취소 조건', lines(s.cancel)) + block('조건부 시나리오 대조', lines(s.scenario_check)) : ''}
     ${block('주의', lines(s.cautions, '#d29922'))}
     <div class="se-foot">${sources ? `${sources}<br>` : ''}${(s.data_gaps || []).length ? `미확보·미반영: ${(s.data_gaps || []).map(esc).join(' · ')}<br>` : ''}판단 보조용이며 체결·반등·수익을 보장하지 않습니다.</div>

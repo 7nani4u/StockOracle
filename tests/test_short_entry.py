@@ -65,13 +65,14 @@ def snapshot(price, days=(3, 12), depth=0.05, action="split_buy", **extra):
     return base
 
 
-def run(price=100.0, atr_pct=2.0, config=None, context=None, micro=None, snap=None, **market_args):
+def run(price=100.0, atr_pct=2.0, config=None, context=None, micro=None, snap=None,
+        include_usable_primary=False, **market_args):
     daily, bars = market(price=price, atr_pct=atr_pct, **market_args)
     atr = sed.wilder_atr(daily)
     sigma = blended_daily_sigma(daily["Close"], price, atr, True)["sigma"]
     return se.build_short_entry(price=price, atr=atr, sigma=sigma, daily=daily, bars=bars,
                                 snapshot=snap or snapshot(price), context=context or {}, micro=micro,
-                                config=config)
+                                config=config, include_usable_primary=include_usable_primary)
 
 
 def assert_valid_zone(result, price):
@@ -128,6 +129,24 @@ def test_priority_band_is_the_reference():
 def test_inactive_result_has_no_price_fields():
     result = run(snap=snapshot(100.0, days=(1, 3), depth=0.01))
     assert result["active"] is False and "range" not in result
+
+
+def test_usable_primary_gets_a_labelled_comparison_zone_when_asked():
+    snap = snapshot(100.0, days=(1, 3), depth=0.01)
+    result = run(snap=snap, include_usable_primary=True)
+    assert result["active"] and result["mode"] == "reference" and result["trigger"]["reasons"] == []
+    assert "4거래일 안에 유효" in result["reference_note"] and "예상 1~3거래일" in result["reference_note"]
+    assert_valid_zone(result, 100.0)
+    # 과거 검증은 대체가 필요한 시점만 쟀으므로 그 비율을 비교 구간에 옮겨 붙이지 않는다
+    daily, bars = market()
+    noted = se.build_short_entry(price=100.0, atr=sed.wilder_atr(daily), sigma=0.0127, daily=daily, bars=bars,
+                                 snapshot=snap, include_usable_primary=True,
+                                 rebound_evidence=se.REBOUND_EVIDENCE, reach_evidence=se.REACH_EVIDENCE)
+    assert noted["reach"]["history"] is None and noted["rebound"]["basis"] == se.REFERENCE_UNVERIFIED
+    assert noted["confidence"]["reasons"][0] == "비교 구간은 과거 검증 대상이 아님"
+    # 대체가 필요한 종목은 그대로 '대체'이고 비교 안내를 붙이지 않는다
+    needed = run(include_usable_primary=True)
+    assert needed["mode"] == "alternative" and "reference_note" not in needed
 
 
 # ── 구간 산출 ─────────────────────────────────────────────────────────────
@@ -511,7 +530,18 @@ def test_non_us_and_disabled_get_no_block(monkeypatch):
     assert build(response, daily, FakeYf()) is None
 
 
-def test_inactive_case_makes_no_external_calls():
+def test_usable_primary_still_produces_a_block_for_the_screen(monkeypatch):
+    sed.clear_cache()
+    monkeypatch.setenv("STOCKORACLE_TOSS_MICROSTRUCTURE", "0")
+    response, daily = response_for(days=(1, 3))
+    yf = FakeYf()
+    block = build(response, daily, yf)
+    assert block["active"] and block["mode"] == "reference" and block["status"] in se.STATUS_LABELS
+    assert yf.calls
+
+
+def test_always_show_off_restores_hidden_card_without_external_calls(monkeypatch):
+    monkeypatch.setenv("STOCKORACLE_SHORT_ENTRY_CONFIG", '{"always_show": 0}')
     response, daily = response_for(days=(1, 3))
     yf = FakeYf()
     block = build(response, daily, yf)
@@ -601,11 +631,35 @@ def test_card_sits_between_first_and_second_buy_zones():
     assert 'undefined' not in html and 'NaN' not in html
 
 
-def test_card_without_a_zone_shows_status_but_no_price():
-    block = run(config=se.ShortEntryConfig(min_families=9))
+@pytest.mark.parametrize("status", ["no_zone", "unavailable"])
+def test_card_without_a_zone_keeps_every_field_and_invents_no_price(status):
+    if status == "no_zone":                   # 지지 근거 부족
+        block = run(config=se.ShortEntryConfig(min_families=9), context={"spread_pct": 0.01})
+    else:                                     # 일봉 부족
+        daily, _ = market()
+        block = se.build_short_entry(price=100.0, atr=2.0, sigma=0.02, bars=[], snapshot=snapshot(100.0),
+                                     daily={key: values[-30:] for key, values in daily.items()})
+    assert block["status"] == status and block["range"] is None
     html = render(page_data(block))
     card = html[html.index('id="short-entry-card"'):html.index('📍 2차 매수 구간')]
-    assert '유효 매수 구간 미확인' in card and '중심 매수 참고 가격' not in card and '무효화 가격' not in card
+    assert block["status_label"] in card
+    for label in ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭', '예상 기간', '가격 도달 가능성', '반등 가능성',
+                  '예측 신뢰도', '매수·매도 수급', '체결강도', '거래량 상태', '매수 판단 상태', '무효화 가격',
+                  '핵심 판단 근거'):
+        assert label in card, label
+    for label in ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭'):
+        assert f'{label}</span><span class="se-price-value"' in card
+        assert card.split(label, 1)[1].split('</span></div>', 1)[0].endswith('>산출 불가'), label
+    for label in ('예상 기간', '무효화 가격'):
+        assert f'{label}</div><div class="prediction-status-value">산출 불가</div>' in card, label
+    assert 'undefined' not in card and 'NaN' not in card
+
+
+def test_comparison_card_states_why_it_is_shown():
+    block = run(snap=snapshot(100.0, days=(1, 3), depth=0.01), include_usable_primary=True)
+    html = render(page_data(block))
+    card = html[html.index('id="short-entry-card"'):html.index('📍 2차 매수 구간')]
+    assert '표시 이유' in card and '1차 구간을 먼저 확인' in card and '매수 가격 범위' in card
     assert 'undefined' not in card and 'NaN' not in card
 
 

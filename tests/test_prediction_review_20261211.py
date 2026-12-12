@@ -121,7 +121,7 @@ def test_sell_condition_blocks_the_buy_card_as_well_as_the_final_verdict(monkeyp
     assert not result["buy"]["entry_styles"]["conservative"]["eligible"]
 
 
-def test_all_three_sections_share_server_prices_and_preserve_details():
+def test_server_prices_stay_shared_after_the_map_and_exit_cards_were_removed():
     result = analyze(confirmed_rows())
     from market_briefing.forecast_merge import merge
     result["merged"] = merge(response_for(), result)
@@ -130,11 +130,10 @@ def test_all_three_sections_share_server_prices_and_preserve_details():
     assert rows["stop"]["low"] == guide["stop_price"]
     assert rows["target1"]["low"] == result["sell"]["plan"]["targets"][0]["price"]
     assert rows["entry"]["low"] >= result["buy"]["reference_price"] - result["indicators"]["atr"]
+    # 화면의 가격 지도·매도·손절 점검·돌파 매수 점검은 삭제했지만 서버 계산(guide·price_map)은 그대로 유지된다.
     html = _render({"trade_signal":result})
-    assert "추가 확인 필요" in html["fx-entry-section"]["html"]
-    assert "보유 유지 검토" in html["fx-exit-section"]["html"]
-    assert "<details>" in html["fx-entry-section"]["html"]
-    assert "다른 분석" in html["fx-map-section"]["html"]
+    assert "돌파·이탈 분석" in html["fx-entry-section"]["html"]
+    assert "fx-exit-section" not in html and "fx-map-section" not in html
 
 
 def test_timeout_equity_includes_the_exit_slip_and_both_fees():
