@@ -21302,17 +21302,15 @@ input::placeholder{color:#484f58}
 /* 🎯 단기 최적 매수 구간 · 대체 진입 전략 */
 .buy-card.se-card{background:#0a1f3a;border-color:#15356b;min-width:0}
 .se-status{font-size:11px;font-weight:900;border:1px solid;border-radius:999px;padding:2px 10px;white-space:nowrap}
-.se-price{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
+.se-price{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0}
 .se-price>div{background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:8px 10px;min-width:0}
 .se-price-label{display:block;font-size:10px;color:#8b949e;margin-bottom:3px}
 .se-price-value{font-size:15px;font-weight:800;overflow-wrap:anywhere}
 .se-price-sub{display:block;font-size:9.5px;color:#8b949e;margin-top:2px}
 .se-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
-.se-block{margin-top:9px}
-.se-block-title{font-size:11px;font-weight:800;color:#cdd9e5;margin-bottom:3px}
 .se-none{font-size:12px;color:#cdd9e5;line-height:1.6;margin:8px 0;word-break:keep-all}
-@media(max-width:900px){.se-price{grid-template-columns:repeat(2,minmax(0,1fr))}.se-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:480px){.se-grid{grid-template-columns:1fr}.se-price>div:first-child,.se-price>div:last-child{grid-column:1/-1}}
+@media(max-width:900px){.se-price{grid-template-columns:repeat(2,minmax(0,1fr))}.se-price>div:first-child{grid-column:1/-1}.se-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.se-grid{grid-template-columns:1fr}}
 @media(max-width:900px){.buy-bands-row{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:600px){.buy-bands-row{grid-template-columns:1fr}}
 .buy-band-card{background:#0d1117;border-radius:8px;padding:10px 12px;box-sizing:border-box;min-width:0;overflow:hidden}
@@ -26409,7 +26407,8 @@ function renderForecast(d, isKrx) {
 
 // 🎯 단기 최적 매수 구간 · 대체 진입 전략(미국) — 데이터: d.short_entry (market_briefing/short_entry.py)
 // 서버는 1차 탐색 구간의 예상 기간이 4거래일 이상일 때만 active=true 를 준다. 구간을 못 만든 경우에도
-// 항목은 그대로 두고 값만 '산출 불가'로 적는다. 근거·조건·주의·출처 문구는 화면에 내지 않고 응답에만 남긴다.
+// 항목은 그대로 두고 값만 '산출 불가'로 적는다. 표시 이유·현재가·예상 기간·도달/반등 가능성과
+// 근거·조건·주의·출처 문구는 화면에 내지 않고 응답에만 남긴다.
 function renderShortEntryCard(d, isKrx) {
   const s = d && d.short_entry;
   if (isKrx || !s || !s.active) return '';
@@ -26419,8 +26418,6 @@ function renderShortEntryCard(d, isKrx) {
   const tone = ({ conditional: '#d29922', wait: '#f0883e' })[s.status] || '#8b949e';
   const gradeColor = g => ({ '높음': '#3fb950', '보통': '#d29922', '낮음': '#f0883e' })[g] || '#8b949e';
   const cell = (label, value, details, color) => `<div class="prediction-status-card"><div class="prediction-status-label">${label}</div><div class="prediction-status-value"${color ? ` style="color:${color}"` : ''}>${value}</div>${(details || []).filter(Boolean).map(t => `<div class="prediction-status-detail">${t}</div>`).join('')}</div>`;
-  const lines = items => (items || []).filter(Boolean).map(t => `<div class="buy-band-detail">• ${esc(t)}</div>`).join('');
-  const block = (title, body) => body ? `<div class="se-block"><div class="se-block-title">${title}</div>${body}</div>` : '';
   const flow = s.flow || {};
   const vol = s.volume || {};
   const session = s.session || {};
@@ -26447,10 +26444,6 @@ function renderShortEntryCard(d, isKrx) {
 
   const none = '산출 불가';
   const noZoneNote = '가격 구간이 없어 산출하지 않습니다';
-  const days = hasZone && Array.isArray(s.expected_days) && s.expected_days.length === 2 ? s.expected_days : null;
-  const daysText = !days ? none : days[0] === days[1] ? `${esc(days[0])}거래일` : `${esc(days[0])}~${esc(days[1])}거래일`;
-  const reach = s.reach || {};
-  const rebound = s.rebound || {};
   const conf = s.confidence || {};
   const target = s.target || {};
   const main = `${hasZone ? '' : `<div class="se-none">${esc(s.summary || '')}</div>`}
@@ -26458,13 +26451,9 @@ function renderShortEntryCard(d, isKrx) {
       <div><span class="se-price-label">매수 가격 범위</span><span class="se-price-value" style="color:${hasZone ? tone : '#8b949e'}">${hasZone ? fmtRange(s.range[0], s.range[1], isKrx).replace('~', '~<wbr>') : none}</span></div>
       <div><span class="se-price-label">중심 매수 참고 가격</span><span class="se-price-value">${hasZone ? px(s.center) : none}</span></div>
       <div><span class="se-price-label">가격 범위 폭</span><span class="se-price-value">${hasZone ? `${num(s.width_pct, 2)}%` : none}</span>${hasZone ? `<span class="se-price-sub">이 종목 상한 ${num(s.max_width_pct, 2)}%</span>` : ''}</div>
-      <div><span class="se-price-label">현재가</span><span class="se-price-value">${px(s.price)}</span></div>
     </div>
     <div class="se-grid">
-      ${cell('예상 기간', daysText, [hasZone ? '닿는 경우의 예상 시점(미국 거래일)' : noZoneNote])}
-      ${cell('가격 도달 가능성', esc(reach.grade || none), [esc(reach.history || ''), esc(reach.basis || '')], gradeColor(reach.grade))}
-      ${cell('반등 가능성', esc(rebound.grade || none), [esc(rebound.basis || '')], gradeColor(rebound.grade))}
-      ${cell('예측 신뢰도', esc(conf.grade || none), [esc((conf.reasons || []).slice(0, 3).join(' · '))], gradeColor(conf.grade))}
+      ${cell('예측 신뢰도',esc(conf.grade || none), [esc((conf.reasons || []).slice(0, 3).join(' · '))], gradeColor(conf.grade))}
       ${flowCell}
       ${strengthCell}
       ${volumeCell}
@@ -26480,7 +26469,6 @@ function renderShortEntryCard(d, isKrx) {
         <span class="se-status" style="color:${tone};border-color:${tone}66;background:${tone}1a">${esc(s.status_label || '산출 불가')}</span>
       </div>
     </div>
-    ${block('표시 이유', lines(s.reference_note ? [s.reference_note] : ((s.trigger || {}).reasons || []).map(r => r.text)))}
     ${main}
   </div>`;
 }
