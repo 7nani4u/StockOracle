@@ -21311,7 +21311,6 @@ input::placeholder{color:#484f58}
 .se-block{margin-top:9px}
 .se-block-title{font-size:11px;font-weight:800;color:#cdd9e5;margin-bottom:3px}
 .se-none{font-size:12px;color:#cdd9e5;line-height:1.6;margin:8px 0;word-break:keep-all}
-.se-foot{font-size:9px;color:#6e7681;line-height:1.6;margin-top:9px;padding-top:7px;border-top:1px solid #21262d;overflow-wrap:anywhere}
 @media(max-width:900px){.se-price{grid-template-columns:repeat(2,minmax(0,1fr))}.se-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.se-grid{grid-template-columns:1fr}.se-price>div:first-child,.se-price>div:last-child{grid-column:1/-1}}
 @media(max-width:900px){.buy-bands-row{grid-template-columns:repeat(2,1fr)}}
@@ -26108,22 +26107,21 @@ function renderForecast(d, isKrx) {
         const evidenceHtml = `<div class="buy-band-detail">• 가격 근거(${_escPrediction(b.evidence_label || '확인 필요')}): ${_escPrediction(b.evidence_note || b.structure_note || b.tech_note || '차트 구조 확인 필요')}</div>
               ${nearestRef ? `<div class="buy-band-detail">• ${nearestRef}</div>` : ''}
               ${reachRangeText ? `<div class="buy-band-detail">• 단계별 도달 확률 ${reachRangeText} (30거래일 안에 한 번이라도 닿을 확률 · 무추세 변동성 모델 · 깊은 단계일수록 낮음)</div>` : ''}`;
-        const detailHtml = isProvisional
-          ? `<div class="buy-band-detail">신규상장 관찰: 가격과 종가·거래량 흐름을 확인하는 범위이며, 실제 주문·진입 판단에는 사용하지 마세요.</div>
+        // 1차 탐색 구간은 가격 표만 보여준다(설명·근거 문구는 응답에만 남긴다). 신규상장 관찰 경고는 남긴다.
+        const provisionalNote = isProvisional
+          ? `<div class="buy-band-detail">신규상장 관찰: 가격과 종가·거래량 흐름을 확인하는 범위이며, 실제 주문·진입 판단에는 사용하지 마세요.</div>` : '';
+        const detailHtml = !isRec
+          ? provisionalNote
+          : isProvisional
+          ? `${provisionalNote}
               ${rangeOrderDetail}
               ${evidenceHtml}
               <div class="buy-band-detail">• ${b.strategy_desc || ''}</div>`
-          : isRec
-          ? `<div class="buy-band-detail">매수 가격 범위=주문을 나눠 넣는 구간 / 하락률=현재가보다 얼마나 아래인지 / 도달 확률·예상 기간=과거 변동성 기준 참고치</div>
+          : `<div class="buy-band-detail">매수 가격 범위=주문을 나눠 넣는 구간 / 하락률=현재가보다 얼마나 아래인지 / 도달 확률·예상 기간=과거 변동성 기준 참고치</div>
              ${rangeOrderDetail}
              ${evidenceHtml}
              <div class="buy-band-detail">• ${b.strategy_desc || ''}</div>
-              <div class="buy-band-detail">• ${b.hold_note || '버티는 힘이 다시 확인되면 본 진입'}</div>`
-          : `<div class="buy-band-detail">소액 탐색: 본 진입보다 적게 들어가 반등 여부를 가볍게 확인하는 단계입니다.</div>
-              ${rangeOrderDetail}
-              ${evidenceHtml}
-              <div class="buy-band-detail">• ${b.strategy_desc || ''}</div>
-              <div class="buy-band-detail">• ${b.atr_basis || '관측 지지·반등 가격 기준'}</div>`;
+              <div class="buy-band-detail">• ${b.hold_note || '버티는 힘이 다시 확인되면 본 진입'}</div>`;
         return `<div class="buy-band-card" style="${dimStyle}border:1px solid ${isPriority ? bc+'55' : '#21262d'}">
           <div class="buy-band-head">
             <div class="buy-band-title" style="color:${bc}">${b.strategy_label || `밴드 ${b.band}`}${priTag}</div>
@@ -26436,8 +26434,8 @@ function renderForecast(d, isKrx) {
 }
 
 // 🎯 단기 최적 매수 구간 · 대체 진입 전략(미국) — 데이터: d.short_entry (market_briefing/short_entry.py)
-// 1차 탐색 구간이 1~4거래일 안에 유효한 종목은 mode='reference'(비교 구간)로 온다. 구간을 못 만든 경우에도
-// 항목은 그대로 두고 값만 '산출 불가'로 적는다.
+// 서버는 1차 탐색 구간의 예상 기간이 4거래일 이상일 때만 active=true 를 준다. 구간을 못 만든 경우에도
+// 항목은 그대로 두고 값만 '산출 불가'로 적는다. 근거·조건·주의·출처 문구는 화면에 내지 않고 응답에만 남긴다.
 function renderShortEntryCard(d, isKrx) {
   const s = d && d.short_entry;
   if (isKrx || !s || !s.active) return '';
@@ -26447,7 +26445,7 @@ function renderShortEntryCard(d, isKrx) {
   const tone = ({ conditional: '#d29922', wait: '#f0883e' })[s.status] || '#8b949e';
   const gradeColor = g => ({ '높음': '#3fb950', '보통': '#d29922', '낮음': '#f0883e' })[g] || '#8b949e';
   const cell = (label, value, details, color) => `<div class="prediction-status-card"><div class="prediction-status-label">${label}</div><div class="prediction-status-value"${color ? ` style="color:${color}"` : ''}>${value}</div>${(details || []).filter(Boolean).map(t => `<div class="prediction-status-detail">${t}</div>`).join('')}</div>`;
-  const lines = (items, color) => (items || []).filter(Boolean).map(t => `<div class="buy-band-detail"${color ? ` style="color:${color}"` : ''}>• ${esc(t)}</div>`).join('');
+  const lines = items => (items || []).filter(Boolean).map(t => `<div class="buy-band-detail">• ${esc(t)}</div>`).join('');
   const block = (title, body) => body ? `<div class="se-block"><div class="se-block-title">${title}</div>${body}</div>` : '';
   const flow = s.flow || {};
   const vol = s.volume || {};
@@ -26500,14 +26498,6 @@ function renderShortEntryCard(d, isKrx) {
       ${cell('무효화 가격', hasZone ? px(s.invalidation) : none, hasZone ? [`이 가격 아래면 이 구간은 취소`, _isFiniteNumber(target.price) ? `첫 저항 ${px(target.price)}(${esc(target.basis || '')})${_isFiniteNumber(s.reward_risk) ? ` · 손익비 ${num(s.reward_risk, 1)}:1(비용 ${num(s.cost_pct, 2)}% 반영)` : ''}` : ''] : [noZoneNote], hasZone ? '#f85149' : '')}
     </div>`;
 
-  const refined = s.refined_from;
-  const evidence = hasZone ? [
-    s.summary,
-    ...(s.evidence || []),
-    refined ? `주변 지지 근거가 ${fmt(refined.low, isKrx)}~${fmt(refined.high, isKrx)}(폭 ${num(refined.width_pct, 2)}%)로 넓어, 그 안의 세부 구간 중 근거와 도달 가능성이 가장 큰 연속 구간을 골랐습니다.` : '',
-    (flow.zone || {}).note,
-  ] : ((s.no_zone_reasons || []).length ? s.no_zone_reasons : [s.summary]);
-  const sources = (s.data_sources || []).map(x => `${esc(x.name)}: ${esc(x.source)} (${esc(x.as_of)}${x.session ? ' · ' + esc(x.session) : ''})`).join(' / ');
   return `<div class="buy-card se-card" id="short-entry-card" data-status="${esc(s.status || '')}" style="padding:12px 14px">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;gap:4px">
       <div class="buy-label" style="margin-bottom:0;font-size:13px">🎯 단기 최적 매수 구간 · 대체 진입 전략</div>
@@ -26518,11 +26508,6 @@ function renderShortEntryCard(d, isKrx) {
     </div>
     ${block('표시 이유', lines(s.reference_note ? [s.reference_note] : ((s.trigger || {}).reasons || []).map(r => r.text)))}
     ${main}
-    ${block('대기 사유', lines(s.wait_reasons, '#f0883e'))}
-    ${block('핵심 판단 근거', lines(evidence))}
-    ${hasZone ? block('진입 조건', lines(s.conditions)) + block('취소 조건', lines(s.cancel)) + block('조건부 시나리오 대조', lines(s.scenario_check)) : ''}
-    ${block('주의', lines(s.cautions, '#d29922'))}
-    <div class="se-foot">${sources ? `${sources}<br>` : ''}${(s.data_gaps || []).length ? `미확보·미반영: ${(s.data_gaps || []).map(esc).join(' · ')}<br>` : ''}판단 보조용이며 체결·반등·수익을 보장하지 않습니다.</div>
   </div>`;
 }
 

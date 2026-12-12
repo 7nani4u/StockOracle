@@ -421,7 +421,7 @@ def build_for_response(response: Dict[str, Any], daily: Dict[str, Any], *, yf_mo
                        now: Optional[_dt.datetime] = None, config: Any = None) -> Optional[Dict[str, Any]]:
     """미국 종목 응답에 붙일 ``short_entry`` 블록. 대상이 아니면 None.
 
-    1차 탐색 구간이 단기에 유효한 종목은 ``always_show`` 가 0 일 때만 외부 조회 없이 숨긴다.
+    1차 탐색 구간의 예상 기간이 표시 조건(``should_display``)에 못 미치면 외부 조회를 하지 않는다.
     """
     if str(response.get("market") or "").upper() != "US" or not se.enabled():
         return None
@@ -443,8 +443,7 @@ def build_for_response(response: Dict[str, Any], daily: Dict[str, Any], *, yf_mo
             sigma = None
     snapshot = se.snapshot_from_response(response)
     trigger = se.evaluate_trigger(snapshot["buy_price"], price or 0.0, sigma, config)
-    show_usable = bool(config.always_show)
-    if not trigger["active"] and not show_usable:
+    if not se.should_display(trigger, config):
         return {"version": se.VERSION, "title": se.TITLE, "market": "US", "active": False, "trigger": trigger}
 
     local_now = us_now(now)
@@ -509,7 +508,7 @@ def build_for_response(response: Dict[str, Any], daily: Dict[str, Any], *, yf_mo
     result = se.build_short_entry(
         price=price, atr=atr, sigma=sigma, daily=series, bars=bars, snapshot=snapshot, context=context,
         micro=micro, rebound_evidence=se.REBOUND_EVIDENCE, reach_evidence=se.REACH_EVIDENCE, config=config,
-        include_usable_primary=show_usable)
+        include_usable_primary=True)
     result["session"] = {"key": session, "label": SESSION_LABELS.get(session, session),
                          "as_of": local_now.strftime("%Y-%m-%d %H:%M ET")}
     result["data_sources"] = [

@@ -1,7 +1,7 @@
 """🎯 단기 최적 매수 구간 · 대체 진입 전략 (미국 주식) — 순수 계산 모듈.
 
-「⚡ 1차 탐색 구간」의 예상 기간이 4거래일을 넘거나 단기 진입 가격·시점을 못 정하면 '대체' 구간이 된다.
-1차 구간이 4거래일 안에 유효해도 서비스는 카드를 숨기지 않고 '비교' 구간으로 보여준다(``always_show``).
+서비스는 「⚡ 1차 탐색 구간」 기준 단계의 예상 기간이 ``show_min_days``(4)거래일 이상일 때만 카드를 낸다.
+4거래일을 넘으면 '대체' 구간, 딱 4거래일까지면 '비교' 구간이다.
 네트워크 호출이 없다. 데이터 수집은 ``short_entry_data``, 연결·화면은 ``api/index.py``,
 과거 검증은 ``scripts/backtest_short_entry.py`` (결과: ``docs/short_entry_zone_20261211.md``).
 
@@ -45,7 +45,7 @@ class ShortEntryConfig:
     # ── 활성화 조건 ────────────────────────────────────────────────────
     horizon_sessions: int = 4            # 목표 기간(미국 거래일)
     low_reach_pct: float = 35.0          # 1차 기준 단계의 4거래일 도달 확률이 이보다 낮으면 '단기 도달 가능성 낮음'
-    always_show: int = 1                 # 1 이면 1차 구간이 단기에 유효해도 카드를 낸다(비교용). 0 = 예전처럼 숨김
+    show_min_days: int = 4               # 1차 기준 단계의 예상 기간 상한이 이 거래일 이상일 때만 카드를 낸다
     # ── 후보 생성 ──────────────────────────────────────────────────────
     swing_wing: int = 3                  # 스윙 고저점 판정 좌우 봉 수
     swing_lookback: int = 60             # 일봉
@@ -298,6 +298,12 @@ def evaluate_trigger(buy_price: Optional[Dict[str, Any]], price: float, sigma: O
             "reach_pct": reach,
         },
     }
+
+
+def should_display(trigger: Dict[str, Any], config: ShortEntryConfig) -> bool:
+    """화면 표시 조건 — 1차 기준 단계의 예상 기간 상한이 ``show_min_days`` 이상. 기간이 없으면 표시하지 않는다."""
+    days_max = (trigger.get("reference") or {}).get("days_max")
+    return days_max is not None and days_max >= config.show_min_days
 
 
 # ── 가격 구조 ──────────────────────────────────────────────────────────
@@ -948,7 +954,8 @@ def build_short_entry(*, price: float, atr: float, sigma: Optional[float], daily
 
     ``daily`` 는 완료된 일봉, ``bars`` 는 완료된 1시간봉({d,o,h,l,c,v}), ``snapshot`` 은 기존 분석 결과 일부다.
     ``include_usable_primary`` 를 켜면 1차 구간이 단기에 유효한 종목도 ``mode='reference'`` 로 산출한다.
-    과거 검증(scripts/backtest_short_entry.py)은 끈 채로 '대체가 필요한 시점'만 센다.
+    화면에 낼지는 서비스가 ``should_display`` 로 정한다. 과거 검증(scripts/backtest_short_entry.py)은 이 인자를
+    끈 채로 '대체가 필요한 시점'만 센다.
     """
     config = config or ShortEntryConfig()
     context = context or {}
@@ -1130,7 +1137,8 @@ def config_dict(config: ShortEntryConfig) -> Dict[str, Any]:
     return asdict(config)
 
 
-__all__ = ["ShortEntryConfig", "load_config", "enabled", "snapshot_from_response", "evaluate_trigger", "collect_levels",
+__all__ = ["ShortEntryConfig", "load_config", "enabled", "snapshot_from_response", "evaluate_trigger", "should_display",
+           "collect_levels",
            "volume_profile", "profile_density", "anchored_vwap", "search_zone", "width_limit",
            "flow_summary", "volume_summary", "estimate_pressure", "build_short_entry", "scenario_floor",
            "round_to_tick", "tick_size", "clean_daily", "clean_bars", "TITLE", "VERSION"]
