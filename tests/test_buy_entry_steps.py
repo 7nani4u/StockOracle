@@ -348,7 +348,7 @@ def test_forecast_band_ui_uses_aligned_five_column_stage_rows():
     assert "s.price_range" in HTML
     assert "분석 데이터 부족" in HTML
     assert "기간 산정 불가" in HTML
-    assert "b.range_order_basis" in HTML
+    assert "b.range_order_basis" not in HTML        # 2026-12-12: 밴드 설명·근거 문구는 화면에 내지 않는다(응답에는 유지)
     assert "TP1" not in HTML.split("const renderBandCard", 1)[1].split(
         "const recBandsHtml", 1
     )[0]
@@ -519,8 +519,8 @@ def test_entry_sections_keep_titles_and_withhold_unsubstantiated_box_prices():
     assert "recBandsInner" in HTML and "aggBandsInner" in HTML
     assert "참고 범위 확인 중" in HTML
     assert "else if (d.box_range && !d.box_range.legacy_buy_display && !bp.box_stage_display)" in HTML
-    # 근거 등급과 추정 확률 표기
+    # 근거 등급 배지와 단계별 확률 설명은 남고, 밴드 아래 근거 문장은 화면에 내지 않는다(2026-12-12 사용자 요청)
     assert "b.evidence_label" in HTML
-    assert "b.nearest_reference" in HTML
-    assert "b.reach_probability_range_pct" in HTML
+    assert "b.nearest_reference" not in HTML
+    assert "b.reach_probability_range_pct" not in HTML
     assert "probability_note" in HTML

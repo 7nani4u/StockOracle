@@ -643,20 +643,24 @@ def test_card_sits_between_first_and_second_buy_zones():
     assert 'undefined' not in html and 'NaN' not in html
 
 
-def test_first_buy_zone_shows_prices_without_explanation_text():
+@pytest.mark.parametrize("provisional", [False, True])
+def test_buy_zones_show_prices_without_explanation_text(provisional):
     band = {"band": "A", "range": [94.0, 95.0], "steps": [], "allocation_pct": 10,
             "range_order_basis": "설명-범위", "evidence_label": "차트 구조 근거", "evidence_note": "설명-근거",
             "reach_probability_range_pct": [75, 99], "strategy_desc": "설명-전략", "atr_basis": "설명-ATR",
             "hold_note": "설명-유지"}
     data = page_data(None)
     data["buy_price"].update(aggressive_bands=[band], recommended_bands=[band])
+    data["risk_scenarios"] = {"provisional": True} if provisional else None
     html = render(data)
     first, second = html.split('📍 2차 매수 구간 · 본 진입')
-    assert '⚡ 1차 탐색 구간 · 소액 테스트' in first and '$94.00~$95.00' in first and '예상 기간' in first
-    for removed in ('소액 탐색:', '설명-범위', '• 가격 근거(', '설명-근거', '단계별 도달 확률', '설명-전략', '설명-ATR'):
-        assert removed not in first, removed
-    for kept in ('설명-범위', '설명-근거', '단계별 도달 확률', '설명-전략', '설명-유지'):
-        assert kept in second, kept
+    assert '⚡ 1차 탐색 구간 · 소액 테스트' in first
+    for zone in (first, second):
+        assert '$94.00~$95.00' in zone and '예상 기간' in zone and '차트 구조 근거' in zone   # 가격 표와 근거 배지
+        assert ('신규상장 관찰:' in zone) is provisional                                     # 관찰 경고는 남긴다
+    for removed in ('소액 탐색:', '매수 가격 범위=', '설명-범위', '• 가격 근거(', '설명-근거', '단계별 도달 확률',
+                    '설명-전략', '설명-ATR', '설명-유지'):
+        assert removed not in html, removed
 
 
 @pytest.mark.parametrize("status", ["no_zone", "unavailable"])

@@ -173,9 +173,12 @@ def test_completed_dynamic_rsi_renders_entry_price_and_clears_it_when_waiting():
                     "conditions_met": 3,
                     "conditions_total": 3,
                     "conditions": [
-                        {"label": "동적 과매도 구간 접촉", "met": True},
-                        {"label": "확정 상승 다이버전스", "met": True},
-                        {"label": "RSI 50 상향 회복", "met": True},
+                        {"label": "동적 과매도 구간 접촉", "met": True,
+                         "detail": "3봉 전 · RSI가 동적 하단 이하", "date": "2026-10-02"},
+                        {"label": "확정 상승 다이버전스", "met": True,
+                         "detail": "가격 저점·RSI 저점의 확정 다이버전스 없음"},
+                        {"label": "RSI 50 상향 회복", "met": True,
+                         "detail": "매수 신호 1봉 전 확정", "date": "2026-10-06"},
                     ],
                     "entry_plan": {
                         "status": "ready",
@@ -226,3 +229,7 @@ console.log(JSON.stringify({ready, waiting: elements['prediction-overview-sectio
     assert "dynamic-rsi-buy-plan" in rendered["ready"]
     assert "3단계 완료 · 1차 매수 기준가" not in rendered["waiting"]
     assert "$96.00" not in rendered["waiting"]
+    # 조건 설명은 가운뎃점에서 잘리거나 두 번 찍히지 않는다
+    for detail in ("3봉 전 · RSI가 동적 하단 이하", "가격 저점·RSI 저점의 확정 다이버전스 없음", "매수 신호 1봉 전 확정"):
+        assert rendered["ready"].count(detail) == 1, detail
+    assert "2026-10-06" in rendered["ready"]
