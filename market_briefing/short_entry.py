@@ -1,6 +1,7 @@
 """🎯 단기 최적 매수 구간 · 대체 진입 전략 (미국 주식) — 순수 계산 모듈.
 
-「⚡ 1차 탐색 구간」의 예상 기간이 4거래일을 넘거나 단기 진입 가격·시점을 못 정할 때만 켜진다.
+「⚡ 1차 탐색 구간」의 예상 기간이 4거래일을 넘거나 단기 진입 가격·시점을 못 정하면 '대체' 구간이 된다.
+1차 구간이 4거래일 안에 유효해도 서비스는 카드를 숨기지 않고 '비교' 구간으로 보여준다(``always_show``).
 네트워크 호출이 없다. 데이터 수집은 ``short_entry_data``, 연결·화면은 ``api/index.py``,
 과거 검증은 ``scripts/backtest_short_entry.py`` (결과: ``docs/short_entry_zone_20261211.md``).
 
@@ -44,6 +45,7 @@ class ShortEntryConfig:
     # ── 활성화 조건 ────────────────────────────────────────────────────
     horizon_sessions: int = 4            # 목표 기간(미국 거래일)
     low_reach_pct: float = 35.0          # 1차 기준 단계의 4거래일 도달 확률이 이보다 낮으면 '단기 도달 가능성 낮음'
+    always_show: int = 1                 # 1 이면 1차 구간이 단기에 유효해도 카드를 낸다(비교용). 0 = 예전처럼 숨김
     # ── 후보 생성 ──────────────────────────────────────────────────────
     swing_wing: int = 3                  # 스윙 고저점 판정 좌우 봉 수
     swing_lookback: int = 60             # 일봉
@@ -108,6 +110,8 @@ REACH_EVIDENCE: Optional[Dict[str, Any]] = {"grades": {
     "높음": "과거 검증에서 이 등급은 4거래일 안에 약 77% 닿았습니다",
     "보통": "과거 검증에서 이 등급은 4거래일 안에 약 45% 닿았습니다",
     "낮음": "과거 검증에서 이 등급은 4거래일 안에 약 23% 닿았습니다"}}
+REFERENCE_UNVERIFIED = ("과거 검증은 1차 구간을 4거래일 안에 쓰기 어려운 경우만 대상이었습니다. "
+                        "이 비교 구간의 도달·반등 비율은 검증하지 않았습니다.")
 
 
 def load_config(env: Optional[Dict[str, str]] = None) -> ShortEntryConfig:
@@ -921,15 +925,30 @@ def _price_text(value: float) -> str:
     return f"${value:,.4f}" if value < 1 else f"${value:,.2f}"
 
 
+def _reference_note(reference: Dict[str, Any], horizon: int) -> str:
+    """1차 구간이 단기에 유효할 때의 '표시 이유' — 이 카드가 1차를 대신하는 것이 아님을 밝힌다."""
+    detail = []
+    if reference.get("range"):
+        detail.append("~".join(_price_text(v) for v in reference["range"]))
+    if reference.get("days_min") is not None and reference.get("days_max") is not None:
+        detail.append(f"예상 {reference['days_min']}~{reference['days_max']}거래일")
+    label = f"1차 탐색 구간({' · '.join(detail)})" if detail else "1차 탐색 구간"
+    return (f"{label}이 {horizon}거래일 안에 유효합니다. 1차 구간을 먼저 확인하고, "
+            "아래 가격은 지지 근거로 따로 계산한 비교 구간입니다.")
+
+
 def build_short_entry(*, price: float, atr: float, sigma: Optional[float], daily: Dict[str, Any],
                       bars: Iterable[Dict[str, Any]] | None, snapshot: Dict[str, Any],
                       context: Optional[Dict[str, Any]] = None, micro: Optional[Dict[str, Any]] = None,
                       rebound_evidence: Optional[Dict[str, Any]] = None,
                       reach_evidence: Optional[Dict[str, Any]] = None,
-                      config: Optional[ShortEntryConfig] = None) -> Dict[str, Any]:
+                      config: Optional[ShortEntryConfig] = None,
+                      include_usable_primary: bool = False) -> Dict[str, Any]:
     """단기 대체 진입 판단. ``active`` 가 False 면 화면에 아무것도 그리지 않는다.
 
     ``daily`` 는 완료된 일봉, ``bars`` 는 완료된 1시간봉({d,o,h,l,c,v}), ``snapshot`` 은 기존 분석 결과 일부다.
+    ``include_usable_primary`` 를 켜면 1차 구간이 단기에 유효한 종목도 ``mode='reference'`` 로 산출한다.
+    과거 검증(scripts/backtest_short_entry.py)은 끈 채로 '대체가 필요한 시점'만 센다.
     """
     config = config or ShortEntryConfig()
     context = context or {}
@@ -938,10 +957,13 @@ def build_short_entry(*, price: float, atr: float, sigma: Optional[float], daily
                             "active": False, "market": "US"}
     trigger = evaluate_trigger(snapshot.get("buy_price"), price_value or 0.0, sigma_value, config)
     base["trigger"] = trigger
-    if not trigger["active"]:
+    if not trigger["active"] and not include_usable_primary:
         base["reason"] = "1차 탐색 구간이 목표 기간 안에서 유효해 대체 구간을 만들지 않습니다."
         return base
     base["active"] = True
+    base["mode"] = "alternative" if trigger["active"] else "reference"
+    if not trigger["active"]:
+        base["reference_note"] = _reference_note(trigger["reference"], config.horizon_sessions)
 
     series = clean_daily(daily)
     intraday = clean_bars(bars)
@@ -1052,9 +1074,14 @@ def build_short_entry(*, price: float, atr: float, sigma: Optional[float], daily
         summary += (f" 현재 체결은 {flow['label']}입니다." if regular
                     else f" 최근 체결은 {flow['label']}이지만 정규장 수급이 아닙니다.")
 
-    rebound = rebound_assessment(rebound_evidence)
+    # 과거 검증 수치는 '대체가 필요한 시점'만으로 잰 값이라 비교 구간(1차가 유효한 종목)에는 붙이지 않는다.
+    reference_only = base["mode"] == "reference"
+    rebound = rebound_assessment({"basis": REFERENCE_UNVERIFIED} if reference_only else rebound_evidence)
+    if reference_only:
+        reach_evidence = None
     reach_grade = _grade_reach(reach, config)
-    confidence_reasons = ["과거 검증에서 구간 선택의 반등 우위가 확인되지 않음"]
+    confidence_reasons = ["비교 구간은 과거 검증 대상이 아님" if reference_only
+                          else "과거 검증에서 구간 선택의 반등 우위가 확인되지 않음"]
     if len(window["families"]) < 3:
         confidence_reasons.append("겹치는 지지 근거가 3종 미만")
     if window["density"] is None or window["density"] < 1.0:
