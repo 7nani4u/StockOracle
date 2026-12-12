@@ -530,22 +530,31 @@ def test_non_us_and_disabled_get_no_block(monkeypatch):
     assert build(response, daily, FakeYf()) is None
 
 
-def test_usable_primary_still_produces_a_block_for_the_screen(monkeypatch):
+@pytest.mark.parametrize("days, mode", [((1, 4), "reference"), ((1, 5), "alternative"), ((3, 12), "alternative")])
+def test_card_is_built_when_the_first_step_period_reaches_four_sessions(monkeypatch, days, mode):
     sed.clear_cache()
     monkeypatch.setenv("STOCKORACLE_TOSS_MICROSTRUCTURE", "0")
-    response, daily = response_for(days=(1, 3))
+    response, daily = response_for(days=days)
     yf = FakeYf()
     block = build(response, daily, yf)
-    assert block["active"] and block["mode"] == "reference" and block["status"] in se.STATUS_LABELS
+    assert block["active"] and block["mode"] == mode and block["status"] in se.STATUS_LABELS
     assert yf.calls
 
 
-def test_always_show_off_restores_hidden_card_without_external_calls(monkeypatch):
-    monkeypatch.setenv("STOCKORACLE_SHORT_ENTRY_CONFIG", '{"always_show": 0}')
+@pytest.mark.parametrize("depth", [0.01, 0.10])          # 0.10 은 '도달 가능성 낮음' 사유가 있어도 기간이 짧으면 숨긴다
+def test_card_is_hidden_below_four_sessions_without_external_calls(depth):
     response, daily = response_for(days=(1, 3))
+    response["buy_price"] = snapshot(100.0, days=(1, 3), depth=depth)["buy_price"]
     yf = FakeYf()
     block = build(response, daily, yf)
     assert block["active"] is False and yf.calls == []
+
+
+def test_display_rule_needs_a_printed_period():
+    config = se.ShortEntryConfig()
+    assert not se.should_display(trigger_for(days=(None, None), depth=0.01), config)
+    assert not se.should_display({"reference": {"days_max": 3}}, config)
+    assert se.should_display({"reference": {"days_max": 4}}, config)
 
 
 def test_data_provider_failure_still_returns_a_block(monkeypatch):
@@ -624,11 +633,30 @@ def test_card_sits_between_first_and_second_buy_zones():
     second = html.index('📍 2차 매수 구간 · 본 진입')
     assert first < card < second
     for label in ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭', '예상 기간', '가격 도달 가능성', '반등 가능성',
-                  '예측 신뢰도', '매수·매도 수급', '체결강도', '거래량 상태', '매수 판단 상태', '무효화 가격',
-                  '핵심 판단 근거'):
+                  '예측 신뢰도', '매수·매도 수급', '체결강도', '거래량 상태', '매수 판단 상태', '무효화 가격'):
         assert label in html[card:second], label
+    assert block['evidence'] and block['conditions'] and block['cancel']      # 계산값은 응답에 남는다
+    for removed in ('대기 사유', '핵심 판단 근거', '진입 조건</div>', '취소 조건', '조건부 시나리오 대조', '>주의<',
+                    '미확보·미반영', '판단 보조용', block['conditions'][0]):
+        assert removed not in html[card:second], removed
     assert f"${block['range'][0]:.2f}~<wbr>${block['range'][1]:.2f}" in html   # 숫자 중간에서 줄바꿈하지 않는다
     assert 'undefined' not in html and 'NaN' not in html
+
+
+def test_first_buy_zone_shows_prices_without_explanation_text():
+    band = {"band": "A", "range": [94.0, 95.0], "steps": [], "allocation_pct": 10,
+            "range_order_basis": "설명-범위", "evidence_label": "차트 구조 근거", "evidence_note": "설명-근거",
+            "reach_probability_range_pct": [75, 99], "strategy_desc": "설명-전략", "atr_basis": "설명-ATR",
+            "hold_note": "설명-유지"}
+    data = page_data(None)
+    data["buy_price"].update(aggressive_bands=[band], recommended_bands=[band])
+    html = render(data)
+    first, second = html.split('📍 2차 매수 구간 · 본 진입')
+    assert '⚡ 1차 탐색 구간 · 소액 테스트' in first and '$94.00~$95.00' in first and '예상 기간' in first
+    for removed in ('소액 탐색:', '설명-범위', '• 가격 근거(', '설명-근거', '단계별 도달 확률', '설명-전략', '설명-ATR'):
+        assert removed not in first, removed
+    for kept in ('설명-범위', '설명-근거', '단계별 도달 확률', '설명-전략', '설명-유지'):
+        assert kept in second, kept
 
 
 @pytest.mark.parametrize("status", ["no_zone", "unavailable"])
@@ -644,8 +672,7 @@ def test_card_without_a_zone_keeps_every_field_and_invents_no_price(status):
     card = html[html.index('id="short-entry-card"'):html.index('📍 2차 매수 구간')]
     assert block["status_label"] in card
     for label in ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭', '예상 기간', '가격 도달 가능성', '반등 가능성',
-                  '예측 신뢰도', '매수·매도 수급', '체결강도', '거래량 상태', '매수 판단 상태', '무효화 가격',
-                  '핵심 판단 근거'):
+                  '예측 신뢰도', '매수·매도 수급', '체결강도', '거래량 상태', '매수 판단 상태', '무효화 가격'):
         assert label in card, label
     for label in ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭'):
         assert f'{label}</span><span class="se-price-value"' in card
@@ -673,6 +700,7 @@ def test_card_never_shown_for_krx():
 
 
 def test_card_escapes_provider_text():
-    block = run(context={"event_level": "high", "event_reasons": ["<img src=x onerror=alert(1)>"]})
+    block = run()
+    block["volume"]["basis"] = block["trigger"]["reasons"][0]["text"] = "<img src=x onerror=alert(1)>"
     html = render(page_data(block))
     assert '<img src=x' not in html and '&lt;img src=x' in html
