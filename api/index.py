@@ -21367,7 +21367,7 @@ input::placeholder{color:#484f58}
 .bxp-verdict{font-size:13px;font-weight:900;border:1px solid;border-radius:999px;padding:3px 11px;white-space:nowrap}
 .bxp-chip{font-size:10px;color:#cdd9e5;background:#161b22;border:1px solid #30363d;border-radius:999px;padding:2px 8px;white-space:nowrap}
 .bxp-headline{font-size:14px;font-weight:800;color:#e6edf3;margin:9px 0 4px;padding-left:8px;line-height:1.45;word-break:keep-all}
-.bxp-table{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;margin-top:6px}
+.bxp-table{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;margin-top:10px}
 .bxp-col{min-width:0}
 .bxp-row{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;padding:6px 0;border-bottom:1px solid #21262d;align-items:baseline}
 .bxp-k{font-size:10px;color:#8b949e;line-height:1.4}
@@ -21401,6 +21401,8 @@ input::placeholder{color:#484f58}
 .forecast-scenario-title{font-size:13px;margin-bottom:9px;color:#cdd9e5}
 .prediction-scenario-action{font-size:11px;line-height:1.55;color:#e6edf3;background:#0d1117;border-radius:7px;padding:7px 8px;margin-top:8px}
 .prediction-stack{display:flex;flex-direction:column;gap:14px}
+#prediction-timing-section,#prediction-ai-context-section{margin-top:12px}
+#prediction-timing-section:empty{display:none}
 .dynamic-rsi-timing{background:linear-gradient(135deg,#111b2c,#161b22);border:1px solid #388bfd55;border-radius:12px;padding:14px;min-width:0}
 .dynamic-rsi-timing-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .dynamic-rsi-timing-title{font-size:13px;font-weight:900;color:#e6edf3;margin-bottom:3px}
@@ -22465,32 +22467,35 @@ input::placeholder{color:#484f58}
 
       <!-- 예측 탭 -->
       <div id="tab-forecast" style="display:none">
+        <!-- 화면 순서: ① 결론 → ② 전망 → ③ 지금 할 일 → ④ 살 가격 → ⑤ 손절·목표 → ⑥ 판단 근거 -->
         <div class="card">
           <div class="card-title">🔮 핵심 판단과 현재 상태</div>
           <div id="fx-verdict-section" class="fx"></div>
           <div id="prediction-overview-section"></div>
         </div>
-        <div class="card">
-          <div class="card-title">🧠 AI·패턴 보조 진단</div>
-          <div id="prediction-ai-context-section"></div>
-        </div>
         <div class="card forecast-scenario-group">
           <div class="card-title">🧭 조건부 시나리오와 무효화 조건</div>
           <div id="prediction-scenarios-section"></div>
         </div>
+        <div id="box-execution-section" hidden></div>
         <!-- 매수 전략 카드: 현재가 분석 → 가격 구간 → 분할 매수 흐름 통합 -->
         <div class="card forecast-entry-group">
           <div class="card-title" id="forecast-entry-title">🎯 진입 전략</div>
           <div class="forecast-guide" id="forecast-entry-guide"><b>진입 원칙:</b> 1차는 가볍게 반등을 확인하는 소액 구간, 2차는 버티는 힘이 재확인되면 비중을 늘리는 본격 구간입니다. 두 구간 모두 ‘하루 마감가가 가격을 지키고 + 거래량이 다시 늘 때’만 단계적으로 접근하세요.</div>
           <div id="buy-price-section"></div>
-          <div id="fx-entry-section" class="fx"></div>
         </div>
-        <div id="box-execution-section" hidden></div>
         <!-- 리스크 관리와 목표 청산 -->
         <div class="card">
           <div class="card-title" id="forecast-risk-title">🛡️ 리스크 관리와 목표 청산</div>
           <div id="risk-event-banner"></div>
           <div class="risk-grid" id="risk-grid"></div>
+        </div>
+        <!-- 판단 근거: 돌파·이탈 → 동적 RSI → AI·패턴 -->
+        <div class="card">
+          <div class="card-title">🧠 AI·패턴 보조 진단</div>
+          <div id="fx-entry-section" class="fx"></div>
+          <div id="prediction-timing-section"></div>
+          <div id="prediction-ai-context-section"></div>
         </div>
       </div>
       <!-- 뉴스 탭 -->
@@ -25518,11 +25523,12 @@ function renderPredictionSections(d, isKrx) {
   const overviewEl = document.getElementById('prediction-overview-section');
   const scenariosEl = document.getElementById('prediction-scenarios-section');
   const aiContextEl = document.getElementById('prediction-ai-context-section');
-  if (!overviewEl || !scenariosEl || !aiContextEl) return;
+  const timingEl = document.getElementById('prediction-timing-section');
+  if (!overviewEl || !scenariosEl || !aiContextEl || !timingEl) return;
   if (!p || !p.decision) {
     const fallback = '<p style="color:#8b949e;font-size:12px">현재 앱에서 확보한 데이터가 부족해 상세 조건부 시나리오를 만들 수 없습니다.</p>';
     overviewEl.innerHTML = fallback; scenariosEl.innerHTML = fallback;
-    aiContextEl.innerHTML = fallback;
+    aiContextEl.innerHTML = fallback; timingEl.innerHTML = '';
     return;
   }
 
@@ -25631,7 +25637,8 @@ function renderPredictionSections(d, isKrx) {
 
   // 가격 앵커·시세 출처·데이터 품질·경고·파동 분석(wave_analysis)은 API 응답과 예측 계산에는 유지하되,
   // 예측 탭에는 노출하지 않는다. 사용자가 보는 화면은 판단과 조건부 예측만 제공한다.
-  overviewEl.innerHTML = `<div class="prediction-stack">${decisionHtml}${stagesHtml}</div>`;
+  overviewEl.innerHTML = `<div class="prediction-stack">${decisionHtml}</div>`;
+  timingEl.innerHTML = stagesHtml;   // 지표 용어가 많아 결론 옆이 아니라 아래 판단 근거 영역에 둔다
 
   // ── ③/④ 조건부 시나리오: 시간축 명확화 + 중복 제거 ──
   const horizonNote = _escPrediction(p.scenario_note || '');
@@ -25746,12 +25753,16 @@ function renderForecast(d, isKrx) {
       };
       const _fbAgg = bp.aggressive && Array.isArray(bp.aggressive.range) ? bp.aggressive.range : (bp.aggressive_bands && bp.aggressive_bands[0] && bp.aggressive_bands[0].range);
       const _fbRec = bp.recommended && Array.isArray(bp.recommended.range) ? bp.recommended.range : (bp.recommended_bands && bp.recommended_bands[0] && bp.recommended_bands[0].range);
-      bpEl.innerHTML = `<div class="prediction-mini-list">박스권 상태: ${_escPrediction(horizontalStates[box.state] || box.state)} · 품질 점수 ${(box.confidence * 100).toFixed(0)}점 (승률 아님)<br>${_escPrediction(trendSummary)}${trend.scale_conflict ? ' · 큰 하락 박스와 충돌: 본 진입 대기' : ''}<br>${(box.evidence || []).map(_escPrediction).join(' · ')}</div><div class="buy-price-grid">${card(box.entries.exploration, '⚡ 1차 탐색 구간 · 소액 테스트', 'aggressive', _fbAgg)}${renderShortEntryCard(d, isKrx)}${card(box.entries.main, '📍 2차 매수 구간 · 본 진입', 'recommended', _fbRec)}</div>`;
-      if (entryGuideEl) entryGuideEl.innerHTML = '<b>진입 원칙:</b> 1차는 지지 영역 소액 탐색, 2차는 확정 일봉의 지지 반등 또는 박스 상승 전환 후 재시험 확인을 통한 본 진입입니다. 현재 시세 이격과 종합 위험 판단을 함께 확인합니다.';
+      const boxShortEntry = renderShortEntryCard(d, isKrx);
+      bpEl.innerHTML = `<div class="prediction-mini-list">박스권 상태:${_escPrediction(horizontalStates[box.state] || box.state)} · 품질 점수 ${(box.confidence * 100).toFixed(0)}점 (승률 아님)<br>${_escPrediction(trendSummary)}${trend.scale_conflict ? ' · 큰 하락 박스와 충돌: 본 진입 대기' : ''}<br>${(box.evidence || []).map(_escPrediction).join(' · ')}</div><div class="buy-price-grid">${card(box.entries.exploration, '⚡ 1차 탐색 구간 · 소액 테스트', 'aggressive', _fbAgg)}${boxShortEntry || card(box.entries.main, '📍 2차 매수 구간 · 본 진입', 'recommended', _fbRec)}</div>`;
+      if (entryGuideEl) entryGuideEl.innerHTML = boxShortEntry
+        ? '<b>진입 원칙:</b> 1차는 지지 영역 소액 탐색입니다. 현재 시세 이격과 종합 위험 판단을 함께 확인합니다.'
+        : '<b>진입 원칙:</b> 1차는 지지 영역 소액 탐색, 2차는 확정 일봉의 지지 반등 또는 박스 상승 전환 후 재시험 확인을 통한 본 진입입니다. 현재 시세 이격과 종합 위험 판단을 함께 확인합니다.';
       if (buyRiskNotesEl) buyRiskNotesEl.innerHTML = '';
     } else {
       const sr = bp.strategy_rec || {};
       if (d.box_range && entryGuideEl) entryGuideEl.innerHTML = d.box_range.legacy_buy_display ? '' : '<b>가격 기준:</b> 밴드 A·B·C의 기존 1~5단계 가격을 유지하고 박스 진입 구간과 겹치는 단계에 함께 표시합니다. 지지·반등 확인 후 검토합니다.';
+      else if (entryGuideEl && !isProvisional && renderShortEntryCard(d, isKrx)) entryGuideEl.innerHTML = '<b>진입 원칙:</b> 1차는 가볍게 반등을 확인하는 소액 구간입니다. 1차와 대체 진입 구간 모두 ‘하루 마감가가 가격을 지키고 + 거래량이 다시 늘 때’만 단계적으로 접근하세요.';
       const cur = bp.current;
       const fmtPct = p => (p >= 0 ? `<span style="color:#3fb950">+${p}%</span>` : `<span style="color:#f85149">${p}%</span>`);
 
@@ -26006,6 +26017,9 @@ function renderForecast(d, isKrx) {
           </div>
         </div>` : '';
 
+      // 대체 진입 카드(1차 구간에 예상 기간 1일·2일이 없는 종목)가 나오면 2차 매수 구간 자리를 대신한다.
+      const shortEntryHtml = renderShortEntryCard(d, isKrx);
+
       // ── 추천 밴드 (active_bands 기준으로 필터링) ──
       const activeBands = sr.active_bands || ['A','B','C'];
       const bandColor   = ['#f97316','#d29922','#3fb950'];
@@ -26014,7 +26028,7 @@ function renderForecast(d, isKrx) {
         ? '🎯 진입 전략: 신규상장 관찰'
         : isWaitMode
         ? '🎯 진입 전략: 현재는 대기'
-        : '🎯 진입 전략: 탐색 후 주 진입';
+        : shortEntryHtml ? '🎯 진입 전략' : '🎯 진입 전략: 탐색 후 주 진입';
 
       // ── "🔗 연계 밴드"(피보나치 연동) · 핵심 구간(저항대/방어) · 분할 매수 단계(1~4차)
       //    설명은 모두 매수 구간 카드에서 폐지됨 → 카드에는 밴드 가격대/근거만 표시한다.
@@ -26172,7 +26186,7 @@ function renderForecast(d, isKrx) {
             ${aggBandsInner}
           </div>`;
 
-      const entryBandsHtml = `${aggBandsHtml}${renderShortEntryCard(d, isKrx)}${recBandsHtml}`;
+      const entryBandsHtml = `${aggBandsHtml}${shortEntryHtml || recBandsHtml}`;
       // ── 영상 OlMBqW3FBes: 박스 실행 플랜(중간선 자석·압력·속도·50:50 청산) ──
       bpEl.innerHTML = stratBanner + sharedEntryHtml + `<div class="buy-price-grid">${entryBandsHtml}</div>`;
       if (buyRiskNotesEl) {
@@ -26406,8 +26420,8 @@ function renderForecast(d, isKrx) {
 }
 
 // 🎯 단기 최적 매수 구간 · 대체 진입 전략(미국) — 데이터: d.short_entry (market_briefing/short_entry.py)
-// 서버는 1차 탐색 구간의 예상 기간이 4거래일 이상일 때만 active=true 를 준다. 구간을 못 만든 경우에도
-// 항목은 그대로 두고 값만 '산출 불가'로 적는다. 표시 이유·현재가·예상 기간·도달/반등 가능성과
+// 서버는 1차 탐색 구간에 예상 기간 1일·2일이 없을 때만 active=true 를 주며, 그때 이 카드가 2차 매수 구간을
+// 대신한다. 구간을 못 만든 경우에도 항목은 그대로 두고 값만 '산출 불가'로 적는다. 표시 이유·현재가·예상 기간·도달/반등 가능성과
 // 근거·조건·주의·출처 문구는 화면에 내지 않고 응답에만 남긴다.
 function renderShortEntryCard(d, isKrx) {
   const s = d && d.short_entry;
@@ -26560,9 +26574,9 @@ function renderBoxDecisionPlan(d, ep, isKrx) {
       ${sg.key && sg.key !== 'none' ? `<span class="bxp-chip">${esc(sg.label)}</span>` : ''}
     </div>
     ${headlineText ? `<div class="bxp-headline" style="border-left:3px solid ${tone}">${esc(headlineText)}</div>` : ''}
+    <div class="bxp-qa-grid">${qa}</div>
     <div class="bxp-table"><div class="bxp-col">${left.join('')}</div><div class="bxp-col">${right.join('')}</div></div>
     ${checks ? `<div class="bxp-checks">${checks}</div>` : ''}
-    <div class="bxp-qa-grid">${qa}</div>
     ${warnings ? `<div class="bxp-warn">${warnings}</div>` : ''}
     <div class="box-tactics-foot">일봉 규칙 기반 판단이며 수익·도달을 보장하지 않습니다. 가격은 호가 단위로 맞춘 값이고 손익비는 수수료·세금 전입니다. 매 거래일 종가 마감 후 다시 계산됩니다.</div>
   </div>`;

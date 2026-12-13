@@ -1,7 +1,8 @@
 """🎯 단기 최적 매수 구간 · 대체 진입 전략 (미국 주식) — 순수 계산 모듈.
 
-서비스는 「⚡ 1차 탐색 구간」 기준 단계의 예상 기간이 ``show_min_days``(4)거래일 이상일 때만 카드를 낸다.
-4거래일을 넘으면 '대체' 구간, 딱 4거래일까지면 '비교' 구간이다.
+서비스는 「⚡ 1차 탐색 구간」의 모든 밴드·단계에 예상 기간 1일·2일이 없을 때(가장 이른 값이 ``show_min_days``(3)거래일
+이상)만 카드를 내고, 화면은 그때 「📍 2차 매수 구간」 대신 이 카드를 보여준다. 카드 안에서는 1차 기준 단계의 상한이
+4거래일을 넘으면 '대체' 구간, 4거래일까지면 '비교' 구간이다.
 네트워크 호출이 없다. 데이터 수집은 ``short_entry_data``, 연결·화면은 ``api/index.py``,
 과거 검증은 ``scripts/backtest_short_entry.py`` (결과: ``docs/short_entry_zone_20261211.md``).
 
@@ -45,7 +46,7 @@ class ShortEntryConfig:
     # ── 활성화 조건 ────────────────────────────────────────────────────
     horizon_sessions: int = 4            # 목표 기간(미국 거래일)
     low_reach_pct: float = 35.0          # 1차 기준 단계의 4거래일 도달 확률이 이보다 낮으면 '단기 도달 가능성 낮음'
-    show_min_days: int = 4               # 1차 기준 단계의 예상 기간 상한이 이 거래일 이상일 때만 카드를 낸다
+    show_min_days: int = 3               # 1차 구간의 가장 이른 예상 기간이 이 거래일 이상(=1일·2일 없음)일 때만 카드를 낸다
     # ── 후보 생성 ──────────────────────────────────────────────────────
     swing_wing: int = 3                  # 스윙 고저점 판정 좌우 봉 수
     swing_lookback: int = 60             # 일봉
@@ -287,6 +288,9 @@ def evaluate_trigger(buy_price: Optional[Dict[str, Any]], price: float, sigma: O
     if reach is not None and reach < config.low_reach_pct:
         reasons.append({"key": "low_reach",
                         "text": f"1차 구간은 {horizon}거래일 안에 닿을 가능성이 낮습니다(변동성 모델 기준)."})
+    # 화면의 「1차 탐색 구간」 표 전체(모든 밴드·단계)에서 가장 이른 예상 기간. 표시 조건에 쓴다.
+    starts = [_finite(item.get("days_min")) for each in bands for item in each.get("steps") or []]
+    earliest = min((value for value in starts if value is not None), default=None)
     return {
         "active": bool(reasons),
         "reasons": reasons,
@@ -296,14 +300,18 @@ def evaluate_trigger(buy_price: Optional[Dict[str, Any]], price: float, sigma: O
             "days_min": None if days_min is None else int(days_min),
             "days_max": None if days_max is None else int(days_max),
             "reach_pct": reach,
+            "earliest_days": None if earliest is None else int(earliest),
         },
     }
 
 
 def should_display(trigger: Dict[str, Any], config: ShortEntryConfig) -> bool:
-    """화면 표시 조건 — 1차 기준 단계의 예상 기간 상한이 ``show_min_days`` 이상. 기간이 없으면 표시하지 않는다."""
-    days_max = (trigger.get("reference") or {}).get("days_max")
-    return days_max is not None and days_max >= config.show_min_days
+    """화면 표시 조건 — 1차 구간 어디에도 예상 기간 1일·2일이 없다(가장 이른 값이 ``show_min_days`` 이상).
+
+    기간이 하나도 없으면 확인할 수 없으므로 표시하지 않는다.
+    """
+    earliest = (trigger.get("reference") or {}).get("earliest_days")
+    return earliest is not None and earliest >= config.show_min_days
 
 
 # ── 가격 구조 ──────────────────────────────────────────────────────────
