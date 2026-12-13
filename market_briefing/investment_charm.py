@@ -415,98 +415,143 @@ def _format_market_cap(value: Optional[float], market: str) -> str:
     return f"${value:,.0f}"
 
 
+# 6개 칸은 항상 채운다. 숫자를 만들 수 없으면 그 이유를 대신 보여준다.
+LOSS_LABEL = "적자"
+NEGATIVE_EQUITY_LABEL = "자본 마이너스"
+NO_REVENUE_LABEL = "매출 없음"
+NOT_APPLICABLE_LABEL = "해당 없음"
+FUND_QUOTE_TYPES = ("ETF", "MUTUALFUND")
+
+
+def _first(*values: Any) -> Optional[float]:
+    """처음으로 숫자인 값."""
+    for value in values:
+        number = _safe_float(value)
+        if number is not None:
+            return number
+    return None
+
+
 def get_key_metrics(info: Dict[str, Any], naver: Dict[str, Any], market: str) -> Dict[str, Any]:
-    """Extract the six fundamental metrics shown by both KRX and US views."""
-    # PER: KRX는 네이버(실시간) 우선으로 일관성 유지, US는 yfinance 우선
-    if str(market).upper() == "KRX":
-        per = _safe_float(naver.get("per"))
-        if per is None:
-            per = _safe_float(info.get("trailingPE"))
-        if per is None:
-            per = _safe_float(info.get("forwardPE"))
-    else:
-        per = _safe_float(info.get("trailingPE"))
-        if per is None:
-            per = _safe_float(info.get("forwardPE"))
-        if per is None:
+    """KRX·US 화면이 함께 쓰는 6개 지표(시가총액·PER·PBR·PSR·ROE·DY).
+
+    원천 값이 없거나 믿을 수 없으면 재무제표·배당 내역으로 계산한다. ``info`` 의 밑줄 키는 호출측이 덧붙인
+    계산 재료다: ``_price``(현재가), ``_ttm_dividends``(최근 1년 주당 배당 합), ``_equity``(최근 자본총계,
+    재무제표 통화), ``_fx``(재무제표 통화 1단위의 거래 통화 값).
+    """
+    krx = str(market).upper() == "KRX"
+    fund = str(info.get("quoteType") or "").upper() in FUND_QUOTE_TYPES
+    # 재무제표 통화와 거래 통화가 다르면(ADR 등) 야후의 PBR·PSR 은 두 통화가 섞인 값이다.
+    mixed = bool(info.get("financialCurrency") and info.get("currency")
+                 and info.get("financialCurrency") != info.get("currency"))
+    fx = _safe_float(info.get("_fx")) if mixed else 1.0
+
+    def in_quote_currency(key: str) -> Optional[float]:
+        value = _safe_float(info.get(key))
+        return value * fx if value is not None and fx else None
+
+    equity = in_quote_currency("_equity")
+    earnings = in_quote_currency("netIncomeToCommon")
+    revenue = in_quote_currency("totalRevenue")
+    price = _safe_float(info.get("_price"))
+    notes: Dict[str, str] = {}     # 값 옆에 붙이는 설명
+    reasons: Dict[str, str] = {}   # 숫자 대신 보여줄 말
+
+    market_cap = (_first(naver.get("market_cap_raw"), info.get("marketCap")) if krx
+                  else _first(info.get("marketCap"), naver.get("market_cap_raw")))
+    shares = _safe_float(info.get("sharesOutstanding"))
+    if market_cap is None and shares and price:
+        market_cap = shares * price
+    if market_cap is None and fund:
+        market_cap = _safe_float(info.get("totalAssets"))
+        if market_cap is not None:
+            notes["market_cap"] = "순자산"
+
+    # PER: 실적 기준 → 시총÷최근 1년 순이익 → 예상 PER(예상이라고 표시)
+    per = _first(naver.get("per"), info.get("trailingPE")) if krx else _safe_float(info.get("trailingPE"))
+    if per is None and not fund:
+        if earnings is not None and earnings < 0:
+            reasons["per"] = LOSS_LABEL
+        elif earnings and market_cap:
+            per = market_cap / earnings
+    if per is None and "per" not in reasons:
+        per = _safe_float(info.get("forwardPE"))
+        if per is not None:
+            notes["per"] = "예상"
+        elif not krx:
             per = _safe_float(naver.get("per"))
-    # PBR: KRX uses Naver's current value; US uses yfinance/Alpha Vantage.
-    if str(market).upper() == "KRX":
-        pbr = _safe_float(naver.get("pbr"))
-        if pbr is None:
-            pbr = _safe_float(info.get("priceToBook"))
-    else:
+
+    pbr = _safe_float(naver.get("pbr")) if krx else None
+    if pbr is None and not mixed and not fund:
         pbr = _safe_float(info.get("priceToBook"))
-        if pbr is None:
-            pbr = _safe_float(naver.get("pbr"))
-    # PSR: priceToSalesTrailing12Months 또는 marketCap/totalRevenue
-    psr = _safe_float(info.get("priceToSalesTrailing12Months"))
-    if psr is None:
-        mc = _safe_float(info.get("marketCap"))
-        rev = _safe_float(info.get("totalRevenue"))
-        if mc is not None and rev is not None and rev != 0:
-            psr = mc / rev
-    if str(market).upper() == "KRX":
-        market_cap = _safe_float(naver.get("market_cap_raw"))
-        if market_cap is None:
-            market_cap = _safe_float(info.get("marketCap"))
-    else:
-        market_cap = _safe_float(info.get("marketCap"))
-        if market_cap is None:
-            market_cap = _safe_float(naver.get("market_cap_raw"))
+        if pbr is not None and pbr < 0.05:   # 음수 자본 또는 주당 단위 오류(BRK-B 0.001)
+            pbr = None
+    if pbr is None and not fund:
+        if equity is not None and equity <= 0:
+            reasons["pbr"] = NEGATIVE_EQUITY_LABEL
+        elif equity and market_cap:
+            pbr = market_cap / equity
+    if pbr is None and not krx and "pbr" not in reasons:
+        pbr = _safe_float(naver.get("pbr"))
+
+    psr = None if mixed or fund else _safe_float(info.get("priceToSalesTrailing12Months"))
+    if psr is None and not fund:
+        if revenue is not None and revenue <= 0:
+            reasons["psr"] = NO_REVENUE_LABEL
+        elif revenue and market_cap:
+            psr = market_cap / revenue
+
     # ROE: KRX는 네이버 연간 실적 ROE(% 단위)를 우선한다. yfinance의 국내 종목 returnOnEquity는
     # 산출 기간·기준이 달라 네이버 공시 기준(예: 삼성전자 10.85%)과 크게 어긋나는 사례가 있다.
-    roe = None
-    if str(market).upper() == "KRX":
-        roe = _safe_float(naver.get("roe"))
-    if roe is None:
+    roe = _safe_float(naver.get("roe")) if krx else None
+    if roe is None and not fund:
         yf_roe = _safe_float(info.get("returnOnEquity"))
         if yf_roe is not None:
             # yfinance 는 비율(0.3079, -0.05)로 제공 → 퍼센트로 환산 (음수 ROE 포함)
             roe = yf_roe * 100 if abs(yf_roe) < 5 else yf_roe
         else:
             roe = _safe_float(naver.get("roe"))
-    # DY: KRX는 네이버 배당수익률(%)을 우선
-    dy_from_naver = _safe_float(naver.get("dividend_yield")) if str(market).upper() == "KRX" else None
-    dy = dy_from_naver if dy_from_naver is not None else _safe_float(info.get("dividendYield"))
-    if dy_from_naver is not None:
-        pass
-    elif dy is None:
-        dy = _safe_float(info.get("trailingAnnualDividendYield"))
-        # trailingAnnualDividendYield는 항상 소수(0.0033)이므로 *100 필요
-        if dy is not None and 0 < dy < 1:
-            dy = dy * 100
-    else:
-        # dividendYield: KRX와 US 모두 yfinance에서 퍼센트(0.58, 0.34)로 오는 경우가 많음
-        # 0.58은 0.58% 그대로, 0.0033처럼 <0.05인 경우만 *100
-        if dy is not None and 0 < dy < 0.05:
-            dy = dy * 100
-        # 0.05~10 사이는 이미 퍼센트로 간주 (0.34 → 0.34%, 0.58 → 0.58%)
-        # 1.48 같은 ROE와 달리 DY는 10% 넘으면 그대로 (이미 퍼센트)
+    if roe is None and not fund:
+        if equity is not None and equity <= 0:
+            reasons["roe"] = NEGATIVE_EQUITY_LABEL
+        elif equity and earnings is not None:
+            roe = earnings / equity * 100
 
-    def fmt(v, is_pct=False):
-        if v is None or not math.isfinite(v):
-            return "N/A"
-        if is_pct:
-            return f"{v:.2f}%"
-        return f"{v:.2f}"
+    # DY: 배당 내역이 있으면 '최근 1년 지급액 ÷ 현재가'를 계산할 수 있다(무배당이면 0%).
+    paid = _safe_float(info.get("_ttm_dividends"))
+    computed = paid / price * 100 if paid is not None and price else None
+    # 국내는 네이버 → 계산값 순이다. 야후의 국내 dividendYield 는 예정 배당 기준이라 크게 어긋난다
+    # (2026-12 삼성전자 10.46% ↔ 실지급 3.16%).
+    dy = _first(naver.get("dividend_yield"), computed) if krx else None
+    if dy is None:
+        dy = _safe_float(info.get("dividendYield"))
+        # yfinance 는 대개 퍼센트(0.58)로 준다. 0.05 미만이면 비율일 수 있어, 계산값에 가까운 쪽을 고른다.
+        if dy is not None and 0 < dy < 0.05 and not (
+                computed is not None and abs(dy - computed) < abs(dy * 100 - computed)):
+            dy *= 100
+    if dy is None:
+        dy = computed
+    if dy is None:
+        trailing = _safe_float(info.get("trailingAnnualDividendYield"))
+        if trailing is not None:
+            dy = trailing * 100 if 0 < trailing < 1 else trailing
 
-    def fmt_or_na(v, fmt_str="{:.2f}"):
-        if v is None or not math.isfinite(v):
-            return "N/A"
-        try:
-            return fmt_str.format(v)
-        except:
-            return "N/A"
+    def shown(key: str, value: Optional[float], suffix: str = "") -> str:
+        if value is not None and math.isfinite(value):
+            return f"{value:.2f}{suffix}"
+        if key in reasons:
+            return reasons[key]
+        return NOT_APPLICABLE_LABEL if fund and key in ("per", "pbr", "psr", "roe") else "N/A"
 
     return {
         "market_cap": market_cap,
         "market_cap_str": _format_market_cap(market_cap, market),
-        "per": per, "per_str": fmt_or_na(per),
-        "pbr": pbr, "pbr_str": fmt_or_na(pbr),
-        "psr": psr, "psr_str": fmt_or_na(psr),
-        "roe": roe, "roe_str": fmt_or_na(roe, "{:.2f}%") if roe is not None else "N/A",
-        "dy": dy, "dy_str": fmt_or_na(dy, "{:.2f}%") if dy is not None else "N/A",
+        "per": per, "per_str": shown("per", per),
+        "pbr": pbr, "pbr_str": shown("pbr", pbr),
+        "psr": psr, "psr_str": shown("psr", psr),
+        "roe": roe, "roe_str": shown("roe", roe, "%"),
+        "dy": dy, "dy_str": shown("dy", dy, "%"),
+        "notes": notes,
         "per_raw": per, "psr_raw": psr, "roe_raw": roe, "dy_raw": dy,
     }
 

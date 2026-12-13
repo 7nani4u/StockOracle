@@ -7395,6 +7395,119 @@ def _has_valid_latest_ohlcv(df) -> bool:
         return False
 
 
+def _statement_row(sheet, names):
+    """재무제표에서 이름이 맞는 첫 행을 최신 순으로. 없으면 None."""
+    if sheet is None or sheet.empty:
+        return None
+    for name in names:
+        if name in sheet.index:
+            return sheet.loc[name].sort_index(ascending=False)
+    return None
+
+
+@ttl_cache(21600)
+def _fetch_balance_figures(symbol: str) -> Dict[str, float]:
+    """최근 재무상태표의 자본총계·주식 수(재무제표 통화). 없으면 LookupError — 실패는 캐시하지 않는다."""
+    ticker = yf.Ticker(symbol)
+    figures: Dict[str, float] = {}
+    for name in ("quarterly_balance_sheet", "balance_sheet"):
+        sheet = getattr(ticker, name, None)
+        for key, rows in (("equity", ("Common Stock Equity", "Stockholders Equity")),
+                          ("shares", ("Ordinary Shares Number",))):
+            values = _statement_row(sheet, rows)
+            if key not in figures and values is not None and len(values.dropna()):
+                figures[key] = float(values.dropna().iloc[0])
+        if "equity" in figures:
+            break
+    if not figures:
+        raise LookupError(f"재무상태표 없음: {symbol}")
+    return figures
+
+
+@ttl_cache(21600)
+def _fetch_income_figures(symbol: str) -> Dict[str, float]:
+    """최근 4개 분기 합(없으면 18개월 안의 연간)의 순이익·매출(재무제표 통화). 없으면 LookupError."""
+    ticker = yf.Ticker(symbol)
+    wanted = (("earnings", ("Net Income Common Stockholders", "Net Income")),
+              ("revenue", ("Total Revenue", "Operating Revenue")))
+    figures: Dict[str, float] = {}
+    quarterly = getattr(ticker, "quarterly_income_stmt", None)
+    for key, rows in wanted:
+        values = _statement_row(quarterly, rows)
+        if (values is not None and len(values) >= 4 and values.iloc[:4].notna().all()
+                and (values.index[0] - values.index[3]).days <= 300):
+            figures[key] = float(values.iloc[:4].sum())
+    if len(figures) < len(wanted):
+        annual = getattr(ticker, "income_stmt", None)
+        for key, rows in wanted:
+            values = _statement_row(annual, rows)
+            if (key not in figures and values is not None and len(values) and values.notna().iloc[0]
+                    and (pd.Timestamp.now() - values.index[0]).days <= 550):
+                figures[key] = float(values.iloc[0])
+    if not figures:
+        raise LookupError(f"손익계산서 없음: {symbol}")
+    return figures
+
+
+@ttl_cache(3600)
+def _fetch_units_per_usd(currency: str) -> float:
+    """1달러가 그 통화로 얼마인지."""
+    if currency == "USD":
+        return 1.0
+    return float(yf.Ticker(f"{currency}=X").history(period="5d")["Close"].dropna().iloc[-1])
+
+
+def _key_metric_inputs(symbol: str, info: Dict, naver: Dict, market: str, dd: Dict, price: float) -> Dict:
+    """get_key_metrics 가 빠진 값을 계산할 재료. 재무상태표·환율은 필요할 때만 받는다."""
+    inputs: Dict[str, Any] = {"_price": price}
+    try:
+        dates = [datetime.date.fromisoformat(str(day)[:10]) for day in dd["Date"]]
+        since = dates[-1] - datetime.timedelta(days=365)
+        inputs["_ttm_dividends"] = sum(
+            float(paid or 0) for day, paid in zip(dates, dd["Dividends"]) if day > since)
+    except (KeyError, IndexError, TypeError, ValueError):
+        pass
+    if str(info.get("quoteType") or "").upper() in ("ETF", "MUTUALFUND"):
+        return inputs
+    financial, quote_currency = info.get("financialCurrency"), info.get("currency")
+    mixed = bool(financial and quote_currency and financial != quote_currency)
+    from_naver = naver if market == "KRX" else {}
+
+    def given(key):   # 네이버가 그 값을 이미 주는가
+        return from_naver.get(key) not in (None, "", "-", "N/A")
+
+    book = info.get("priceToBook")
+    has_pbr = given("pbr") or (not mixed and isinstance(book, (int, float)) and book >= 0.05)
+    has_roe = given("roe") or info.get("returnOnEquity") is not None
+    has_per = given("per") or info.get("trailingPE") is not None
+    has_psr = not mixed and info.get("priceToSalesTrailing12Months") is not None
+    has_cap = bool(info.get("marketCap") or info.get("sharesOutstanding") or from_naver.get("market_cap_raw"))
+    if not (has_pbr and has_roe and has_cap):
+        try:
+            figures = _fetch_balance_figures(symbol)
+            inputs["_equity"] = figures.get("equity")
+            if not info.get("sharesOutstanding") and figures.get("shares"):
+                inputs["sharesOutstanding"] = figures["shares"]
+        except Exception as exc:
+            _log_route_issue(symbol, "balance_figures", exc)
+    lacks_earnings = info.get("netIncomeToCommon") is None and not (has_per and has_roe)
+    lacks_revenue = info.get("totalRevenue") is None and not has_psr
+    if lacks_earnings or lacks_revenue:
+        try:
+            figures = _fetch_income_figures(symbol)
+            for key, field in (("earnings", "netIncomeToCommon"), ("revenue", "totalRevenue")):
+                if info.get(field) is None and figures.get(key) is not None:
+                    inputs[field] = figures[key]
+        except Exception as exc:
+            _log_route_issue(symbol, "income_figures", exc)
+    if mixed:
+        try:
+            inputs["_fx"] = _fetch_units_per_usd(quote_currency) / _fetch_units_per_usd(financial)
+        except Exception as exc:
+            _log_route_issue(symbol, "metric_fx", exc)
+    return inputs
+
+
 def _with_financial_validation(value: Dict | None, technique: str, market: str) -> Dict:
     """Keep financial rankings descriptive unless historical evidence permits trades."""
     from market_briefing.technique_prune import technique_allowed, technique_evidence
@@ -19190,7 +19303,6 @@ def route(path: str, params: Dict) -> Dict:
         # ── 투자매력 진단 (ChoiceStock 스마트스코어 참고) ──────────────────
         investment_charm = None
         key_metrics = None
-        peter_lynch = None
         try:
             if _CHARM_AVAILABLE:
                 # naver는 KRX dict, us_enriched는 US
@@ -19199,22 +19311,18 @@ def route(path: str, params: Dict) -> Dict:
                 # For KRX, naver already has per/roe etc., but yfinance info is more complete for PSR/DY
                 investment_charm = compute_charm_scores(info_for_charm or {}, naver_for_charm, market)
                 investment_charm = enrich_charm_with_ranks(investment_charm, sym, market)
-                key_metrics = get_key_metrics(info_for_charm or {}, naver_for_charm, market)
-                peter_lynch = build_peter_lynch_assessment(
-                    info_for_charm or {}, naver_for_charm, market,
-                    fetch_annual_income_statement(sym),
-                )
+                metric_inputs = _key_metric_inputs(
+                    sym, info_for_charm or {}, naver_for_charm, market, dd, last)
+                key_metrics = get_key_metrics(
+                    {**(info_for_charm or {}), **metric_inputs}, naver_for_charm, market)
             else:
                 investment_charm = {"smart_score": None, "sub_scores": {}, "available_count": 0, "smart_score_str": "N/A"}
                 key_metrics = {"market_cap_str": "N/A", "per_str": "N/A", "pbr_str": "N/A", "psr_str": "N/A", "roe_str": "N/A", "dy_str": "N/A"}
-                peter_lynch = {"status": "unavailable", "eligible": False, "criteria": []}
         except Exception as _charm_e:
             investment_charm = {"smart_score": None, "sub_scores": {}, "available_count": 0, "smart_score_str": "N/A", "error": str(_charm_e)}
             key_metrics = {"market_cap_str": "N/A", "per_str": "N/A", "pbr_str": "N/A", "psr_str": "N/A", "roe_str": "N/A", "dy_str": "N/A"}
-            peter_lynch = {"status": "unavailable", "eligible": False, "criteria": [], "error": str(_charm_e)}
 
         investment_charm = _with_financial_validation(investment_charm, "investment_charm", market)
-        peter_lynch = _with_financial_validation(peter_lynch, "garp", market)
 
         # ── 통화·단위 명시: 프론트엔드가 market 외에 명시적 currency로 표시하도록 ──
         currency = "KRW" if market == "KRX" else "USD"
@@ -19378,7 +19486,6 @@ def route(path: str, params: Dict) -> Dict:
             "security_status": security_status,
             "investment_charm": investment_charm,
             "key_metrics": key_metrics,
-            "peter_lynch": peter_lynch,
             "correlation": _correlation_report,
             "deep_analysis": {
                 "agreement": (_correlation_report or {}).get("correlation", {}).get("agreement"),
@@ -21118,12 +21225,9 @@ input::placeholder{color:#484f58}
 .charm-rank-row{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:#161b22;border-radius:8px}
 .charm-rank-label{font-size:11px;color:#8b949e}
 .charm-rank-val{font-size:13px;font-weight:700;color:#e6edf3}
-.charm-metrics-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
-@media(max-width:640px){.charm-metrics-grid{grid-template-columns:repeat(2,1fr)}}
-.charm-metric{background:#0d1117;border:1px solid #30363d;border-radius:10px;padding:12px;text-align:center}
-.charm-metric-label{font-size:10px;color:#8b949e;margin-bottom:4px;letter-spacing:0.02em}
-.charm-metric-val{font-size:15px;font-weight:700;color:#e6edf3}
-.charm-metric-val.na{color:#484f58;font-weight:400}
+.charm-metric-column .charm-rank-row{gap:10px}
+.charm-metric-column .charm-rank-val{font-size:15px}
+.charm-metric-note{font-size:10px;font-weight:400;color:#8b949e;margin-right:6px}
 .charm-radar-wrap{background:#0d1117;border:1px solid #30363d;border-radius:12px;padding:20px 14px 16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;width:100%;box-sizing:border-box;overflow:visible}
 .charm-radar-canvas{display:block;width:100%;max-width:440px;min-width:360px;height:auto;aspect-ratio:460/420;margin:0 auto;overflow:visible}
 .charm-radar-detail-grid{display:grid;grid-template-columns:minmax(460px,1.2fr) minmax(340px,.8fr);gap:18px;align-items:center;width:100%;box-sizing:border-box}
@@ -22194,6 +22298,12 @@ input::placeholder{color:#484f58}
 /* AI 진단 레이더 반응형 override: 축 점수 라벨이 좁은 화면에서도 잘리지 않도록 한다. */
 .charm-radar-summary-card{background:#0d1117;border:1px solid #30363d;border-radius:12px;padding:12px;min-height:300px;width:100%;height:100%;display:flex;align-items:center;justify-content:center;justify-self:stretch;align-self:stretch;box-sizing:border-box;overflow:hidden}
 .charm-radar-summary-card .charm-radar-canvas{width:100%;height:auto;max-width:380px;max-height:320px;aspect-ratio:420/340;display:block;margin:0 auto}
+/* 스마트스코어·업종은 그래프 카드 오른쪽 위에 얹고, 카드가 좁으면 그래프 위쪽 줄로 내린다. */
+.charm-radar-summary-card{position:relative;flex-direction:column;container-type:inline-size}
+.charm-radar-badge{position:absolute;top:10px;right:10px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:46%}
+.charm-radar-badge .charm-rank-row{gap:10px;padding:6px 10px}
+.charm-radar-badge .charm-rank-val{font-size:12px;text-align:right;word-break:keep-all}
+@container (max-width:440px){.charm-radar-badge{position:static;align-self:flex-end;max-width:100%;margin:8px 8px 0 0}}
 .charm-radar-title{font-size:12px;font-weight:700;color:#cdd9e5}
 .charm-radar-caption{font-size:10px;color:#8b949e;text-align:center;line-height:1.5;word-break:keep-all;max-width:360px}
 @media(min-width:961px){
@@ -24657,10 +24767,6 @@ function renderDiagnosis(d, isKrx) {
     const subStars = charm.stars || {};
     const rankingMeta = charm.ranking_meta || {};
     const industry = rankingMeta.industry || charm.industry || 'N/A';
-    const comparisonLabel = rankingMeta.coverage_label || '재무 비교 유니버스';
-    const rankingStatusNote = rankingMeta.status === 'fresh'
-      ? `${comparisonLabel} · 기준 ${String(rankingMeta.generated_at || '').slice(0, 10)} · ${Number(rankingMeta.eligible_scored_count || 0)}개 점수 산출 종목`
-      : (rankingMeta.reason || '비교 유니버스 데이터를 준비 중입니다.');
     // ── 펀더멘털 6종: KRX/US 공통 key_metrics만 사용해 소스별 누락을 방지한다. ──
     const naverFund = d.naver || {};
     const fMktcapDisplay = km ? (km.market_cap_str || 'N/A') : (naverFund.market_cap || 'N/A');
@@ -24668,61 +24774,26 @@ function renderDiagnosis(d, isKrx) {
     const fPerVal = km ? (km.per_str || 'N/A') : (naverFund.per || 'N/A');
     const fPbrRaw = km && isFiniteValue(km.pbr) ? Number(km.pbr) : null;
     const fPbrVal = km ? (km.pbr_str || 'N/A') : (naverFund.pbr || 'N/A');
-    const fPerColor = fPerRaw == null ? '#484f58' : fPerRaw < 0 ? '#f85149' : fPerRaw <= 10 ? '#3fb950' : fPerRaw <= 20 ? '#58a6ff' : fPerRaw <= 30 ? '#d29922' : '#f85149';
-    const fPbrColor = fPbrRaw == null ? '#484f58' : fPbrRaw < 0 ? '#f85149' : fPbrRaw <= 1 ? '#3fb950' : fPbrRaw <= 2 ? '#58a6ff' : fPbrRaw <= 3 ? '#d29922' : '#f85149';
+    const fPerColor = fPerRaw == null ? '#8b949e' : fPerRaw < 0 ? '#f85149' : fPerRaw <= 10 ? '#3fb950' : fPerRaw <= 20 ? '#58a6ff' : fPerRaw <= 30 ? '#d29922' : '#f85149';
+    const fPbrColor = fPbrRaw == null ? '#8b949e' : fPbrRaw < 0 ? '#f85149' : fPbrRaw <= 1 ? '#3fb950' : fPbrRaw <= 2 ? '#58a6ff' : fPbrRaw <= 3 ? '#d29922' : '#f85149';
     const psrVal = km ? km.psr_str : 'N/A';
     const roeVal = km ? km.roe_str : 'N/A';
     const dyVal = km ? km.dy_str : 'N/A';
     const psrRaw = km ? km.psr : null;
     const roeRaw = km ? km.roe : null;
     const dyRaw = km ? km.dy : null;
-    const psrColor = psrRaw == null ? '#484f58' : psrRaw <= 1 ? '#3fb950' : psrRaw <= 3 ? '#58a6ff' : psrRaw <= 6 ? '#d29922' : '#f85149';
-    const roeColor = roeRaw == null ? '#484f58' : roeRaw < 0 ? '#f85149' : roeRaw >= 15 ? '#3fb950' : roeRaw >= 8 ? '#58a6ff' : '#d29922';
-    const dyColor = dyRaw == null ? '#484f58' : dyRaw >= 2 ? '#3fb950' : dyRaw >= 1 ? '#58a6ff' : dyRaw > 0 ? '#d29922' : '#484f58';
-
-    // 원문 수치 기준을 별도 표시한다. 스마트스코어와 달리 이 평가는 5개
-    // 조건을 모두 충족해야만 통과이며, 누락값을 통과로 취급하지 않는다.
-    const lynch = d.peter_lynch;
-    const lynchCriteria = Array.isArray(lynch?.criteria) ? lynch.criteria : [];
-    const lynchStatus = lynch?.status || 'unavailable';
-    const lynchStatusMeta = lynchStatus === 'pass'
-      ? { text: '5개 기준 충족', color: '#3fb950' }
-      : lynchStatus === 'fail'
-        ? { text: '기준 미충족', color: '#f85149' }
-        : { text: '판정 보류', color: '#d29922' };
-    const formatLynchValue = criterion => {
-      const value = criterion?.value;
-      if (value == null || value === '' || !Number.isFinite(Number(value))) return 'N/A';
-      const n = Number(value);
-      if (criterion.key === 'market_cap') {
-        return isKrx ? `${(n / 1e12).toFixed(2)}조원` : `$${(n / 1e9).toFixed(2)}B`;
-      }
-      if (criterion.key === 'debt_to_equity' || criterion.key === 'eps_cagr_3y') return `${n.toFixed(2)}%`;
-      return `${n.toFixed(2)}배`;
-    };
-    const lynchCriteriaHtml = lynchCriteria.map(criterion => {
-      const meta = criterion.status === 'pass'
-        ? { label: '통과', color: '#3fb950' }
-        : criterion.status === 'fail'
-          ? { label: '미충족', color: '#f85149' }
-          : { label: '데이터 부족', color: '#d29922' };
-      const reason = criterion.unavailable_reason || criterion.source || '';
-      return `<div style="border:1px solid #30363d;border-radius:8px;padding:9px;background:#0d1117">
-        <div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;font-weight:700"><span>${criterion.label}</span><span style="color:${meta.color}">${meta.label}</span></div>
-        <div style="font-size:15px;font-weight:700;color:${meta.color};margin-top:4px">${formatLynchValue(criterion)}</div>
-        <div style="font-size:10px;color:#8b949e;margin-top:3px">기준 ${criterion.threshold}</div>
-        <div style="font-size:9px;color:#484f58;margin-top:3px">${reason}</div>
-      </div>`;
-    }).join('');
-    const lynchHtml = lynchCriteria.length ? `
-      <section style="margin-top:14px;padding:12px;border:1px solid #30363d;border-radius:10px;background:#161b22">
-        <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
-          <div><div style="font-size:13px;font-weight:700">피터 린치 스타일 GARP 점검</div><div style="font-size:10px;color:#8b949e;margin-top:3px">원문 5개 수치 기준의 엄격한 개별 종목 필터, 매수 신호 아님</div></div>
-          <div style="font-size:12px;font-weight:700;color:${lynchStatusMeta.color}">${Number(lynch.passed_count || 0)}/5 ${lynchStatusMeta.text}</div>
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:7px;margin-top:10px">${lynchCriteriaHtml}</div>
-        <div style="font-size:9px;color:#484f58;line-height:1.5;margin-top:9px">${(lynch.notes || []).join(' ')}</div>
-      </section>` : '';
+    const psrColor = psrRaw == null ? '#8b949e' : psrRaw <= 1 ? '#3fb950' : psrRaw <= 3 ? '#58a6ff' : psrRaw <= 6 ? '#d29922' : '#f85149';
+    const roeColor = roeRaw == null ? '#8b949e' : roeRaw < 0 ? '#f85149' : roeRaw >= 15 ? '#3fb950' : roeRaw >= 8 ? '#58a6ff' : '#d29922';
+    const dyColor = dyRaw == null ? '#8b949e' : dyRaw >= 2 ? '#3fb950' : dyRaw >= 1 ? '#58a6ff' : dyRaw > 0 ? '#d29922' : '#8b949e';
+    const metricNotes = (km && km.notes) || {};
+    const metricRows = [
+      ['시가총액', fMktcapDisplay, '#e6edf3', metricNotes.market_cap],
+      ['PER', fPerVal, fPerColor, metricNotes.per],
+      ['PBR', fPbrVal, fPbrColor],
+      ['PSR', psrVal, psrColor],
+      ['ROE', roeVal, roeColor],
+      ['DY', dyVal, dyColor],
+    ].map(([label, value, color, note]) => `<div class="charm-rank-row"><span class="charm-rank-label">${label}</span><span class="charm-rank-val" style="color:${color}">${note ? `<small class="charm-metric-note">${_escPrediction(note)}</small>` : ''}${_escPrediction(value || 'N/A')}</span></div>`).join('');
 
     // 5개 세부 항목 정의 (고정 순서)
     const subDefs = [
@@ -24754,9 +24825,7 @@ function renderDiagnosis(d, isKrx) {
     // 레이더 차트 HTML (Canvas)
     const radarId = 'charm-radar-' + Math.random().toString(36).slice(2,8);
     const hasCompleteRadarData = subScoresForRadar.every(v => v != null);
-    const rankOrNa = v => isFiniteValue(v) ? `${Number(v).toLocaleString('ko-KR')}위` : 'N/A';
     const percentileOrNa = v => isFiniteValue(v) ? `상위 ${Number(v).toFixed(2)}%` : 'N/A';
-    const universeOrNa = v => isFiniteValue(v) ? `${Number(v).toLocaleString('ko-KR')}개` : '데이터 부족';
 
     // 상세 목록 HTML
     const detailRows = subDefs.map(sd => {
@@ -24780,29 +24849,16 @@ function renderDiagnosis(d, isKrx) {
       <div class="charm-header">
         <div class="charm-top">
           <div class="charm-radar-summary-card">
+            <div class="charm-radar-badge">
+              <div class="charm-rank-row"><span class="charm-rank-label">스마트스코어</span><span class="charm-rank-val">${smartDisplay}</span></div>
+              <div class="charm-rank-row"><span class="charm-rank-label">업종</span><span class="charm-rank-val">${_escPrediction(industry)}</span></div>
+            </div>
 ${hasCompleteRadarData
               ? `<canvas id="${radarId}" class="charm-radar-canvas" width="420" height="340"></canvas>`
               : `<div class="empty-note" style="text-align:center;color:#8b949e;padding:24px 12px">5개 축 중 ${Number(charm.available_count || 0)}/5개만 계산되어 레이더 차트는 표시하지 않습니다.</div>`}
           </div>
-          <div class="charm-rank-card">
-            <div class="charm-rank-row"><span class="charm-rank-label">스마트스코어</span><span class="charm-rank-val">${smartDisplay}</span></div>
-            <div class="charm-rank-row"><span class="charm-rank-label">비교 유니버스 상위</span><span class="charm-rank-val">${percentileOrNa(charm.overall_percentile)}</span></div>
-            <div class="charm-rank-row"><span class="charm-rank-label">비교 대상</span><span class="charm-rank-val">${universeOrNa(charm.universe_size)}</span></div>
-            <div class="charm-rank-row"><span class="charm-rank-label">동일 업종 내 순위</span><span class="charm-rank-val">${rankOrNa(charm.industry_rank)}</span></div>
-            <div class="charm-rank-row"><span class="charm-rank-label">동일 업종 상위 비율</span><span class="charm-rank-val">${percentileOrNa(charm.industry_percentile)}</span></div>
-            <div class="charm-rank-row"><span class="charm-rank-label">업종</span><span class="charm-rank-val" style="font-size:12px">${industry}</span></div>
-            <div style="font-size:9px;color:#484f58;margin-top:2px;line-height:1.3">${rankingStatusNote}</div>
-          </div>
+          <div class="charm-rank-card charm-metric-column">${metricRows}</div>
         </div>
-        <div class="charm-metrics-grid" style="margin-top:0">
-          <div class="charm-metric"><div class="charm-metric-label">시가총액</div><div class="charm-metric-val">${fMktcapDisplay}</div></div>
-          <div class="charm-metric"><div class="charm-metric-label">PER</div><div class="charm-metric-val" style="color:${fPerColor}">${fPerVal}</div></div>
-          <div class="charm-metric"><div class="charm-metric-label">PBR</div><div class="charm-metric-val" style="color:${fPbrColor}">${fPbrVal}</div></div>
-          <div class="charm-metric"><div class="charm-metric-label">PSR</div><div class="charm-metric-val" style="color:${psrColor}">${psrVal}</div></div>
-          <div class="charm-metric"><div class="charm-metric-label">ROE</div><div class="charm-metric-val" style="color:${roeColor}">${roeVal}</div></div>
-          <div class="charm-metric"><div class="charm-metric-label">DY</div><div class="charm-metric-val" style="color:${dyColor}">${dyVal}</div></div>
-        </div>
-        ${lynchHtml}
         <div class="charm-detail-list">${detailRows}</div>
         <div style="font-size:10px;color:#484f58;line-height:1.5;margin-bottom:22px">※ 사업독점력은 시장점유율이 아닌 이익률·ROE 기반의 사업 지속가능성 대체지표입니다.</div>
       </div>
