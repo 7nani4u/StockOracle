@@ -1357,57 +1357,57 @@ def _krx_status_directory() -> Dict[str, Any]:
         return {"flags": {}, "details": {}, "coverage": {}, "errors": [str(exc)]}
 
 
-def _parse_krx_delisting_notice(html: str) -> Dict[str, Any]:
+_NAVER_STOCK_API = "https://m.stock.naver.com/api/stock"
+# 주식 자체의 상장폐지가 아닌 공시: 다른 증권(신주인수권·채권 등)의 상장폐지, 다른 시장으로의 이전상장.
+# 2026-12-13 실제 공시 560종목에서 거래 중인 종목을 잘못 차단한 유형이다.
+_NON_SHARE_NOTICE_TERMS = ("신주인수권", "채권", "사채", "수익증권", "이전상장")
+
+
+@ttl_cache(120)
+def _fetch_krx_disclosures(code: str) -> List[Dict[str, str]]:
+    """종목 공시 목록(최신순, KOSCOM). 구 PC 공시 페이지(news_notice.naver)는 410 이라 모바일 JSON 을 읽는다.
+
+    실패는 예외로 알린다. 빈 목록을 돌려주면 '공시 없음'이 2분간 저장된다.
+    """
+    response = requests.get(
+        f"{_NAVER_STOCK_API}/{quote(code)}/disclosure",
+        params={"page": 1, "pageSize": 100}, headers=_KRX_SEARCH_HEADERS, timeout=5,
+    )
+    response.raise_for_status()
+    notices = []
+    for row in response.json() or []:
+        title = re.sub(r"\s+", " ", str(row.get("title") or "")).strip()
+        if not title:
+            continue
+        stamp = str(row.get("datetime") or "")
+        notices.append({"notice_no": str(row.get("disclosureId") or ""), "title": title,
+                        "date": stamp[:10], "published": stamp})
+    return notices
+
+
+def _parse_krx_delisting_notice(notices: List[Dict[str, str]], code: str = "") -> Dict[str, Any]:
     """최신 공시에서 확정 상장폐지 공시와 이후 상장유지 결정을 시간순으로 판별한다."""
-    soup = BeautifulSoup(str(html or ""), "html.parser")
-    cutoff = dt.now() - timedelta(days=730)
-    events = []
-    for row in soup.select("table tr"):
-        cols = row.select("td")
-        if len(cols) < 3:
-            continue
-        title = re.sub(r"\s+", " ", cols[0].get_text(" ", strip=True)).strip()
-        date_text = cols[-1].get_text(strip=True)
-        try:
-            disclosed_at = dt.strptime(date_text, "%Y.%m.%d")
-        except (TypeError, ValueError):
-            continue
-        if disclosed_at < cutoff:
-            continue
-        events.append((disclosed_at, title))
-    events.sort(key=lambda item: item[0], reverse=True)
-    for disclosed_at, title in events:
+    cutoff = (dt.now() - timedelta(days=730)).strftime("%Y-%m-%d")
+    skip = _NON_SHARE_NOTICE_TERMS
+    if str(code).endswith("0"):      # 보통주에는 우선주만의 상장폐지가 해당하지 않는다.
+        skip = skip + ("우선주",)
+    events = sorted(
+        (notice for notice in notices or [] if str(notice.get("date") or "") >= cutoff),
+        key=lambda notice: str(notice.get("published") or notice.get("date")), reverse=True,
+    )
+    for notice in events:
+        title, date = notice.get("title") or "", notice.get("date") or ""
         normalized = re.sub(r"\s+", "", title)
+        if any(term in normalized for term in skip):
+            continue
         if any(term in normalized for term in (
                 "상장유지결정", "상장폐지결정취소", "상장폐지사유해소")):
-            return {"scheduled": False, "title": title, "date": disclosed_at.strftime("%Y-%m-%d")}
+            return {"scheduled": False, "title": title, "date": date}
         formal_decision = bool(re.search(r"(?:\(정정\))?상장폐지$", normalized))
         committee_decision = "상장폐지결정" in normalized and "여부결정" not in normalized
         if formal_decision or committee_decision:
-            return {"scheduled": True, "title": title, "date": disclosed_at.strftime("%Y-%m-%d")}
+            return {"scheduled": True, "title": title, "date": date}
     return {"scheduled": False, "title": "", "date": ""}
-
-
-def _krx_notice_rows(html: str) -> List[Dict[str, str]]:
-    """네이버/KOSCOM 종목 공시 목록을 제목·공시일·본문 번호로 정규화한다."""
-    rows: List[Dict[str, str]] = []
-    soup = BeautifulSoup(str(html or ""), "html.parser")
-    for row in soup.select("table tr"):
-        anchor = row.select_one("a[href*='news_notice_read']")
-        if not anchor:
-            continue
-        href = str(anchor.get("href") or "")
-        number = re.search(r"(?:[?&]no=)(\d+)", href)
-        if not number:
-            continue
-        title = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
-        date_match = re.search(r"20\d{2}[.]\d{1,2}[.]\d{1,2}", row.get_text(" ", strip=True))
-        rows.append({
-            "notice_no": number.group(1),
-            "title": title,
-            "date": date_match.group(0).replace(".", "-") if date_match else "",
-        })
-    return rows
 
 
 def _parse_krx_halt_release_content(
@@ -1475,41 +1475,31 @@ def _parse_krx_halt_release_content(
 
 
 def _fetch_krx_halt_release_guidance(
-        code: str, first_notice_html: str = "") -> Dict[str, str]:
+        code: str, notices: Optional[List[Dict[str, str]]] = None) -> Dict[str, str]:
     """최근 거래정지 공시를 역순으로 확인해 해제일 안내를 구성한다."""
+    if notices is None:
+        try:
+            notices = _fetch_krx_disclosures(code)
+        except Exception:
+            notices = []
     candidates: List[Dict[str, str]] = []
-    for page in range(1, 4):
-        html = first_notice_html if page == 1 else ""
-        if not html:
-            try:
-                response = requests.get(
-                    "https://finance.naver.com/item/news_notice.naver",
-                    params={"code": code, "page": page},
-                    headers=_KRX_SEARCH_HEADERS, timeout=6,
-                )
-                response.raise_for_status()
-                response.encoding = "euc-kr"
-                html = response.text
-            except Exception:
-                continue
-        for notice in _krx_notice_rows(html):
-            normalized = re.sub(r"\s+", "", notice.get("title") or "")
-            if "거래정지" not in normalized:
-                continue
-            # 이미 끝난 순수 해제 공시는 현재 거래정지의 예상 해제 근거가 아니다.
-            if "정지해제" in normalized and "정지및정지해제" not in normalized:
-                continue
-            candidates.append(notice)
+    for notice in notices:
+        normalized = re.sub(r"\s+", "", notice.get("title") or "")
+        if "거래정지" not in normalized:
+            continue
+        # 이미 끝난 순수 해제 공시는 현재 거래정지의 예상 해제 근거가 아니다.
+        if "정지해제" in normalized and "정지및정지해제" not in normalized:
+            continue
+        candidates.append(notice)
     for notice in candidates[:10]:
         try:
             response = requests.get(
-                "https://finance.naver.com/item/news_notice_read_content.naver",
-                params={"no": notice["notice_no"]},
+                f"{_NAVER_STOCK_API}/{quote(code)}/disclosure/{quote(notice['notice_no'])}",
                 headers=_KRX_SEARCH_HEADERS, timeout=6,
             )
             response.raise_for_status()
-            response.encoding = "euc-kr"
-            guidance = _parse_krx_halt_release_content(response.text)
+            content = ((response.json() or {}).get("disclosure") or {}).get("contents") or ""
+            guidance = _parse_krx_halt_release_content(content)
         except Exception:
             continue
         if guidance.get("halt_release_date") or guidance.get("halt_release_condition"):
@@ -1538,10 +1528,10 @@ def _fetch_krx_security_detail_status(code: str) -> Dict[str, Any]:
     if not _is_krx_short_code(code):
         result["errors"].append("KRX 단축코드 형식 오류")
         return result
-    notice_html = ""
+    notices = None
     try:
         response = requests.get(
-            f"https://m.stock.naver.com/api/stock/{quote(code)}/basic",
+            f"{_NAVER_STOCK_API}/{quote(code)}/basic",
             headers=_KRX_SEARCH_HEADERS, timeout=6,
         )
         response.raise_for_status()
@@ -1569,29 +1559,11 @@ def _fetch_krx_security_detail_status(code: str) -> Dict[str, Any]:
     except Exception as exc:
         result["errors"].append(f"basic: {exc}")
 
+    # 관리종목 여부는 전체 목록(_krx_status_directory)에서 확인한다. 구 종목 페이지는 새 화면으로
+    # 넘어가 관리 표시를 찾을 수 없었다.
     try:
-        response = requests.get(
-            "https://finance.naver.com/item/main.naver",
-            params={"code": code}, headers=_KRX_SEARCH_HEADERS, timeout=6,
-        )
-        response.raise_for_status()
-        response.encoding = "euc-kr"
-        result["management"] = bool(
-            BeautifulSoup(response.text, "html.parser").select_one("em.manage")
-        )
-        result["available"] = True
-    except Exception as exc:
-        result["errors"].append(f"management: {exc}")
-
-    try:
-        response = requests.get(
-            "https://finance.naver.com/item/news_notice.naver",
-            params={"code": code, "page": 1}, headers=_KRX_SEARCH_HEADERS, timeout=6,
-        )
-        response.raise_for_status()
-        response.encoding = "euc-kr"
-        notice_html = response.text
-        delisting = _parse_krx_delisting_notice(notice_html)
+        notices = _fetch_krx_disclosures(code)
+        delisting = _parse_krx_delisting_notice(notices, code)
         result.update({
             "delisting_scheduled": bool(delisting.get("scheduled")),
             "delisting_notice_title": delisting.get("title") or "",
@@ -1602,7 +1574,7 @@ def _fetch_krx_security_detail_status(code: str) -> Dict[str, Any]:
         result["errors"].append(f"notice: {exc}")
     if result.get("trading_halt"):
         try:
-            result.update(_fetch_krx_halt_release_guidance(code, notice_html))
+            result.update(_fetch_krx_halt_release_guidance(code, notices))
         except Exception as exc:
             result["errors"].append(f"halt_release: {exc}")
     if result.get("newly_listed") and not result.get("listed_date"):
@@ -2474,6 +2446,36 @@ def _refresh_current_bar_indicators(dd: Dict, market: str = "US") -> Dict:
 FIXED_ANALYSIS_PERIOD = "1y"
 
 
+def _stable_adjust_prices(frame):
+    """``auto_adjust=False`` 로 받은 시세를 수정주가로 바꾼다. 보정계수는 배당에서 직접 계산한다.
+
+    야후의 "Adj Close" 는 같은 종목·같은 날이라도 응답마다 끝자리가 다르고(약 1e-7),
+    ``auto_adjust=True`` 는 그 비율을 시·고·저에도 곱한다. 그래서 지지선 터치 횟수 같은
+    경계 판정이 조회할 때마다 뒤집혔다. 원시 가격과 배당은 응답마다 같으므로 그 둘로 계산한다.
+    계산값이 야후 비율과 맞지 않으면(배당 외 조정 등) 야후 비율을 그대로 쓴다.
+    """
+    if frame is None or frame.empty or "Adj Close" not in frame.columns:
+        return frame
+    close = frame["Close"].astype(float)
+    provider = frame["Adj Close"].astype(float) / close
+    cash = pd.Series(0.0, index=frame.index)
+    for name in ("Dividends", "Capital Gains"):
+        if name in frame.columns:
+            cash = cash + frame[name].fillna(0.0)
+    previous = close.ffill().shift(1)
+    step = (1.0 - cash / previous).where((cash > 0) & (previous > cash), 1.0)
+    # 어떤 날의 계수 = 그 뒤에 온 모든 배당락의 곱
+    factor = step[::-1].cumprod()[::-1].shift(-1).fillna(1.0)
+    if (factor / provider - 1.0).abs().max() <= 1e-5:
+        factor = factor.where(provider.notna())
+    else:
+        factor = provider
+    adjusted = frame.drop(columns=["Adj Close"])
+    for name in ("Open", "High", "Low", "Close"):
+        adjusted[name] = frame[name] * factor
+    return adjusted
+
+
 @ttl_cache(120)   # 2분
 def fetch_stock_data(ticker: str, market: str, period: str = "1y", company: str = ""):
     sym = ticker.strip().upper()
@@ -2494,9 +2496,9 @@ def fetch_stock_data(ticker: str, market: str, period: str = "1y", company: str 
         last_exc = None
         for attempt in range(_tries):
             try:
-                _df = yf.Ticker(_sym).history(period=_period, interval=_interval, auto_adjust=True)
+                _df = yf.Ticker(_sym).history(period=_period, interval=_interval, auto_adjust=False)
                 if _df is not None and not _df.empty:
-                    return _df
+                    return _stable_adjust_prices(_df)
                 # 빈 결과는 재시도 전에 짧은 백오프
                 if attempt + 1 < _tries:
                     time.sleep(0.35 * (attempt + 1))
@@ -3876,21 +3878,16 @@ def fetch_naver(code: str):
         except Exception:
             pass
                 
-        # 공시 섹션 (별도 페이지 조회)
-        url_notice = f"https://finance.naver.com/item/news_notice.naver?code={code}"
-        resp_notice = requests.get(url_notice, headers=hdrs, timeout=5)
-        soup_notice = BeautifulSoup(resp_notice.text, "html.parser")
-        
-        for row in soup_notice.select("tbody tr")[:5]:
-            title_a = row.select_one(".title a")
-            date_td = row.select_one(".date")
-            if title_a:
-                title = title_a.text.strip()
-                link = title_a["href"]
-                date = date_td.text.strip() if date_td else ""
-                if not link.startswith("http"):
-                    link = "https://finance.naver.com" + link
-                r["disclosures"].append({"title": title, "link": link, "date": date})
+        # 공시 (실패해도 가격·재무 수치는 그대로 쓴다). 링크는 해당 종목의 네이버 증권 화면이다.
+        try:
+            for notice in _fetch_krx_disclosures(code)[:5]:
+                r["disclosures"].append({
+                    "title": notice["title"],
+                    "link": f"https://stock.naver.com/domestic/stock/{code}/price",
+                    "date": notice["published"][:16].replace("T", " "),
+                })
+        except Exception as notice_exc:
+            print(f"[fetch_naver][warn] disclosures failed code={code} {type(notice_exc).__name__}: {notice_exc}")
 
         # 재무분석 섹션 (ROE, 부채비율, 영업이익률 등)
         section = soup.select_one(".section.cop_analysis")
@@ -18086,6 +18083,23 @@ def _trade_signal_request(params: Dict) -> Dict:
         return {"error": "매매 분석 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."}
 
 
+def _start_krx_prefetch(ticker: str, period: str, company: str) -> Dict[str, concurrent.futures.Future]:
+    """국내 종목 분석에서 서로 의존하지 않는 조회를 거래상태 확인과 동시에 시작한다.
+
+    순서대로 받으면 첫 조회가 각 조회 시간의 합만큼 걸렸다(2026-12-13 측정, 6종목 8~9초 → 5초대).
+    결과를 쓰는 위치와 순서는 route 안에서 그대로다.
+    """
+    from market_briefing.confidence_engine import get_earnings_proximity
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+    jobs = {
+        "data": pool.submit(fetch_stock_data, ticker, "KRX", period, company=company),
+        "naver": pool.submit(fetch_naver, ticker),
+        "earnings": pool.submit(get_earnings_proximity, ticker),   # 결과는 모듈 캐시에 남는다
+    }
+    pool.shutdown(wait=False)      # 거래 제한 종목처럼 먼저 끝나는 응답은 남은 조회를 기다리지 않는다
+    return jobs
+
+
 def route(path: str, params: Dict) -> Dict:
     if path == "/api/technique-validation":
         from market_briefing.technique_prune import pruning_report
@@ -18103,6 +18117,7 @@ def route(path: str, params: Dict) -> Dict:
         if not ticker:
             return {"error": f"'{raw}' 종목을 찾을 수 없습니다."}
         security_status = None
+        prefetch = _start_krx_prefetch(ticker, period, company or "") if market == "KRX" else {}
         if market == "KRX":
             security_status = get_krx_security_status(ticker)
             if security_status.get("analysis_blocked"):
@@ -18126,7 +18141,8 @@ def route(path: str, params: Dict) -> Dict:
                     "company": company,
                     "security_status": security_status,
                 }
-        dd, news, err_or_sym = fetch_stock_data(ticker, market, period, company=company or "")
+        dd, news, err_or_sym = (prefetch["data"].result() if prefetch else
+                                fetch_stock_data(ticker, market, period, company=company or ""))
         if dd is None and market == "US":
             # 영문 회사명 직접 입력("apple", "tesla")이 티커로 오인돼 조회 실패한 경우
             # Yahoo 심볼 검색으로 1회 재해석 후 재시도한다.
@@ -18233,7 +18249,10 @@ def route(path: str, params: Dict) -> Dict:
         us_enriched = None
         toss_industry = None
         def _fetch_naver_job():
-            return fetch_naver(sym) if market == "KRX" else None
+            if market != "KRX":
+                return None
+            # fetch_naver 는 시장 접미사를 떼고 조회하므로 ticker 로 미리 받은 결과와 같다.
+            return prefetch["naver"].result() if prefetch else fetch_naver(sym)
         def _fetch_us_job():
             if market != "US":
                 return None
@@ -18687,6 +18706,8 @@ def route(path: str, params: Dict) -> Dict:
             _event_disclosures += list(naver.get("disclosures") or [])
         if market == "US" and us_enriched:
             _event_news += list(us_enriched.get("news") or [])
+        if prefetch:
+            concurrent.futures.wait([prefetch["earnings"]])   # 아래 조회가 같은 값을 캐시에서 읽는다
         event_risk = calc_event_risk(sym, market, _event_news, _event_disclosures)
         learning_adjustment = calc_learning_adjustment(market)
         weekly_context = build_weekly_analysis_context(dd, market)
@@ -23443,12 +23464,19 @@ function openStockDetail(ticker, market) {
 
 // ── 분석 ──
 // 로딩 메시지 단계별 표시
+// 분석은 서버 요청 한 번이라 실제 진행률은 알 수 없다. 시간에 따른 안내를 한 번만 지나가고 마지막 문구에서
+// 멈춘 채 경과 시간만 갱신한다(문구를 순환시키면 같은 분석이 처음부터 다시 도는 것처럼 보인다).
 const _LOADING_MSGS = [
   ['데이터 수집 중...', '가격 · 기술 지표 · 투자자 수급을 분석하고 있습니다'],
   ['지표 계산 중...', 'EMA · RSI · MACD · 볼린저밴드를 산출하고 있습니다'],
   ['AI 종합 진단 중...', '패턴 탐지 · 점수 산출 · 전략 생성 중입니다'],
-  ['거의 완료됩니다...', '결과 화면을 준비하고 있습니다'],
+  ['결과를 기다리는 중...', '화면을 그대로 두면 이어서 표시됩니다'],
 ];
+// 첫 요청이 시간을 넘겨 실제로 한 번 더 요청할 때만 쓴다.
+const _RETRY_LOADING_MSGS = [
+  ['한 번 더 시도하는 중...', '첫 요청이 시간을 넘겨 가벼운 분석으로 다시 요청했습니다'],
+];
+const _LOADING_STEP_MS = 3000;
 const _PERIOD_GUIDES = {
   '1d':['5분봉','당일 진입 미세 타이밍 확인용 · 3일 추세와 함께 사용'],
   '3d':['15분봉','단타 기본값 · 최근 3거래일 방향·변동성 확인'],
@@ -23564,17 +23592,21 @@ let _analysisRequestId = 0;
 let _lastAnalysisRequest = null;
 const _ANALYSIS_TIMEOUT_MS = 58000;
 
-function _startLoadingAnimation() {
+function _startLoadingAnimation(steps = _LOADING_MSGS) {
   _stopLoadingAnimation();
-  let idx = 0;
-  const el = document.getElementById('loading-msg');
-  if (el) {
-    el.innerHTML = `${_LOADING_MSGS[0][0]}<br><span style="font-size:12px;color:#484f58">${_LOADING_MSGS[0][1]}</span>`;
-  }
-  _loadingTimer = setInterval(() => {
-    idx = (idx + 1) % _LOADING_MSGS.length;
-    if (el) el.innerHTML = `${_LOADING_MSGS[idx][0]}<br><span style="font-size:12px;color:#484f58">${_LOADING_MSGS[idx][1]}</span>`;
-  }, 3000);
+  const startedAt = Date.now();
+  const show = () => {
+    const el = document.getElementById('loading-msg');
+    if (!el) return;
+    // 화면 전환 등으로 타이머가 밀려도 어긋나지 않게 호출 횟수가 아닌 경과 시간으로 단계를 정한다.
+    const elapsed = Date.now() - startedAt;
+    const idx = Math.min(Math.floor(elapsed / _LOADING_STEP_MS), steps.length - 1);
+    const [title, detail] = steps[idx];
+    const waited = idx === steps.length - 1 ? `${Math.floor(elapsed / 1000)}초 경과 · ` : '';
+    el.innerHTML = `${title}<br><span style="font-size:12px;color:#484f58">${waited}${detail}</span>`;
+  };
+  show();
+  _loadingTimer = setInterval(show, 1000);
 }
 
 function _stopLoadingAnimation() {
@@ -23688,14 +23720,34 @@ async function analyze(tickerOverride = '') {
       controller.abort();
     }
   }, analysisTimeoutMs);
+  const liteQuery = networkProfile.constrained ? '&lite=1' : '';
+  let retried = false;
   try {
     // 캐시 우회: 같은 종목을 다시 분석해도 항상 서버에서 최신 현재가를 받아온다.
     // cache:'no-store' = 브라우저 HTTP 캐시 우회 / _ts = CDN(s-maxage) 캐시 키 분리
-    const liteQuery = networkProfile.constrained ? '&lite=1' : '';
-    const r = await fetch(`/api/stock?ticker=${encodeURIComponent(ticker)}&period=${period}&market=${currentMarket}${liteQuery}&_ts=${Date.now()}`, {
-      cache:'no-store', signal: controller.signal,
-    });
-    let text = await r.text();
+    let r, text;
+    try {
+      r = await fetch(`/api/stock?ticker=${encodeURIComponent(ticker)}&period=${period}&market=${currentMarket}${liteQuery}&_ts=${Date.now()}`, {
+        cache:'no-store', signal: controller.signal,
+      });
+      text = await r.text();
+    } catch (firstError) {
+      // 시간 초과면 경량 모드로 1회만 이어서 요청한다. 여기서 기다려야 로딩 안내·분석 버튼이 끝까지 '분석 중'으로
+      // 남고, 이후 화면 처리와 새 검색에 의한 취소·무시 규칙이 첫 요청과 똑같이 적용된다.
+      if (requestId !== _analysisRequestId || firstError?.name !== 'AbortError' || liteQuery) throw firstError;
+      console.log('[StockOracle] 타임아웃 → lite 모드로 자동 재시도');
+      retried = true;
+      // 첫 controller 는 이미 중단됐으므로 새로 만든다.
+      const liteController = new AbortController();
+      _analysisController = liteController;
+      clearTimeout(_analysisTimeout);
+      _analysisTimeout = setTimeout(() => liteController.abort(), analysisTimeoutMs);
+      _startLoadingAnimation(_RETRY_LOADING_MSGS);
+      r = await fetch(`/api/stock?ticker=${encodeURIComponent(ticker)}&period=${period}&market=${currentMarket}&lite=1&_ts=${Date.now()}`, {
+        cache:'no-store', signal: liteController.signal,
+      });
+      text = await r.text();
+    }
     let d;
     try {
       d = JSON.parse(text);
@@ -23742,60 +23794,24 @@ async function analyze(tickerOverride = '') {
   } catch(e) {
     if (requestId !== _analysisRequestId) return;
     const timedOut = e && e.name === 'AbortError';
-    // 타임아웃 시 1회 자동 경량 재시도 (모바일/서버 지연 대응)
-    if (timedOut && !liteQuery) {
-      console.log('[StockOracle] 타임아웃 → lite 모드로 자동 재시도');
-      document.getElementById('error-msg').textContent = `분석이 ${Math.round(analysisTimeoutMs / 1000)}초를 초과해 경량 모드로 재시도합니다...`;
-      // 0.8초 후 lite=1로 재시도 (동일 ticker, 동일 market)
-      setTimeout(() => {
-        if (requestId === _analysisRequestId) {
-          // _lastAnalysisRequest는 이미 저장됨 → lite 강제 재호출
-          const _origFetch = window.fetch;
-          // 직접 lite 재시도: analyze를 lite 플래그와 함께 재호출
-          // 간단히 현재 요청을 lite로 다시 수행
-          (async () => {
-            try {
-              // The first controller is already aborted.  Reusing its signal
-              // would reject this retry before it reaches the API.
-              const liteController = new AbortController();
-              const liteTimeout = setTimeout(() => liteController.abort(), analysisTimeoutMs);
-              const liteR = await fetch(`/api/stock?ticker=${encodeURIComponent(ticker)}&period=${period}&market=${currentMarket}&lite=1&_ts=${Date.now()}`, {cache:'no-store', signal: liteController.signal});
-              clearTimeout(liteTimeout);
-              let liteText = await liteR.text();
-              let liteD;
-              try { liteD = JSON.parse(liteText); } catch(err) { throw new Error(`경량 재시도 응답 오류 (상태: ${liteR.status})`); }
-              if (!liteR.ok || liteD.error) throw new Error(liteD.error || `경량 재시도 실패 HTTP ${liteR.status}`);
-              currentData = liteD;
-              _selectedStockTicker = liteD.symbol || ticker;
-              if (liteD.market) currentMarket = liteD.market;
-              renderResult(liteD);
-              setState('result');
-              if (liteD.market === 'US' && liteD.symbol) _startPricePolling(liteD.symbol);
-              renderFlowTab(liteD);
-              resetPeerIndustryTab(); loadPeerIndustryOutlook(liteD);
-              document.getElementById('error-msg').textContent = '';
-            } catch(retryE) {
-              if (retryE && retryE.name === 'AbortError') {
-                setState('error');
-                document.getElementById('error-msg').textContent = `경량 재시도도 ${Math.round(analysisTimeoutMs / 1000)}초를 초과했습니다. 네트워크가 불안정합니다. 잠시 후 '다시 분석'을 눌러주세요.`;
-              } else {
-                setState('error');
-                document.getElementById('error-msg').textContent = '경량 재시도 오류: ' + (retryE && retryE.message ? retryE.message : '알 수 없는 오류');
-              }
-            }
-          })();
-        }
-      }, 800);
-      return;
+    const seconds = Math.round(analysisTimeoutMs / 1000);
+    const reason = e && e.message ? e.message : '알 수 없는 오류';
+    let message;
+    if (retried) {
+      message = timedOut
+        ? `경량 재시도도 ${seconds}초를 초과했습니다. 네트워크가 불안정합니다. 잠시 후 '다시 분석'을 눌러주세요.`
+        : '경량 재시도 오류: ' + reason;
+    } else {
+      message = timedOut
+        ? `분석이 ${seconds}초 안에 완료되지 않아 중단했습니다. '다시 분석'을 누르면 경량 모드로 재시도합니다. (서버가 혼잡하면 10~15초 더 걸릴 수 있습니다)`
+        : 'API 서버 오류: ' + reason;
     }
     setState('error');
-    document.getElementById('error-msg').textContent = timedOut
-      ? `분석이 ${Math.round(analysisTimeoutMs / 1000)}초 안에 완료되지 않아 중단했습니다. '다시 분석'을 누르면 경량 모드로 재시도합니다. (서버가 혼잡하면 10~15초 더 걸릴 수 있습니다)`
-      : 'API 서버 오류: ' + (e && e.message ? e.message : '알 수 없는 오류');
+    document.getElementById('error-msg').textContent = message;
   } finally {
     if (requestId === _analysisRequestId) {
       if (_analysisTimeout) { clearTimeout(_analysisTimeout); _analysisTimeout = null; }
-      if (_analysisController === controller) _analysisController = null;
+      _analysisController = null;
       _stopLoadingAnimation();
       document.getElementById('analyze-btn').disabled = false;
     }
