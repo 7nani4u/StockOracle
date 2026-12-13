@@ -25096,31 +25096,6 @@ ${canDrawRadar
   renderTechnicalDiagnosis(d, isKrx, diagEl);
 }
 
-function _diagnosisEvidenceKey(line) {
-  const text = String(line || '')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/\[[^\]]+\]/g, ' ')
-    .replace(/[\s·/|,:;()\-–—]+/g, '')
-    .replace(/,/g, '')
-    .toLowerCase();
-  if (!text) return '';
-  if (/외국인|기관|연기금/.test(text)) return `flow:${text}`;
-  if (/대표지수|bull|bear|시장상태/.test(text)) return `market:${text}`;
-  if (/부채비율|재무레버리지/.test(text)) return `fundamental:${text}`;
-  if (/ncs|하이브리드/.test(text)) return `hybrid:${text}`;
-  return text;
-}
-
-function dedupeDiagnosisLines(lines) {
-  const seen = new Set();
-  return (Array.isArray(lines) ? lines : []).filter(line => {
-    const key = _diagnosisEvidenceKey(line);
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
 function renderTechnicalDiagnosis(d, isKrx, diagEl) {
   // 네 번째 인자는 스마트스코어의 원본 근거 블록이다. 재무 데이터가 없을 때도 같은 흐름을 쓴다.
   if (!diagEl) return;
@@ -25322,13 +25297,6 @@ function renderTechnicalDiagnosis(d, isKrx, diagEl) {
   const volumeDesc = stepSummary(stepVolume, '거래량 분석 데이터 없음');
   const crossDesc = stepSummary(stepPat.filter(st => st.step.startsWith('6.')), '교차 지표 분석 데이터 없음');
 
-  const aiLines = (d.ai_strategy && d.ai_strategy.result)
-    ? dedupeDiagnosisLines(String(d.ai_strategy.result).split(' | ').filter(line => line.trim())).slice(0, 3)
-    : [];
-  const aiDiagnosisHtml = aiLines.length
-    ? aiLines.map(line => `<div style="margin-bottom:4px">${line}</div>`).join('')
-    : '규칙 기반 종합 해석을 만들 근거가 부족합니다.';
-
   // ── dim 점수 → 색상·레이블 헬퍼 (5단계) ────────────────────────────
   // 75+:우수(초록) / 55+:양호(파랑) / 40+:보통(노랑) / 25+:주의(주황) / 0+:위험(빨강)
   const _dg = v => v >= 75 ? { c:'#3fb950', lbl:'우수'  }
@@ -25458,16 +25426,7 @@ function renderTechnicalDiagnosis(d, isKrx, diagEl) {
       ${pbBottomHtml || '<div style="font-size:12px;color:#8b949e">눌림목·구조 위험 데이터가 부족합니다.</div>'}
     </div>
 
-    ${fundamentalHtml ? `<div data-diagnosis-section="fundamental">${fundamentalHtml}</div>` : '<div data-diagnosis-section="fundamental" style="display:none"></div>'}
-
-    <div data-diagnosis-section="interpretation" style="background:#0d1117;border:1px solid #30363d;border-radius:10px;padding:12px;margin-top:12px;font-size:12px;color:#cdd9e5;line-height:1.6">
-      <div style="font-size:10px;color:#8b949e;font-weight:700;margin-bottom:5px">규칙 기반 종합 해석</div>
-      ${aiDiagnosisHtml}
-    </div>
-
-    <div style="font-size:11px;color:#484f58;margin-top:12px;padding-top:10px;border-top:1px solid #21262d">
-      ⚠️ 본 진단은 기술적 지표 기반 참고 자료이며 투자 판단의 단독 근거로 사용하지 마세요. 각 항목을 클릭하면 원본 지표와 상세 분석을 확인할 수 있습니다.
-    </div>`;
+    ${fundamentalHtml ? `<div data-diagnosis-section="fundamental">${fundamentalHtml}</div>` : '<div data-diagnosis-section="fundamental" style="display:none"></div>'}`;
 }
 
 // ── 투자자 수급 렌더 (KRX 전용) ────────────────────────────────────────────
