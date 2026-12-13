@@ -7405,20 +7405,64 @@ def _statement_row(sheet, names):
     return None
 
 
+def _latest_value(ticker, rows):
+    """재무상태표 항목의 가장 최근 값(분기 → 연간). 없으면 None."""
+    for name in ("quarterly_balance_sheet", "balance_sheet"):
+        values = _statement_row(getattr(ticker, name, None), rows)
+        if values is not None and len(values.dropna()):
+            return float(values.dropna().iloc[0])
+    return None
+
+
+def _trailing_total(ticker, quarterly_name: str, annual_name: str, rows):
+    """최근 4개 분기 합, 안 되면 18개월 안의 연간 값. 없으면 None."""
+    values = _statement_row(getattr(ticker, quarterly_name, None), rows)
+    if (values is not None and len(values) >= 4 and values.iloc[:4].notna().all()
+            and (values.index[0] - values.index[3]).days <= 300):
+        return float(values.iloc[:4].sum())
+    values = _statement_row(getattr(ticker, annual_name, None), rows)
+    if (values is not None and len(values) and values.notna().iloc[0]
+            and (pd.Timestamp.now() - values.index[0]).days <= 550):
+        return float(values.iloc[0])
+    return None
+
+
+def _year_growth(ticker, rows):
+    """최근 분기의 전년 동기 대비(yfinance 의 성장률 정의), 비교할 분기가 없을 때만 연간.
+
+    두 값 중 하나라도 0 이하면 None — 모기지 리츠의 평가손실처럼 음수가 낀 증감률은 뜻이 없다. 이때
+    연간 값으로 넘어가 좋은 숫자를 고르지 않는다.
+    """
+    for name, step in (("quarterly_income_stmt", 4), ("income_stmt", 1)):
+        values = _statement_row(getattr(ticker, name, None), rows)
+        if values is None or len(values) <= step:
+            continue
+        latest, base = values.iloc[0], values.iloc[step]
+        if (pd.isna(latest) or pd.isna(base)
+                or not 330 <= (values.index[0] - values.index[step]).days <= 400
+                or (pd.Timestamp.now() - values.index[0]).days > 550):
+            continue
+        if latest <= 0 or base <= 0:
+            return None
+        # 점수 함수는 크기 5 미만을 비율로 읽으므로 그 범위를 넘기지 않는다.
+        return float(min(4.99, latest / base - 1))
+    return None
+
+
+_EQUITY_ROWS = ("Common Stock Equity", "Stockholders Equity")
+_REVENUE_ROWS = ("Total Revenue", "Operating Revenue")
+_EARNINGS_ROWS = ("Net Income Common Stockholders", "Net Income")
+
+
 @ttl_cache(21600)
 def _fetch_balance_figures(symbol: str) -> Dict[str, float]:
     """최근 재무상태표의 자본총계·주식 수(재무제표 통화). 없으면 LookupError — 실패는 캐시하지 않는다."""
     ticker = yf.Ticker(symbol)
     figures: Dict[str, float] = {}
-    for name in ("quarterly_balance_sheet", "balance_sheet"):
-        sheet = getattr(ticker, name, None)
-        for key, rows in (("equity", ("Common Stock Equity", "Stockholders Equity")),
-                          ("shares", ("Ordinary Shares Number",))):
-            values = _statement_row(sheet, rows)
-            if key not in figures and values is not None and len(values.dropna()):
-                figures[key] = float(values.dropna().iloc[0])
-        if "equity" in figures:
-            break
+    for key, rows in (("equity", _EQUITY_ROWS), ("shares", ("Ordinary Shares Number",))):
+        value = _latest_value(ticker, rows)
+        if value is not None:
+            figures[key] = value
     if not figures:
         raise LookupError(f"재무상태표 없음: {symbol}")
     return figures
@@ -7428,24 +7472,69 @@ def _fetch_balance_figures(symbol: str) -> Dict[str, float]:
 def _fetch_income_figures(symbol: str) -> Dict[str, float]:
     """최근 4개 분기 합(없으면 18개월 안의 연간)의 순이익·매출(재무제표 통화). 없으면 LookupError."""
     ticker = yf.Ticker(symbol)
-    wanted = (("earnings", ("Net Income Common Stockholders", "Net Income")),
-              ("revenue", ("Total Revenue", "Operating Revenue")))
     figures: Dict[str, float] = {}
-    quarterly = getattr(ticker, "quarterly_income_stmt", None)
-    for key, rows in wanted:
-        values = _statement_row(quarterly, rows)
-        if (values is not None and len(values) >= 4 and values.iloc[:4].notna().all()
-                and (values.index[0] - values.index[3]).days <= 300):
-            figures[key] = float(values.iloc[:4].sum())
-    if len(figures) < len(wanted):
-        annual = getattr(ticker, "income_stmt", None)
-        for key, rows in wanted:
-            values = _statement_row(annual, rows)
-            if (key not in figures and values is not None and len(values) and values.notna().iloc[0]
-                    and (pd.Timestamp.now() - values.index[0]).days <= 550):
-                figures[key] = float(values.iloc[0])
+    for key, rows in (("earnings", _EARNINGS_ROWS), ("revenue", _REVENUE_ROWS)):
+        value = _trailing_total(ticker, "quarterly_income_stmt", "income_stmt", rows)
+        if value is not None:
+            figures[key] = value
     if not figures:
         raise LookupError(f"손익계산서 없음: {symbol}")
+    return figures
+
+
+@ttl_cache(21600)
+def _fetch_charm_figures(symbol: str, axes: Tuple[str, ...], financial: bool) -> Dict[str, float]:
+    """비어 있는 점수 축을 재무제표로 채울 값(yfinance info 이름). 없으면 LookupError."""
+    ticker = yf.Ticker(symbol)
+    figures: Dict[str, float] = {}
+
+    def put(key, value):
+        if value is not None and math.isfinite(value):
+            figures[key] = value
+
+    def income(rows):
+        return _trailing_total(ticker, "quarterly_income_stmt", "income_stmt", rows)
+
+    if "growth" in axes:
+        put("revenueGrowth", _year_growth(ticker, _REVENUE_ROWS))
+        put("earningsGrowth", _year_growth(ticker, _EARNINGS_ROWS))
+    if {"monopoly", "profitability", "cash"} & set(axes):
+        revenue, earnings = income(_REVENUE_ROWS), income(_EARNINGS_ROWS)
+        put("totalRevenue", revenue)
+        put("netIncomeToCommon", earnings)
+        if revenue and revenue > 0:
+            for key, value in (("grossMargins", income(("Gross Profit",))),
+                               ("operatingMargins", income(("Operating Income",))),
+                               ("profitMargins", earnings)):
+                if value is not None:
+                    put(key, value / revenue)
+        if {"monopoly", "profitability"} & set(axes) and earnings is not None:
+            equity, assets = _latest_value(ticker, _EQUITY_ROWS), _latest_value(ticker, ("Total Assets",))
+            if equity and equity > 0:
+                put("returnOnEquity", earnings / equity)
+            if assets:
+                put("returnOnAssets", earnings / assets)
+    if "cash" in axes:
+        for key, row in (("operatingCashflow", "Operating Cash Flow"), ("freeCashflow", "Free Cash Flow")):
+            put(key, _trailing_total(ticker, "quarterly_cashflow", "cashflow", (row,)))
+    if "safety" in axes:
+        equity = _latest_value(ticker, _EQUITY_ROWS)
+        if financial:
+            assets = _latest_value(ticker, ("Total Assets",))
+            if equity is not None and assets:
+                put("_equity_ratio", equity / assets * 100)
+        else:
+            debt = _latest_value(ticker, ("Total Debt",))
+            if debt is not None and equity and equity > 0:
+                percent = debt / equity * 100
+                put("debtToEquity", percent if percent >= 1 else 0.0)   # 1 미만은 점수 함수가 비율로 읽는다
+            current = _latest_value(ticker, ("Current Assets",))
+            owed = _latest_value(ticker, ("Current Liabilities",))
+            if current is not None and owed and owed > 0:
+                put("currentRatio", current / owed)
+                put("quickRatio", (current - (_latest_value(ticker, ("Inventory",)) or 0)) / owed)
+    if not figures:
+        raise LookupError(f"점수를 채울 재무제표 없음: {symbol}")
     return figures
 
 
@@ -7506,6 +7595,27 @@ def _key_metric_inputs(symbol: str, info: Dict, naver: Dict, market: str, dd: Di
         except Exception as exc:
             _log_route_issue(symbol, "metric_fx", exc)
     return inputs
+
+
+def _charm_score_inputs(symbol: str, info: Dict, naver: Dict, charm: Dict) -> Dict:
+    """5개 점수 중 비는 축만 재무제표로 채운다. 야후·네이버가 이미 준 값은 덮어쓰지 않는다."""
+    if str(info.get("quoteType") or "").upper() in ("ETF", "MUTUALFUND"):
+        return {}
+    skipped = charm.get("not_applicable") or ()
+    axes = tuple(key for key, value in (charm.get("sub_scores") or {}).items()
+                 if value is None and key not in skipped)
+    if not axes:
+        return {}
+    try:
+        figures = _fetch_charm_figures(symbol, axes, info.get("sector") == "Financial Services")
+    except Exception as exc:
+        _log_route_issue(symbol, "charm_figures", exc)
+        return {}
+    given = {key for key, value in info.items() if value not in (None, "", "-", "None")}
+    given |= {key for source, key in (("roe", "returnOnEquity"), ("debt", "debtToEquity"),
+                                      ("op_margin", "operatingMargins"))
+              if naver.get(source) not in (None, "", "-", "N/A")}
+    return {key: value for key, value in figures.items() if key not in given}
 
 
 def _with_financial_validation(value: Dict | None, technique: str, market: str) -> Dict:
@@ -19309,12 +19419,16 @@ def route(path: str, params: Dict) -> Dict:
                 naver_for_charm = naver if isinstance(naver, dict) else {}
                 # info_for_charm은 yfinance info (KRX/US 모두)
                 # For KRX, naver already has per/roe etc., but yfinance info is more complete for PSR/DY
-                investment_charm = compute_charm_scores(info_for_charm or {}, naver_for_charm, market)
-                investment_charm = enrich_charm_with_ranks(investment_charm, sym, market)
                 metric_inputs = _key_metric_inputs(
                     sym, info_for_charm or {}, naver_for_charm, market, dd, last)
-                key_metrics = get_key_metrics(
-                    {**(info_for_charm or {}), **metric_inputs}, naver_for_charm, market)
+                charm_info = {**(info_for_charm or {}), **metric_inputs}
+                investment_charm = compute_charm_scores(charm_info, naver_for_charm, market)
+                score_inputs = _charm_score_inputs(sym, charm_info, naver_for_charm, investment_charm)
+                if score_inputs:
+                    investment_charm = compute_charm_scores(
+                        {**charm_info, **score_inputs}, naver_for_charm, market)
+                investment_charm = enrich_charm_with_ranks(investment_charm, sym, market)
+                key_metrics = get_key_metrics(charm_info, naver_for_charm, market)
             else:
                 investment_charm = {"smart_score": None, "sub_scores": {}, "available_count": 0, "smart_score_str": "N/A"}
                 key_metrics = {"market_cap_str": "N/A", "per_str": "N/A", "pbr_str": "N/A", "psr_str": "N/A", "roe_str": "N/A", "dy_str": "N/A"}
@@ -22300,8 +22414,9 @@ input::placeholder{color:#484f58}
 .charm-radar-summary-card .charm-radar-canvas{width:100%;height:auto;max-width:380px;max-height:320px;aspect-ratio:420/340;display:block;margin:0 auto}
 /* 스마트스코어·업종은 그래프 카드 오른쪽 위에 얹고, 카드가 좁으면 그래프 위쪽 줄로 내린다. */
 .charm-radar-summary-card{position:relative;flex-direction:column;container-type:inline-size}
-.charm-radar-badge{position:absolute;top:10px;right:10px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:46%}
+.charm-radar-badge{position:absolute;top:10px;right:10px;display:flex;flex-direction:column;gap:4px;min-width:150px;max-width:calc(50% - 44px)}
 .charm-radar-badge .charm-rank-row{gap:10px;padding:6px 10px}
+.charm-radar-badge .charm-rank-label{white-space:nowrap}
 .charm-radar-badge .charm-rank-val{font-size:12px;text-align:right;word-break:keep-all}
 @container (max-width:440px){.charm-radar-badge{position:static;align-self:flex-end;max-width:100%;margin:8px 8px 0 0}}
 .charm-radar-title{font-size:12px;font-weight:700;color:#cdd9e5}
@@ -24824,7 +24939,9 @@ function renderDiagnosis(d, isKrx) {
 
     // 레이더 차트 HTML (Canvas)
     const radarId = 'charm-radar-' + Math.random().toString(36).slice(2,8);
-    const hasCompleteRadarData = subScoresForRadar.every(v => v != null);
+    // 스마트스코어와 같은 기준(3개 축 이상)으로 그린다. 값이 없는 축은 N/A 로 두고 점을 찍지 않는다.
+    const canDrawRadar = subScoresForRadar.filter(v => v != null).length >= 3;
+    const missingAxisNames = subDefs.filter((sd, i) => subScoresForRadar[i] == null).map(sd => sd.label).join(', ');
     const percentileOrNa = v => isFiniteValue(v) ? `상위 ${Number(v).toFixed(2)}%` : 'N/A';
 
     // 상세 목록 HTML
@@ -24853,9 +24970,9 @@ function renderDiagnosis(d, isKrx) {
               <div class="charm-rank-row"><span class="charm-rank-label">스마트스코어</span><span class="charm-rank-val">${smartDisplay}</span></div>
               <div class="charm-rank-row"><span class="charm-rank-label">업종</span><span class="charm-rank-val">${_escPrediction(industry)}</span></div>
             </div>
-${hasCompleteRadarData
+${canDrawRadar
               ? `<canvas id="${radarId}" class="charm-radar-canvas" width="420" height="340"></canvas>`
-              : `<div class="empty-note" style="text-align:center;color:#8b949e;padding:24px 12px">5개 축 중 ${Number(charm.available_count || 0)}/5개만 계산되어 레이더 차트는 표시하지 않습니다.</div>`}
+              : `<div class="empty-note" style="text-align:center;color:#8b949e;padding:24px 12px">5개 축 중 ${Number(charm.available_count || 0)}/5개만 계산되어 레이더 차트는 표시하지 않습니다.<br>비어 있는 항목: ${missingAxisNames}</div>`}
           </div>
           <div class="charm-rank-card charm-metric-column">${metricRows}</div>
         </div>
@@ -24868,10 +24985,10 @@ ${hasCompleteRadarData
 
 // 레이더 그리기 - 탭 숨김 상태에서도 고정 크기로 렌더링, 전환 시 재시도
     // 전역 캐시로 탭 전환 시에도 다시 그릴 수 있도록 보관
-    window._lastRadar = { radarId, hasCompleteRadarData, subScoresForRadar: [...subScoresForRadar], smartColor, smartDisplay };
+    window._lastRadar = { radarId, canDrawRadar, subScoresForRadar: [...subScoresForRadar], smartColor, smartDisplay };
     const _drawRadarNow = () => {
       const canvas = document.getElementById(radarId);
-      if (!canvas || !hasCompleteRadarData) return false;
+      if (!canvas || !canDrawRadar) return false;
       const ctx = canvas.getContext('2d');
       if (!ctx) return false;
       const W = 420, H = 340;
@@ -24883,7 +25000,7 @@ ${hasCompleteRadarData
       ctx.setTransform(dpr,0,0,dpr,0,0);
       const scores = subScoresForRadar;
       const axisLabels = ['성장성','독점력','안정성','수익성','현금력'];
-      const axisScores = scores.map(score => Math.round(score));
+      const axisScores = scores.map(score => score == null ? 'N/A' : Math.round(score));
       const CX = W/2, CY = 170, R = 108;
       // 배경 그리드
       ctx.clearRect(0,0,W,H);
@@ -24911,15 +25028,15 @@ ${hasCompleteRadarData
         ctx.lineWidth = 1;
         ctx.stroke();
       }
-      // 데이터 폴리곤
-      ctx.beginPath();
-      for (let i=0;i<5;i++) {
+      // 데이터 폴리곤 — 값이 없는 축은 건너뛴다(0점처럼 안쪽으로 꺾지 않는다).
+      const points = [];
+      scores.forEach((score, i) => {
+        if (score == null) return;
         const ang = -Math.PI/2 + i*2*Math.PI/5;
-        const v = (scores[i] == null ? 0 : scores[i]) / 100;
-        const x = CX + Math.cos(ang)*R*v;
-        const y = CY + Math.sin(ang)*R*v;
-        if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-      }
+        points.push([CX + Math.cos(ang)*R*score/100, CY + Math.sin(ang)*R*score/100]);
+      });
+      ctx.beginPath();
+      points.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
       ctx.closePath();
       ctx.fillStyle = smartColor + '33';
       ctx.fill();
@@ -24927,11 +25044,7 @@ ${hasCompleteRadarData
       ctx.lineWidth = 2;
       ctx.stroke();
       // 포인트
-      for (let i=0;i<5;i++) {
-        const ang = -Math.PI/2 + i*2*Math.PI/5;
-        const v = (scores[i] == null ? 0 : scores[i]) / 100;
-        const x = CX + Math.cos(ang)*R*v;
-        const y = CY + Math.sin(ang)*R*v;
+      points.forEach(([x, y]) => {
         ctx.beginPath();
         ctx.arc(x,y,4,0,Math.PI*2);
         ctx.fillStyle = smartColor;
@@ -24939,7 +25052,7 @@ ${hasCompleteRadarData
         ctx.strokeStyle = '#0d1117';
         ctx.lineWidth = 1.5;
         ctx.stroke();
-      }
+      });
       // 축 이름과 실제 점수를 분리해 숫자를 더 크게 읽을 수 있게 한다.
       ctx.shadowColor = 'rgba(0,0,0,0.45)';
       ctx.shadowBlur = 0;
@@ -24960,7 +25073,7 @@ ${hasCompleteRadarData
         ctx.fillStyle = '#cdd9e5';
         ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif';
         ctx.fillText(axisLabels[i], x, y - 7);
-        ctx.fillStyle = smartColor;
+        ctx.fillStyle = scores[i] == null ? '#8b949e' : smartColor;
         ctx.font = '700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
         ctx.fillText(String(axisScores[i]), x, y + 8);
       }

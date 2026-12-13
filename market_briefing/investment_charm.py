@@ -78,6 +78,18 @@ def _score_to_stars(score: Optional[float]) -> Tuple[str, int]:
         return "★★☆☆☆", 2
     return "★☆☆☆☆", 1
 
+def _statement_fx(info: Dict[str, Any]) -> Optional[float]:
+    """재무제표 통화 1단위의 거래 통화 값. 두 통화가 같으면 1, 다른데 환율이 없으면 None(ADR 등)."""
+    financial, quote = info.get("financialCurrency"), info.get("currency")
+    if financial and quote and financial != quote:
+        return _safe_float(info.get("_fx"))
+    return 1.0
+
+def _is_deposit_taker(info: Dict[str, Any]) -> bool:
+    """은행처럼 예금·고객 돈이 부채인 금융사: 금융업인데 부채비율·유동비율·당좌비율이 하나도 없다."""
+    return info.get("sector") == "Financial Services" and all(
+        info.get(key) is None for key in ("debtToEquity", "currentRatio", "quickRatio"))
+
 # ── 5개 세부 진단 ─────────────────────────────────────────────────────
 
 def score_growth(info: Dict[str, Any], naver: Dict[str, Any]) -> Optional[float]:
@@ -129,6 +141,8 @@ def score_monopoly(info: Dict[str, Any], naver: Dict[str, Any], market_cap: Opti
     grossMargins, operatingMargins, profitMargins, ROE, marketCap 기반.
     2개 이상 지표가 있어야 평가, 아니면 N/A."""
     gross = _safe_float(info.get("grossMargins"))
+    if gross == 0:   # 야후는 매출총이익이 없는 업종(은행 등)에 0 을 채워 보낸다
+        gross = None
     opm = _safe_float(info.get("operatingMargins"))
     if opm is None:
         opm = _safe_float(naver.get("op_margin"))
@@ -202,7 +216,17 @@ def score_monopoly(info: Dict[str, Any], naver: Dict[str, Any], market_cap: Opti
     return sum(vals) / len(vals)
 
 def score_safety(info: Dict[str, Any], naver: Dict[str, Any]) -> Optional[float]:
-    """재무안전성: debtToEquity, currentRatio, quickRatio"""
+    """재무안전성: debtToEquity, currentRatio, quickRatio. 은행·여신은 자기자본비율."""
+    # 은행은 예금이 부채라 부채비율·유동비율로 볼 수 없다. 자본÷자산(%)을 쓴다. 구간은 바젤Ⅲ 최저
+    # 레버리지비율 3%, 미국 '자본 양호' 5% 를 바닥으로 둔다(2026-12 은행·여신 27곳 5.4~16.4%, 중앙 8.2%).
+    equity_ratio = _safe_float(info.get("_equity_ratio"))
+    if equity_ratio is not None:
+        for floor, score in ((12, 90), (9, 75), (6, 55), (4, 30)):
+            if equity_ratio >= floor:
+                return float(score)
+        return 10.0
+    if _is_deposit_taker(info):
+        return None   # 네이버 부채비율(예금 포함 수천 %)로 대신 채점하지 않는다
     debt = _safe_float(info.get("debtToEquity"))
     if debt is None:
         debt = _safe_float(naver.get("debt"))
@@ -328,7 +352,10 @@ def score_cash(info: Dict[str, Any]) -> Optional[float]:
     - FCF yield = freeCashflow / marketCap
     - OCF margin = operatingCashflow / totalRevenue
     - FCF conversion = freeCashflow / netIncome
+    은행은 산출하지 않는다 — 영업현금흐름이 예금·대출 증감이라 돈 버는 힘을 뜻하지 않는다.
     """
+    if _is_deposit_taker(info):
+        return None
     ocf = _safe_float(info.get("operatingCashflow"))
     fcf = _safe_float(info.get("freeCashflow"))
     mc = _safe_float(info.get("marketCap"))
@@ -338,9 +365,10 @@ def score_cash(info: Dict[str, Any]) -> Optional[float]:
         net = _safe_float(info.get("netIncome"))
 
     vals = []
-    # FCF yield
-    if fcf is not None and mc is not None and mc != 0:
-        y = fcf / mc * 100
+    # FCF yield — FCF 는 재무제표 통화, 시가총액은 거래 통화다. 환율 없이는 나누지 않는다.
+    fx = _statement_fx(info)
+    if fcf is not None and fx and mc is not None and mc != 0:
+        y = fcf * fx / mc * 100
         if y > 8:
             vals.append(90)
         elif y > 4:
@@ -444,7 +472,7 @@ def get_key_metrics(info: Dict[str, Any], naver: Dict[str, Any], market: str) ->
     # 재무제표 통화와 거래 통화가 다르면(ADR 등) 야후의 PBR·PSR 은 두 통화가 섞인 값이다.
     mixed = bool(info.get("financialCurrency") and info.get("currency")
                  and info.get("financialCurrency") != info.get("currency"))
-    fx = _safe_float(info.get("_fx")) if mixed else 1.0
+    fx = _statement_fx(info)
 
     def in_quote_currency(key: str) -> Optional[float]:
         value = _safe_float(info.get(key))
@@ -600,6 +628,8 @@ def compute_charm_scores(info: Dict[str, Any], naver: Dict[str, Any], market: st
         "overall_stars": _score_to_stars(smart),
         "available_count": len(avail),
         "total_count": 5,
+        # 자료가 없는 것이 아니라 산출하지 않는 축 — 재무제표로 채우려 하지 않는다.
+        "not_applicable": ["cash"] if _is_deposit_taker(info) else [],
         "is_reliable": len(avail) >= 4,
         # 순위/백분위는 전체 모집단이 없으므로 N/A
         "overall_rank": None,
