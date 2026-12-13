@@ -22488,7 +22488,7 @@ input::placeholder{color:#484f58}
 
       <!-- 예측 탭 -->
       <div id="tab-forecast" style="display:none">
-        <!-- 화면 순서: ① 결론 → ② 전망 → ③ 지금 할 일 → ④ 살 가격 → ⑤ 손절·목표 → ⑥ 판단 근거 -->
+        <!-- 화면 순서: ① 결론 → ② 전망 → ③ 살 가격 → ④ 손절·목표 → ⑤ 지금 할 일 → ⑥ 판단 근거 -->
         <div class="card">
           <div class="card-title">🔮 핵심 판단과 현재 상태</div>
           <div id="fx-verdict-section" class="fx"></div>
@@ -22498,7 +22498,6 @@ input::placeholder{color:#484f58}
           <div class="card-title">🧭 조건부 시나리오와 무효화 조건</div>
           <div id="prediction-scenarios-section"></div>
         </div>
-        <div id="box-execution-section" hidden></div>
         <!-- 매수 전략 카드: 현재가 분석 → 가격 구간 → 분할 매수 흐름 통합 -->
         <div class="card forecast-entry-group">
           <div class="card-title" id="forecast-entry-title">🎯 진입 전략</div>
@@ -22511,6 +22510,7 @@ input::placeholder{color:#484f58}
           <div id="risk-event-banner"></div>
           <div class="risk-grid" id="risk-grid"></div>
         </div>
+        <div id="box-execution-section" hidden></div>
         <!-- 판단 근거: 돌파·이탈 → 동적 RSI → AI·패턴 -->
         <div class="card">
           <div class="card-title">🧠 AI·패턴 보조 진단</div>
@@ -26293,7 +26293,6 @@ function renderForecast(d, isKrx) {
       : '';
     rgEl.innerHTML = `
       ${provisionalRiskHtml}
-      ${commonStopHtml}
       ${riskEntries.map(sc => {
         // ── 눌림목 정밀 목표가 — 1차(중립적) · 2차(공격적)만 복원, 손절/트레일링은 제외 ──
         const pbHtml = (() => {
@@ -26431,7 +26430,8 @@ function renderForecast(d, isKrx) {
             }).join('')}
           </div>` : ''}
         </div>`;
-      }).join('')}`;
+      }).join('')}
+      ${commonStopHtml}`;
   }
 }
 
