@@ -19559,6 +19559,7 @@ def route(path: str, params: Dict) -> Dict:
                 "volume": _live_volume_series if len(_live_volume_series) == len(dd.get("Close") or []) else dd.get("Volume", []),
                 "ma20": dd.get("MA20", []),
                 "ma60": dd.get("MA60", []),
+                "ma120": dd.get("MA120", []),
                 "bb_upper": dd.get("BB_Upper", []),
                 "bb_lower": dd.get("BB_Lower", []),
                 "rsi": dd.get("RSI", []),
@@ -19820,6 +19821,30 @@ def route(path: str, params: Dict) -> Dict:
             ticker, market, company or ticker,
             params.get("sector", "").strip(), params.get("industry", "").strip(),
         )
+
+    # 기업 정보 탭(애널리스트 컨센서스·실적 추이·일정): 종목 분석과 따로 지연 로딩해 /api/stock 응답을 늦추지 않는다.
+    # 표시 전용 — 방향 확률·점수에 반영하지 않는다(market_briefing/company_profile.py, docs/company_profile_20261215.md).
+    if path == "/api/company":
+        ticker_raw = str(params.get("ticker", "")).strip()
+        if not ticker_raw:
+            return {"ok": False, "reason": "ticker 파라미터가 필요합니다."}
+        ticker = ticker_raw.upper()
+        market = str(params.get("market", "")).upper()
+        if not (ticker.endswith((".KS", ".KQ")) or market in {"KRX", "US"}):
+            resolved_ticker, resolved_market, _resolved_name = resolve_ticker(ticker_raw)
+            if not resolved_ticker:
+                return {"ok": False, "reason": f"'{ticker_raw}' 종목을 확인하지 못했습니다."}
+            ticker, market = resolved_ticker, resolved_market
+        if not re.match(r"^[A-Za-z0-9.\-^=]{1,15}$", ticker):
+            return {"ok": False, "reason": "종목 코드 형식이 올바르지 않습니다."}
+        market = "KRX" if market == "KRX" or ticker.endswith((".KS", ".KQ")) else "US"
+        try:
+            from market_briefing.company_profile import fetch_company_profile
+            # 가격은 받지 않는다: 상승여력은 목표가와 같은 출처(야후)의 현재가로 맞추고, 결과를 종목·날짜별로 캐시한다.
+            return fetch_company_profile(ticker, market)
+        except Exception as exc:
+            _log_route_issue(ticker, "company_profile", exc)
+            return {"ok": False, "reason": "기업 정보를 가져오는 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."}
 
     # ── market_briefing 통합 엔드포인트 ─────────────────────────────────────
     # k-ant-daily 로직을 이식한 3가지 분석 모듈
@@ -21517,6 +21542,27 @@ input::placeholder{color:#484f58}
 .ovs-watch{color:#d29922;font-weight:700}
 
 /* 피봇 포인트 테이블 */
+/* 기업 정보 탭 */
+.co-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
+.co-stat{background:#0d1117;border:1px solid #21262d;border-radius:10px;padding:10px;text-align:center}
+.co-stat .k{font-size:10px;color:#8b949e}
+.co-stat .v{font-size:15px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums;color:#e6edf3}
+.co-stat .s{font-size:10px;margin-top:2px;color:#8b949e}
+.co-range{position:relative;height:22px;margin:10px 4px 6px}
+.co-range .base{position:absolute;left:0;right:0;top:9px;height:4px;border-radius:2px;background:#21262d}
+.co-range .bar{position:absolute;top:9px;height:4px;border-radius:2px;background:linear-gradient(90deg,#f85149,#d29922,#3fb950)}
+.co-range .tick{position:absolute;top:5px;width:2px;height:12px;background:#2dd4bf}
+.co-range .pin{position:absolute;top:1px;width:3px;height:20px;border-radius:1px;background:#e6edf3}
+.co-dist{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:6px 0;background:#21262d}
+.co-dist span{display:block;height:100%}
+.co-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:8px}
+.co-table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.co-table th{font-size:10px;color:#8b949e;font-weight:600;text-align:right;padding:5px 7px;border-bottom:1px solid #30363d;white-space:nowrap}
+.co-table td{text-align:right;padding:5px 7px;border-bottom:1px solid #21262d;white-space:nowrap;color:#c9d1d9}
+.co-table th:first-child,.co-table td:first-child{text-align:left}
+.co-sub{font-size:11px;font-weight:600;color:#8b949e;margin:12px 0 4px}
+.co-note{font-size:11px;color:#6e7681;line-height:1.55;margin-top:6px}
+.co-pos{color:#3fb950}.co-neg{color:#f85149}
 .pivot-table{width:100%;border-collapse:collapse;font-size:12px}
 .pivot-table th{padding:8px 10px;text-align:center;color:#8b949e;font-size:11px;border-bottom:1px solid #30363d;font-weight:500;white-space:nowrap}
 .pivot-table td{padding:7px 10px;text-align:center;border-bottom:1px solid #21262d;white-space:nowrap}
@@ -22661,6 +22707,7 @@ input::placeholder{color:#484f58}
         <button class="tab-btn" onclick="switchTab('report')" style="display:none">📝 단계별 리포트</button>
         <button class="tab-btn" onclick="switchTab('forecast')">🔮 예측</button>
         <button class="tab-btn" onclick="switchTab('news')">📰 뉴스</button>
+        <button class="tab-btn" id="tab-company-btn" onclick="switchTab('company')">🏢 기업정보</button>
         <button class="tab-btn" id="tab-evening-btn" onclick="switchTab('evening')" style="display:none">🏭 동종업계 전망</button>
       </div>
 
@@ -22755,6 +22802,27 @@ input::placeholder{color:#484f58}
             <div class="card-title">📋 최근 공시</div>
             <div id="disclosure-list"></div>
           </div>
+        </div>
+      </div>
+
+      <!-- 기업 정보 탭: 애널리스트 컨센서스 · 실적 추이 · 일정 (표시 전용, 방향 확률·점수에 반영하지 않음) -->
+      <div id="tab-company" style="display:none">
+        <div id="company-loading" class="empty-note" style="display:none;text-align:center;padding:14px">기업 정보를 불러오는 중...</div>
+        <div id="company-error" class="empty-note" style="display:none"></div>
+        <div id="company-content" style="display:none">
+          <div class="card">
+            <div class="card-title">🎯 애널리스트 컨센서스</div>
+            <div id="company-analyst"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">📈 실적 추이 · EPS</div>
+            <div id="company-financials"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">📅 일정 · 배당</div>
+            <div id="company-events"></div>
+          </div>
+          <div class="co-note" id="company-footnote"></div>
         </div>
       </div>
 
@@ -24016,6 +24084,9 @@ async function analyze(tickerOverride = '') {
     if (eveningTabBtn) eveningTabBtn.style.display = '';
     resetPeerIndustryTab();
     loadPeerIndustryOutlook(d);
+    // 기업 정보 탭은 새 종목마다 비우고, 탭을 열 때(또는 이미 열려 있으면 지금) 한 번 불러온다.
+    resetCompanyTab();
+    if (currentTab === 'company') loadCompanyProfile(d);
   } catch(e) {
     if (requestId !== _analysisRequestId) return;
     const timedOut = e && e.name === 'AbortError';
@@ -24902,12 +24973,12 @@ function renderDiagnosis(d, isKrx) {
     const dyColor = dyRaw == null ? '#8b949e' : dyRaw >= 2 ? '#3fb950' : dyRaw >= 1 ? '#58a6ff' : dyRaw > 0 ? '#d29922' : '#8b949e';
     const metricNotes = (km && km.notes) || {};
     const metricRows = [
-      ['시가총액', fMktcapDisplay, '#e6edf3', metricNotes.market_cap],
-      ['PER', fPerVal, fPerColor, metricNotes.per],
-      ['PBR', fPbrVal, fPbrColor],
-      ['PSR', psrVal, psrColor],
-      ['ROE', roeVal, roeColor],
-      ['DY', dyVal, dyColor],
+      ['시가총액 (기업 규모)', fMktcapDisplay, '#e6edf3', metricNotes.market_cap],
+      ['PER (주가수익비율)', fPerVal, fPerColor, metricNotes.per],
+      ['PBR (주가순자산비율)', fPbrVal, fPbrColor],
+      ['PSR (주가매출비율)', psrVal, psrColor],
+      ['ROE (자기자본이익률)', roeVal, roeColor],
+      ['DY (배당수익률)', dyVal, dyColor],
     ].map(([label, value, color, note]) => `<div class="charm-rank-row"><span class="charm-rank-label">${label}</span><span class="charm-rank-val" style="color:${color}">${note ? `<small class="charm-metric-note">${_escPrediction(note)}</small>` : ''}${_escPrediction(value || 'N/A')}</span></div>`).join('');
 
     // 5개 세부 항목 정의 (고정 순서)
@@ -27447,6 +27518,12 @@ function renderCharts(d, isKrx) {
     const ma60 = chart.addLineSeries({ color: '#a78bfa', lineWidth: 1, title: 'MA60' });
     ma60.setData(cd.ma60.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
 
+    // MA120 — 국내 투자자가 장기 추세선으로 보는 120일선. 봉이 120개 미만이라 값이 없으면 그리지 않는다.
+    if (Array.isArray(cd.ma120) && cd.ma120.some(v => v != null)) {
+      const ma120 = chart.addLineSeries({ color: '#2dd4bf', lineWidth: 1, title: 'MA120' });
+      ma120.setData(cd.ma120.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
+    }
+
     // BB
     const bbU = chart.addLineSeries({ color: 'rgba(59,130,246,0.5)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed });
     bbU.setData(cd.bb_upper.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
@@ -27538,7 +27615,7 @@ function renderCharts(d, isKrx) {
 }
 
 // ── 탭 전환 ──
-const ALL_TABS = ['chart','ai','report','forecast','news','evening'];
+const ALL_TABS = ['chart','ai','report','forecast','news','company','evening'];
 function switchTab(tab) {
   currentTab = tab;
   ALL_TABS.forEach(t => {
@@ -27555,6 +27632,8 @@ function switchTab(tab) {
     const m = onclick.match(/switchTab\('(\w+)'\)/);
     if (m) btn.classList.toggle('active', m[1] === tab);
   });
+  // 기업 정보 탭: 열 때 한 번 불러온다(종목 분석 응답과 분리해 분석 속도에 영향을 주지 않는다)
+  if (tab === 'company' && typeof loadCompanyProfile === 'function') loadCompanyProfile();
   // 저녁 검증 탭 첫 진입 시 가이드 표시
   if (tab === 'evening') {
     const content = document.getElementById('evening-content');
@@ -29093,6 +29172,304 @@ function renderFlowTab(d) {
     }
   }
 
+}
+
+// ═══════════════════════════════════════════════════════════════
+// 🏢 기업 정보 탭 — 애널리스트 컨센서스 · 실적 추이 · 일정/배당 (표시 전용)
+// ═══════════════════════════════════════════════════════════════
+let companyLoadToken = 0;
+let companyLoadedSymbol = null;
+
+function resetCompanyTab() {
+  companyLoadToken += 1;
+  companyLoadedSymbol = null;
+  ['company-loading', 'company-content', 'company-error'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
+}
+
+function _coNum(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function _coMoney(v, cur) {
+  const n = _coNum(v);
+  if (n == null) return '—';
+  const a = Math.abs(n), sign = n < 0 ? '-' : '';
+  if (cur === 'KRW') {
+    if (a >= 1e12) return sign + (a / 1e12).toLocaleString('ko-KR', {maximumFractionDigits: 2}) + '조';
+    if (a >= 1e8) return sign + Math.round(a / 1e8).toLocaleString('ko-KR') + '억';
+    return sign + Math.round(a).toLocaleString('ko-KR');
+  }
+  if (a >= 1e12) return sign + (a / 1e12).toFixed(2) + 'T';
+  if (a >= 1e9) return sign + (a / 1e9).toFixed(2) + 'B';
+  if (a >= 1e6) return sign + (a / 1e6).toFixed(1) + 'M';
+  return sign + a.toLocaleString('en-US', {maximumFractionDigits: 2});
+}
+
+function _coPrice(v, cur) {
+  const n = _coNum(v);
+  if (n == null) return '—';
+  if (cur === 'KRW') return Math.round(n).toLocaleString('ko-KR') + '원';
+  const text = n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  return cur === 'USD' || !cur ? '$' + text : text + ' ' + cur;
+}
+
+function _coEps(v, cur) {
+  const n = _coNum(v);
+  if (n == null) return '—';
+  return cur === 'KRW' ? Math.round(n).toLocaleString('ko-KR') + '원' : n.toFixed(2);
+}
+
+function _coPct(v, digits) {
+  const n = _coNum(v);
+  if (n == null) return '<span style="color:#6e7681">—</span>';
+  const cls = n > 0 ? 'co-pos' : (n < 0 ? 'co-neg' : '');
+  return '<span class="' + cls + '">' + (n > 0 ? '+' : '') + n.toFixed(digits == null ? 1 : digits) + '%</span>';
+}
+
+function _coPlain(v, digits) {
+  const n = _coNum(v);
+  return n == null ? '—' : n.toFixed(digits == null ? 1 : digits) + '%';
+}
+
+function _coYoy(pct, label) {
+  if (label) return '<span style="color:#d29922">' + _escPrediction(label) + '</span>';
+  return _coPct(pct);
+}
+
+function _coStat(key, value, sub) {
+  return '<div class="co-stat"><div class="k">' + _escPrediction(key) + '</div><div class="v">' + value +
+    '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>';
+}
+
+function _coNotes(notes) {
+  const list = (notes || []).filter(Boolean);
+  return list.length ? '<div class="co-note">' + list.map(n => '· ' + _escPrediction(n)).join('<br>') + '</div>' : '';
+}
+
+function _coEmpty(text) {
+  return '<div class="empty-note">' + _escPrediction(text) + '</div>';
+}
+
+function _coRangeBar(a, cur) {
+  const t = a.target || {};
+  const low = _coNum(t.low), high = _coNum(t.high), mean = _coNum(t.mean), price = _coNum(a.current_price);
+  if (low == null || high == null || high <= low) return '';
+  const lo = Math.min(low, price == null ? low : price), hi = Math.max(high, price == null ? high : price);
+  const pos = v => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
+  let html = '<div class="co-range"><div class="base"></div><div class="bar" style="left:' + pos(low) + '%;width:' +
+    (pos(high) - pos(low)) + '%"></div>';
+  if (mean != null) html += '<div class="tick" style="left:' + pos(mean) + '%" title="평균 목표가"></div>';
+  if (price != null) html += '<div class="pin" style="left:' + pos(price) + '%" title="현재가"></div>';
+  html += '</div><div style="display:flex;justify-content:space-between;font-size:10px;color:#8b949e">' +
+    '<span>최저 ' + _coPrice(low, cur) + '</span><span>흰 막대=현재가 · 청록=평균</span><span>최고 ' + _coPrice(high, cur) + '</span></div>';
+  return html;
+}
+
+function _coDistribution(dist, prev) {
+  if (!dist) return '';
+  const parts = [['strong_buy', '적극 매수', '#3fb950'], ['buy', '매수', '#238636'], ['hold', '보유', '#8b949e'],
+                 ['sell', '매도', '#db6d28'], ['strong_sell', '적극 매도', '#f85149']];
+  const total = dist.total || 1;
+  let bar = '<div class="co-dist">', legend = '';
+  parts.forEach(([key, label, color]) => {
+    const count = dist[key] || 0;
+    if (count > 0) bar += '<span style="width:' + (count / total * 100) + '%;background:' + color + '" title="' + label + ' ' + count + '"></span>';
+    legend += '<span style="margin-right:10px;white-space:nowrap"><span style="color:' + color + '">●</span> ' + label + ' ' + count + '</span>';
+  });
+  bar += '</div>';
+  let shift = '';
+  if (prev && _coNum(dist.bullish_pct) != null && _coNum(prev.bullish_pct) != null) {
+    const diff = dist.bullish_pct - prev.bullish_pct;
+    shift = ' · 3개월 전 ' + prev.bullish_pct.toFixed(1) + '% 대비 ' + _coPct(diff) .replace('%', '%p');
+  }
+  return '<div class="co-sub">투자의견 분포 (' + dist.total + '곳) — 매수 계열 ' + dist.bullish_pct.toFixed(1) + '%' + shift + '</div>' +
+    bar + '<div style="font-size:11px;color:#8b949e;line-height:1.7">' + legend + '</div>';
+}
+
+function _coChangesTable(changes, note, cur) {
+  if (!changes || !changes.length) return '<div class="co-sub">최근 등급·목표가 변경</div>' + _coEmpty(note || '변경 내역이 없습니다.');
+  const rows = changes.map(c => {
+    const grade = c.from_grade && c.to_grade && c.from_grade !== c.to_grade
+      ? _escPrediction(c.from_grade) + ' → ' + _escPrediction(c.to_grade) : _escPrediction(c.to_grade || '—');
+    const act = c.action_label ? ' <span style="color:#8b949e">(' + _escPrediction(c.action_label) + ')</span>' : '';
+    let target = '—';
+    if (c.target != null) {
+      const arrow = c.prior_target != null && c.prior_target !== c.target ? _coPrice(c.prior_target, cur) + ' → ' : '';
+      const dir = c.prior_target != null ? (c.target > c.prior_target ? 'co-pos' : (c.target < c.prior_target ? 'co-neg' : '')) : '';
+      target = '<span class="' + dir + '">' + arrow + _coPrice(c.target, cur) + '</span>';
+    }
+    return '<tr><td>' + _escPrediction(c.date) + '</td><td style="text-align:left">' + _escPrediction(c.firm || '—') +
+      '</td><td style="text-align:left">' + grade + act + '</td><td>' + target + '</td></tr>';
+  }).join('');
+  return '<div class="co-sub">최근 등급·목표가 변경 (최근 180일)</div><div class="co-wrap"><table class="co-table"><thead><tr>' +
+    '<th>날짜</th><th style="text-align:left">증권사</th><th style="text-align:left">투자의견</th><th>목표가</th></tr></thead><tbody>' +
+    rows + '</tbody></table></div>';
+}
+
+function renderCompanyAnalyst(a, cur) {
+  const box = document.getElementById('company-analyst');
+  if (!box) return;
+  if (!a || !a.available) {
+    box.innerHTML = _coEmpty('애널리스트 컨센서스 자료가 없습니다.') + _coNotes(a && a.notes);
+    return;
+  }
+  const t = a.target || {}, up = a.upside_pct || {};
+  const upSub = key => (up[key] == null ? '' : '현재가 대비 ' + _coPct(up[key]));
+  let html = '<div class="co-grid">' +
+    _coStat('평균 목표가', _coPrice(t.mean, cur), upSub('mean')) +
+    _coStat('중앙값', _coPrice(t.median, cur), upSub('median')) +
+    _coStat('최저', _coPrice(t.low, cur), upSub('low')) +
+    _coStat('최고', _coPrice(t.high, cur), upSub('high')) +
+    _coStat('종합 의견', _escPrediction(a.recommendation_label || '—'),
+            (a.recommendation_mean != null ? '1(적극 매수)~5(적극 매도) 중 ' + a.recommendation_mean.toFixed(2) : '')) +
+    _coStat('참여 증권사', a.opinions != null ? a.opinions + '곳' : '—', a.current_price != null ? '현재가(야후) ' + _coPrice(a.current_price, cur) : '') +
+    '</div>';
+  html += _coRangeBar(a, cur);
+  html += _coDistribution(a.distribution, a.distribution_3m_ago);
+  html += _coChangesTable(a.changes, a.changes_note, cur);
+  html += _coNotes(a.notes);
+  box.innerHTML = html;
+}
+
+function _coStatementTable(rows, cur, withGross) {
+  if (!rows || !rows.length) return '';
+  const head = '<tr><th></th>' + rows.map(r => '<th>' + _escPrediction(String(r.period).slice(0, 7)) + '</th>').join('') + '</tr>';
+  const line = (label, cell, show) => show === false ? '' :
+    '<tr><td>' + label + '</td>' + rows.map(r => '<td>' + cell(r) + '</td>').join('') + '</tr>';
+  const has = key => rows.some(r => r[key] != null);
+  return '<div class="co-wrap"><table class="co-table"><thead>' + head + '</thead><tbody>' +
+    line('매출', r => _coMoney(r.revenue, cur), has('revenue')) +
+    line('　전년 동기비', r => _coYoy(r.revenue_yoy_pct, r.revenue_yoy_label), has('revenue')) +
+    line('영업이익', r => _coMoney(r.operating_income, cur), has('operating_income')) +
+    line('　전년 동기비', r => _coYoy(r.operating_income_yoy_pct, r.operating_income_yoy_label), has('operating_income')) +
+    line('순이익', r => _coMoney(r.net_income, cur), has('net_income')) +
+    line('　전년 동기비', r => _coYoy(r.net_income_yoy_pct, r.net_income_yoy_label), has('net_income')) +
+    line('매출총이익률', r => _coPlain(r.gross_margin_pct), withGross && has('gross_margin_pct')) +
+    line('영업이익률', r => _coPlain(r.operating_margin_pct), has('operating_margin_pct')) +
+    line('순이익률', r => _coPlain(r.net_margin_pct), has('net_margin_pct')) +
+    line('EPS', r => _coEps(r.eps, cur) + (r.eps_source === 'reported' ? '<sup style="color:#6e7681">*</sup>' : ''), has('eps')) +
+    line('　전년 동기비', r => _coYoy(r.eps_yoy_pct, r.eps_yoy_label), has('eps')) +
+    '</tbody></table></div>';
+}
+
+function _coSurpriseTable(items, beats, cur) {
+  if (!items || !items.length) return '';
+  const rows = items.map(s => '<tr><td>' + _escPrediction(s.date) + '</td><td>' + _coEps(s.estimate, cur) + '</td><td>' +
+    _coEps(s.reported, cur) + '</td><td>' + _coPct(s.surprise_pct) + '</td></tr>').join('');
+  return '<div class="co-sub">EPS 예상 대비 실적 — 최근 ' + items.length + '분기 중 ' + beats + '분기 상회</div>' +
+    '<div class="co-wrap"><table class="co-table"><thead><tr><th>발표일</th><th>예상</th><th>실적</th><th>서프라이즈</th></tr></thead><tbody>' +
+    rows + '</tbody></table></div>';
+}
+
+function renderCompanyFinancials(f) {
+  const box = document.getElementById('company-financials');
+  if (!box) return;
+  if (!f || !f.available) {
+    box.innerHTML = _coEmpty('분기·연간 실적 자료가 없습니다.') + _coNotes(f && f.notes);
+    return;
+  }
+  const cur = f.currency;
+  const unit = cur ? ' (' + _escPrediction(cur) + ')' : '';
+  let html = '';
+  if (f.quarterly && f.quarterly.length) html += '<div class="co-sub" style="margin-top:0">분기 실적' + unit + '</div>' + _coStatementTable(f.quarterly, cur, true);
+  if (f.annual && f.annual.length) html += '<div class="co-sub">연간 실적' + unit + '</div>' + _coStatementTable(f.annual, cur, true);
+  html += _coSurpriseTable(f.eps_surprises, f.eps_beats, f.surprise_currency || cur);
+  html += _coNotes(f.notes);
+  box.innerHTML = html;
+}
+
+function renderCompanyEvents(e, cur) {
+  const box = document.getElementById('company-events');
+  if (!box) return;
+  if (!e || !e.available) {
+    box.innerHTML = _coEmpty('예정된 실적 발표·배당 일정 자료가 없습니다.') + _coNotes(e && e.notes);
+    return;
+  }
+  let html = '';
+  const n = e.next_earnings;
+  if (n) {
+    const dday = n.days_left === 0 ? 'D-DAY' : 'D-' + n.days_left;
+    html += '<div class="co-grid">' +
+      _coStat('다음 실적 발표', _escPrediction(n.date), dday) +
+      _coStat('EPS 예상 평균', _coEps(n.eps_avg, cur), n.eps_low != null && n.eps_high != null ? _coEps(n.eps_low, cur) + ' ~ ' + _coEps(n.eps_high, cur) : '') +
+      _coStat('매출 예상 평균', _coMoney(n.revenue_avg, n.revenue_currency || cur),
+              n.revenue_currency && n.revenue_currency !== cur ? '재무제표 통화 ' + _escPrediction(n.revenue_currency) : '') + '</div>';
+    html += _coNotes([n.note]);
+  }
+  const d = e.dividend;
+  if (d) {
+    const exLabel = d.ex_date_is_upcoming ? '배당락일 (예정)' : '최근 배당락일';
+    html += '<div class="co-sub">배당</div><div class="co-grid">' +
+      _coStat(exLabel, _escPrediction(d.ex_date || '—'), d.days_to_ex != null ? 'D-' + d.days_to_ex : '') +
+      _coStat('지급일', _escPrediction(d.pay_date || '—'), '') +
+      _coStat('최근 12개월 배당', d.ttm_amount != null ? _coEps(d.ttm_amount, cur) : '—', d.ttm_payments ? d.ttm_payments + '회 지급' : '') +
+      _coStat('시가배당률', d.ttm_yield_pct != null ? d.ttm_yield_pct.toFixed(2) + '%' : '—', '12개월 합 ÷ 현재가') + '</div>';
+    if (d.history && d.history.length) {
+      html += '<div class="co-wrap"><table class="co-table"><thead><tr><th>배당락일</th><th>주당 배당</th></tr></thead><tbody>' +
+        d.history.map(h => '<tr><td>' + _escPrediction(h.date) + '</td><td>' + _coEps(h.amount, cur) + '</td></tr>').join('') +
+        '</tbody></table></div>';
+    }
+  }
+  html += _coNotes(e.notes);
+  box.innerHTML = html;
+}
+
+function renderCompanyProfile(p) {
+  const cur = p.currency;
+  renderCompanyAnalyst(p.analyst, cur);
+  renderCompanyFinancials(p.financials);
+  renderCompanyEvents(p.events, cur);
+  const foot = document.getElementById('company-footnote');
+  if (foot) {
+    foot.textContent = '출처 ' + (p.source || 'Yahoo Finance') + ' · 기준 ' + (p.as_of || '') +
+      ' · 참고용 표시 정보이며 방향 확률·점수·진입 구간에는 반영하지 않습니다.' +
+      (p.fetch_errors ? ' 일부 항목은 가져오지 못했습니다.' : '');
+  }
+}
+
+async function loadCompanyProfile(analysisData) {
+  const d = analysisData || currentData;
+  if (!d || !d.symbol) return;
+  if (companyLoadedSymbol === d.symbol) return;          // 같은 종목은 한 번만(탭을 오갈 때 다시 부르지 않음)
+  companyLoadedSymbol = d.symbol;
+  const requestToken = ++companyLoadToken;
+  const loading = document.getElementById('company-loading');
+  const content = document.getElementById('company-content');
+  const errorBox = document.getElementById('company-error');
+  if (loading) loading.style.display = 'block';
+  if (content) content.style.display = 'none';
+  if (errorBox) errorBox.style.display = 'none';
+  const query = 'ticker=' + encodeURIComponent(d.symbol) + '&market=' + encodeURIComponent(d.market || '');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 40000);
+  try {
+    const response = await fetch('/api/company?' + query, {signal: controller.signal});
+    if (!response.ok) throw new Error('서버 오류 ' + response.status);
+    const payload = await response.json();
+    if (!payload.ok) throw new Error(payload.reason || '기업 정보가 없습니다.');
+    if (requestToken !== companyLoadToken) return;
+    renderCompanyProfile(payload);
+    if (loading) loading.style.display = 'none';
+    if (content) content.style.display = 'block';
+  } catch (error) {
+    if (requestToken !== companyLoadToken) return;
+    companyLoadedSymbol = null;                          // 실패하면 탭을 다시 열 때 재시도
+    if (loading) loading.style.display = 'none';
+    if (errorBox) {
+      errorBox.style.display = 'block';
+      const why = error && error.name === 'AbortError' ? '응답이 늦어 중단했습니다' : (error && error.message) || '알 수 없는 오류';
+      errorBox.innerHTML = '기업 정보를 불러오지 못했습니다: ' + _escPrediction(why) +
+        ' · 기본 종목 분석 결과는 계속 표시합니다. <button class="tab-btn" style="margin-left:8px" onclick="loadCompanyProfile()">다시 시도</button>';
+    }
+    console.warn('[company] 로드 실패:', error && error.message);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -31408,6 +31785,13 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
             except Exception:
                 _smx, _swr = 120, 300
             cache_control = f"public, s-maxage={_smx}, stale-while-revalidate={_swr}"
+
+        elif path == "/api/company" and isinstance(data, dict) and not data.get("ok"):
+            # 수집 실패는 CDN 에 남기지 않는다(다시 열면 바로 재시도되도록)
+            cache_control = "no-store"
+        elif path == "/api/company":
+            # 목표가·실적·배당 일정은 하루에 몇 번 바뀌는 느린 자료(서버 캐시 30분과 맞춤)
+            cache_control = "public, s-maxage=600, stale-while-revalidate=1800"
 
         elif path in ("/api/stock", "/api/price", "/api/alert/quote", "/api/trade-signal"):
             # 실시간 현재가 포함 응답 — 캐시 금지.
