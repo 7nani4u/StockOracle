@@ -4,10 +4,11 @@ import subprocess
 from api.index import HTML
 
 
-def test_forecast_follows_decision_evidence_scenarios_entry_execution_risk():
+def test_forecast_follows_decision_scenarios_entry_risk_execution_evidence():
+    """2026-12-13 화면 순서: ① 결론 → ② 전망 → ③ 살 가격 → ④ 손절·목표 → ⑤ 지금 할 일 → ⑥ 판단 근거."""
     tab = HTML.split('<div id="tab-forecast"', 1)[1].split('<!-- 뉴스 탭 -->', 1)[0]
-    ids = ['prediction-overview-section', 'prediction-ai-context-section',
-           'prediction-scenarios-section', 'buy-price-section', 'box-execution-section', 'risk-grid']
+    ids = ['prediction-overview-section', 'prediction-scenarios-section', 'buy-price-section',
+           'risk-grid', 'box-execution-section', 'prediction-ai-context-section']
     positions = [tab.index(f'id="{key}"') for key in ids]
     assert positions == sorted(positions)
     assert '.forecast-guide:empty{display:none}' in HTML

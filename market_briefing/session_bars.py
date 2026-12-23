@@ -45,12 +45,28 @@ def _local_now(market: Any, now: _dt.datetime | None = None) -> _dt.datetime | N
     return current.astimezone(zone)
 
 
+def _regular_minutes(market: Any, day: _dt.date) -> tuple[int, int]:
+    """그날 정규장 시작·종료(자정 기준 분). 수능일·새해 첫 거래일(지연 개장)과 미국 조기 폐장을 거래소 달력에서 읽는다.
+
+    수능일은 16:30 에 끝나는데 15:30 으로 고정해 두면 15:50~16:30 의 누적 거래량을 확정값으로 읽었다.
+    """
+    _, start, end = _SESSIONS[_market_key(market)]
+    try:
+        from .market_sessions import regular_hours
+        hours = regular_hours(market, day)
+    except Exception:
+        hours = None
+    if hours is None:
+        return start, end
+    return tuple(h.hour * 60 + h.minute for h in hours)
+
+
 def regular_session_open(market: Any, now: _dt.datetime | None = None) -> bool:
-    """현지 시계 기준 평일 정규장 시간(종료 후 SETTLE_MINUTES 포함)인지. 공휴일은 판별하지 않는다."""
+    """평일 정규장 시간(종료 후 SETTLE_MINUTES 포함)인지. 공휴일은 판별하지 않는다(호출쪽이 막대 날짜로 거른다)."""
     local = _local_now(market, now)
     if local is None or local.weekday() >= 5:
         return False
-    _, start, end = _SESSIONS[_market_key(market)]
+    start, end = _regular_minutes(market, local.date())
     minutes = local.hour * 60 + local.minute
     return start <= minutes < end + SETTLE_MINUTES
 

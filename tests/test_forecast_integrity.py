@@ -119,7 +119,8 @@ vm.createContext(sandbox);
 vm.runInContext(SOURCE, sandbox);
 const data = DATA;
 sandbox.renderForecast(data, true);
-const first = {overview: elements['prediction-overview-section'].innerHTML,
+const first = {overview: elements['prediction-overview-section'].innerHTML
+                 + elements['prediction-timing-section'].innerHTML,
                risk: elements['risk-grid'].innerHTML};
 data.risk_scenarios = null;
 data.buy_price = {};
@@ -207,13 +208,13 @@ vm.createContext(sandbox);
 vm.runInContext(SOURCE, sandbox);
 const data = DATA;
 sandbox.renderPredictionSections(data, false);
-const ready = elements['prediction-overview-section'].innerHTML;
+const ready = elements['prediction-timing-section'].innerHTML;
 data.prediction_outlook.dynamic_rsi.purchase_timing.state = 'armed';
 data.prediction_outlook.dynamic_rsi.purchase_timing.conditions_met = 2;
 data.prediction_outlook.dynamic_rsi.purchase_timing.conditions[2].met = false;
 data.prediction_outlook.dynamic_rsi.purchase_timing.entry_plan = null;
 sandbox.renderPredictionSections(data, false);
-console.log(JSON.stringify({ready, waiting: elements['prediction-overview-section'].innerHTML}));
+console.log(JSON.stringify({ready, waiting: elements['prediction-timing-section'].innerHTML}));
 """.replace("SOURCE", json.dumps(source, ensure_ascii=False)).replace(
         "DATA", json.dumps(payload, ensure_ascii=False)
     )

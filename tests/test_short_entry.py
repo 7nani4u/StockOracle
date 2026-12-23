@@ -530,8 +530,9 @@ def test_non_us_and_disabled_get_no_block(monkeypatch):
     assert build(response, daily, FakeYf()) is None
 
 
-@pytest.mark.parametrize("days, mode", [((1, 4), "reference"), ((1, 5), "alternative"), ((3, 12), "alternative")])
-def test_card_is_built_when_the_first_step_period_reaches_four_sessions(monkeypatch, days, mode):
+# 2026-12-13: 표시 기준이 '기준 단계의 상한 4거래일 이상'에서 '1차 구간의 가장 이른 예상 기간 3거래일 이상(1일·2일 없음)'으로 바뀌었다.
+@pytest.mark.parametrize("days, mode", [((3, 4), "reference"), ((3, 5), "alternative"), ((3, 12), "alternative")])
+def test_card_is_built_when_the_first_zone_has_no_one_or_two_day_step(monkeypatch, days, mode):
     sed.clear_cache()
     monkeypatch.setenv("STOCKORACLE_TOSS_MICROSTRUCTURE", "0")
     response, daily = response_for(days=days)
@@ -541,10 +542,11 @@ def test_card_is_built_when_the_first_step_period_reaches_four_sessions(monkeypa
     assert yf.calls
 
 
+@pytest.mark.parametrize("days", [(1, 3), (1, 5), (2, 12)])   # 상한이 길어도 1일·2일 단계가 있으면 숨긴다
 @pytest.mark.parametrize("depth", [0.01, 0.10])          # 0.10 은 '도달 가능성 낮음' 사유가 있어도 기간이 짧으면 숨긴다
-def test_card_is_hidden_below_four_sessions_without_external_calls(depth):
-    response, daily = response_for(days=(1, 3))
-    response["buy_price"] = snapshot(100.0, days=(1, 3), depth=depth)["buy_price"]
+def test_card_is_hidden_when_a_one_or_two_day_step_exists_without_external_calls(depth, days):
+    response, daily = response_for(days=days)
+    response["buy_price"] = snapshot(100.0, days=days, depth=depth)["buy_price"]
     yf = FakeYf()
     block = build(response, daily, yf)
     assert block["active"] is False and yf.calls == []
@@ -553,8 +555,9 @@ def test_card_is_hidden_below_four_sessions_without_external_calls(depth):
 def test_display_rule_needs_a_printed_period():
     config = se.ShortEntryConfig()
     assert not se.should_display(trigger_for(days=(None, None), depth=0.01), config)
-    assert not se.should_display({"reference": {"days_max": 3}}, config)
-    assert se.should_display({"reference": {"days_max": 4}}, config)
+    assert not se.should_display({"reference": {"days_max": 4}}, config)            # 가장 이른 기간을 모르면 표시하지 않는다
+    assert not se.should_display({"reference": {"earliest_days": 2}}, config)
+    assert se.should_display({"reference": {"earliest_days": 3}}, config)
 
 
 def test_data_provider_failure_still_returns_a_block(monkeypatch):
@@ -625,20 +628,30 @@ def page_data(block):
                           "aggressive_bands": [band], "recommended_bands": [band], "current": 100.0}}
 
 
-def test_card_sits_between_first_and_second_buy_zones():
+# 2026-12-13: 표시 이유·예상 기간·도달/반등 가능성은 화면에서 빼고 응답에만 남긴다(renderShortEntryCard 주석).
+SHOWN_FIELDS = ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭', '예측 신뢰도', '매수·매도 수급', '체결강도',
+                '거래량 상태', '매수 판단 상태', '무효화 가격')
+RESPONSE_ONLY_FIELDS = ('표시 이유', '예상 기간', '가격 도달 가능성', '반등 가능성')
+
+
+def test_card_follows_first_buy_zone_and_replaces_the_second():
+    """2026-12-13: 대체 진입 카드가 있으면 2차 구간 자리를 그 카드가 대신한다(카드가 없으면 2차 구간을 표시)."""
     block = run()
     html = render(page_data(block))
     first = html.index('⚡ 1차 탐색 구간 · 소액 테스트')
     card = html.index('🎯 단기 최적 매수 구간 · 대체 진입 전략')
-    second = html.index('📍 2차 매수 구간 · 본 진입')
-    assert first < card < second
-    for label in ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭', '예상 기간', '가격 도달 가능성', '반등 가능성',
-                  '예측 신뢰도', '매수·매도 수급', '체결강도', '거래량 상태', '매수 판단 상태', '무효화 가격'):
-        assert label in html[card:second], label
+    assert first < card and '📍 2차 매수 구간 · 본 진입' not in html
+    without = render(page_data(None))
+    assert without.index('⚡ 1차 탐색 구간 · 소액 테스트') < without.index('📍 2차 매수 구간 · 본 진입')
+    for label in SHOWN_FIELDS:
+        assert label in html[card:], label
     assert block['evidence'] and block['conditions'] and block['cancel']      # 계산값은 응답에 남는다
     for removed in ('대기 사유', '핵심 판단 근거', '진입 조건</div>', '취소 조건', '조건부 시나리오 대조', '>주의<',
                     '미확보·미반영', '판단 보조용', block['conditions'][0]):
-        assert removed not in html[card:second], removed
+        assert removed not in html[card:], removed
+    for hidden in RESPONSE_ONLY_FIELDS:
+        assert hidden not in html[card:], hidden
+    assert block['expected_days']                                             # 화면에서 뺀 값도 응답에는 남아 있다
     assert f"${block['range'][0]:.2f}~<wbr>${block['range'][1]:.2f}" in html   # 숫자 중간에서 줄바꿈하지 않는다
     assert 'undefined' not in html and 'NaN' not in html
 
@@ -673,24 +686,25 @@ def test_card_without_a_zone_keeps_every_field_and_invents_no_price(status):
                                      daily={key: values[-30:] for key, values in daily.items()})
     assert block["status"] == status and block["range"] is None
     html = render(page_data(block))
-    card = html[html.index('id="short-entry-card"'):html.index('📍 2차 매수 구간')]
+    card = html[html.index('id="short-entry-card"'):]
     assert block["status_label"] in card
-    for label in ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭', '예상 기간', '가격 도달 가능성', '반등 가능성',
-                  '예측 신뢰도', '매수·매도 수급', '체결강도', '거래량 상태', '매수 판단 상태', '무효화 가격'):
+    for label in SHOWN_FIELDS:
         assert label in card, label
+    for hidden in RESPONSE_ONLY_FIELDS:
+        assert hidden not in card, hidden
     for label in ('매수 가격 범위', '중심 매수 참고 가격', '가격 범위 폭'):
         assert f'{label}</span><span class="se-price-value"' in card
         assert card.split(label, 1)[1].split('</span></div>', 1)[0].endswith('>산출 불가'), label
-    for label in ('예상 기간', '무효화 가격'):
-        assert f'{label}</div><div class="prediction-status-value">산출 불가</div>' in card, label
+    assert '무효화 가격</div><div class="prediction-status-value">산출 불가</div>' in card
     assert 'undefined' not in card and 'NaN' not in card
 
 
-def test_comparison_card_states_why_it_is_shown():
+def test_comparison_card_keeps_its_reason_in_the_response_only():
     block = run(snap=snapshot(100.0, days=(1, 3), depth=0.01), include_usable_primary=True)
     html = render(page_data(block))
-    card = html[html.index('id="short-entry-card"'):html.index('📍 2차 매수 구간')]
-    assert '표시 이유' in card and '1차 구간을 먼저 확인' in card and '매수 가격 범위' in card
+    card = html[html.index('id="short-entry-card"'):]
+    assert '1차 구간을 먼저 확인' in json.dumps(block, ensure_ascii=False)
+    assert '표시 이유' not in card and '매수 가격 범위' in card
     assert 'undefined' not in card and 'NaN' not in card
 
 

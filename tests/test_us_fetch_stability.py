@@ -130,7 +130,9 @@ def test_get_with_retry_retries_429(monkeypatch):
         def raise_for_status(self):
             return None
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_get(url, headers=None, timeout=None, **kwargs):
+        if url != "http://x":            # 다른 테스트가 남긴 백그라운드 요청이 횟수에 섞이지 않게 한다
+            raise df.requests.ConnectionError(url)
         calls["n"] += 1
         if calls["n"] == 1:
             class R429:

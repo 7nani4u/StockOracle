@@ -94,11 +94,12 @@ def us_session(now: _dt.datetime, is_trading_day: Optional[Callable[[_dt.date], 
     if not trading(day):
         # 거래일 전날 20시 이후는 야간 거래 구간이다.
         return "overnight" if minutes >= 20 * 60 and trading(day + _dt.timedelta(days=1)) else "closed"
-    close = 16 * 60
+    close, after_end = 16 * 60, 20 * 60
     if early_close:
         try:
             hour, minute = str(early_close).split(":")[:2]
             close = int(hour) * 60 + int(minute)
+            after_end = 17 * 60  # 조기 폐장일의 애프터마켓은 17:00 에 끝난다
         except ValueError:
             pass
     if minutes < 4 * 60:
@@ -107,9 +108,9 @@ def us_session(now: _dt.datetime, is_trading_day: Optional[Callable[[_dt.date], 
         return "pre"
     if minutes < close:
         return "regular"
-    if minutes < 20 * 60:
+    if minutes < after_end:
         return "after"
-    return "overnight"
+    return "overnight" if minutes >= 20 * 60 else "closed"
 
 
 def sessions_until(target: Any, today: _dt.date,

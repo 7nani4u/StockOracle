@@ -47,6 +47,7 @@ import shutil
 import re
 import hashlib
 import gzip
+import hmac
 from pathlib import Path
 import certifi
 import ssl
@@ -108,6 +109,7 @@ from pandas.tseries.holiday import (
     USPresidentsDay,
     USThanksgivingDay,
     nearest_workday,
+    sunday_to_monday,
 )
 
 # yfinance 내부에서 curl_cffi.curl이 이미 임포트되었을 수 있으므로 명시적으로 덮어쓰기
@@ -1109,32 +1111,54 @@ def _krx_session_date() -> str:
         return dt.now().strftime("%Y-%m-%d")
 
 
-def _krx_session_label(now: dt | None = None) -> str:
-    """한국 시장 세션 라벨 (네트워크 호출 없음).
+def _parse_krx_extended_quote(info: Any, regular_price: float | None) -> Dict[str, Any] | None:
+    """네이버의 시간외 시장 시세(overMarketPriceInfo). 정규장 종가를 대신하지 않는 별도 값이다.
 
-    정규장 09:00~15:30, 시간외 단일가 16:00~18:00 KST. 주말은 휴장.
-    공휴일은 여기서 판별하지 않는다 — 마지막 캔들 날짜와 조합해
-    data_quality 쪽에서 '휴장(데이터는 직전 거래일 기준)'으로 안내한다.
+    거래가 없으면(가격이 없거나 0) None. 마지막 체결이 오늘이 아닌 값도 보내므로 체결 시각을 함께 돌려준다.
     """
+    if not isinstance(info, dict):
+        return None
+    price = _parse_naver_number(info.get("overPrice"))
+    if not price or price <= 0:
+        return None
+    kind = {"PRE_MARKET": "프리마켓", "AFTER_MARKET": "애프터마켓"}.get(str(info.get("tradingSessionType") or ""), "시간외")
+    return {
+        "price": price, "session": kind, "is_open": str(info.get("overMarketStatus") or "") == "OPEN",
+        "traded_at": info.get("localTradedAt") or None,
+        "vs_regular_pct": round((price / regular_price - 1) * 100, 2) if regular_price else None,
+        "source": "naver_over_market",
+    }
+
+
+def _market_session_status(market: str) -> Dict[str, Any] | None:
     try:
-        from zoneinfo import ZoneInfo as _ZI
-        kst = now.astimezone(_ZI("Asia/Seoul")) if now else dt.now(_ZI("Asia/Seoul"))
-    except Exception:
-        kst = now or dt.now()
-    if kst.weekday() >= 5:
-        return "휴장(주말)"
-    hm = kst.hour * 60 + kst.minute
-    if hm < 8 * 60 + 30:
-        return "장 시작 전"
-    if hm < 9 * 60:
+        from market_briefing import market_sessions as _ms
+        return _ms.session_status(market)
+    except Exception as exc:
+        _log_route_issue(market, "market_session", exc)
+        return None
+
+
+def _krx_session_label(now: dt | None = None) -> str:
+    """한국거래소(KRX) 세션 라벨 (네트워크 호출 없음). 휴장일·지연 개장일은 거래소 달력을 따른다.
+
+    2026-09-14 부터 16:00 이후는 시간외 단일가가 아니라 애프터마켓(~20:00)이다. 넥스트레이드 상태와 다음 전환
+    시각까지 필요하면 market_sessions.session_status 를 쓴다.
+    """
+    from market_briefing import market_sessions as _ms
+    kst = _ms.local_now("KRX", now)
+    hours = _ms.regular_hours("KRX", kst.date())
+    if hours is None:
+        reason = _ms.holiday_label("KRX", kst.date())
+        return "휴장(주말)" if reason == "주말" else f"휴장({reason})"
+    if hours[0] - timedelta(minutes=30) <= kst < hours[0]:
         return "장전 동시호가"
-    if hm <= 15 * 60 + 30:
+    if hours[0] <= kst < hours[1]:
         return "정규장"
-    if hm < 16 * 60:
-        return "장 마감"
-    if hm <= 18 * 60:
-        return "시간외 단일가"
-    return "장 마감"
+    for window in _ms.windows_for("KRX", kst.date()):
+        if window.venue == "KRX" and window.kind in (_ms.AFTER, _ms.SINGLE_PRICE) and window.contains(kst):
+            return window.label
+    return "장 시작 전" if kst < hours[0] else "장 마감"
 
 
 def _is_krx_short_code(value: str) -> bool:
@@ -2741,7 +2765,8 @@ class _NasdaqFullDayHolidayCalendar(AbstractHolidayCalendar):
     """
 
     rules = [
-        Holiday("New Year's Day", month=1, day=1, observance=nearest_workday),
+        # 1/1 이 토요일이면 전날 금요일을 쉬지 않는다(예: 2021-12-31, 2027-12-31 정상 개장). 다른 휴일과 규칙이 다르다.
+        Holiday("New Year's Day", month=1, day=1, observance=sunday_to_monday),
         USMartinLutherKingJr,
         USPresidentsDay,
         GoodFriday,
@@ -2761,6 +2786,7 @@ class _NasdaqFullDayHolidayCalendar(AbstractHolidayCalendar):
 
 
 _NASDAQ_HOLIDAY_CALENDAR = _NasdaqFullDayHolidayCalendar()
+_US_SPECIAL_CLOSURES = {"2025-01-09": "카터 전 대통령 국가 애도일"}
 _NASDAQ_HOLIDAY_LABELS = {
     "New Year's Day": "신정",
     "Birthday of Martin Luther King, Jr.": "마틴 루터 킹 데이",
@@ -2958,6 +2984,8 @@ def _build_market_calendar_year(market: str, year: int) -> Dict:
             full_holidays[pd.Timestamp(value).strftime("%Y-%m-%d")] = (
                 _NASDAQ_HOLIDAY_LABELS.get(str(name), str(name))
             )
+        # 규칙으로 만들 수 없는 특별 휴장(국가 애도일 등)
+        full_holidays.update({day: label for day, label in _US_SPECIAL_CLOSURES.items() if day.startswith(f"{year}-")})
         # NYSE 공식 일정의 반복 조기폐장과 2026~2028 게시 일정을 캐시한다.
         thanksgiving = next(
             (pd.Timestamp(value) for value, name in holiday_series.items()
@@ -2979,12 +3007,10 @@ def _build_market_calendar_year(market: str, year: int) -> Dict:
         }
         # 하드코딩 외 연도에도 규칙 기반 조기폐장 자동 계산
         if year not in published_early:
-            # 12/24 조기폐장: 12/25(성탄절)가 금요일이면 직전 영업일 12/24는 평일 → 조기폐장
+            # 12/24 조기폐장: 평일이고 그날이 성탄절 대체 휴장일(12/25 가 토요일)이 아니면 조기폐장
             try:
                 dec24 = datetime.date(year, 12, 24)
-                dec25 = datetime.date(year, 12, 25)
-                dec25_str = dec25.isoformat()
-                if dec25_str not in full_holidays and dec24.weekday() < 5 and dec24.isoformat() not in full_holidays:
+                if dec24.weekday() < 5 and dec24.isoformat() not in full_holidays:
                     early_closes[dec24.isoformat()] = {"close": "13:00", "label": "성탄절 전일 조기 폐장(규칙 기반)"}
                 # 7/3 조기폐장: 7/4 독립기념일이 휴일이면 7/3 조기폐장
                 jul3 = datetime.date(year, 7, 3)
@@ -3661,7 +3687,7 @@ def fetch_naver_realtime(code: str):
     """
     code = str(code).replace(".KS","").replace(".KQ","")
     r = {"price": None, "prev_close": None, "traded_at": None, "trade_date": None,
-         "market_status": None, "change_pct": None, "source": None}
+         "market_status": None, "change_pct": None, "source": None, "extended": None}
     # 1차 시도: Mobile JSON API
     try:
         m_url = f"https://m.stock.naver.com/api/stock/{code}/basic"
@@ -3696,6 +3722,7 @@ def fetch_naver_realtime(code: str):
                     r["trade_date"] = traded_at[:10]
                 r["market_status"] = m_data.get("marketStatus")
                 r["source"] = "naver_mobile_basic"
+                r["extended"] = _parse_krx_extended_quote(m_data.get("overMarketPriceInfo"), price)
     except Exception as e:
         print(f"[fetch_naver_realtime] mobile basic failed code={code} err={type(e).__name__}:{e}")
 
@@ -3726,6 +3753,7 @@ def fetch_naver_realtime(code: str):
                         r["trade_date"] = traded_at[:10]
                     r["market_status"] = item.get("marketStatus")
                     r["source"] = "naver_polling"
+                    r["extended"] = _parse_krx_extended_quote(item.get("overMarketPriceInfo"), price)
         except Exception as e:
             print(f"Naver JSON API Error: {e}")
     return r
@@ -6601,26 +6629,20 @@ def _as_int_day_window(lo: float, avg: float, hi: float) -> tuple[int, int, int]
 
 
 def _kr_surge_session(now: Optional[dt] = None) -> Dict[str, str]:
-    """KRX 공식 거래시간을 기준으로 현재 국내 세션을 반환한다."""
-    try:
-        from zoneinfo import ZoneInfo as _ZI
-        current = now or dt.now(_ZI("Asia/Seoul"))
-        if current.tzinfo is None:
-            current = current.replace(tzinfo=_ZI("Asia/Seoul"))
-        else:
-            current = current.astimezone(_ZI("Asia/Seoul"))
-    except Exception:
-        current = now or dt.now()
-    hhmm = current.hour * 60 + current.minute
+    """KRX 거래소 달력(공휴일·지연 개장 포함)을 기준으로 현재 국내 세션을 반환한다."""
+    from market_briefing import market_sessions as _ms
+    current = _ms.local_now("KRX", now)
     time_label = current.strftime("%H:%M")
-    if current.weekday() >= 5:
+    hours = _ms.regular_hours("KRX", current.date())
+    if hours is None:
         session, label = "closed", f"휴장일 · 직전 확정 시세 (KST {time_label})"
-    elif 9 * 60 <= hhmm < 15 * 60 + 30:
+    elif hours[0] <= current < hours[1]:
         session, label = "regular", f"KRX 정규장 (KST {time_label})"
-    elif 7 * 60 + 30 <= hhmm < 9 * 60:
+    elif hours[0] - timedelta(minutes=90) <= current < hours[0]:
         session, label = "preopen", f"장전 시간외·동시호가 (KST {time_label})"
-    elif 15 * 60 + 40 <= hhmm < 18 * 60:
-        session, label = "afterhours", f"장후 시간외 (KST {time_label})"
+    elif any(w.contains(current) for w in _ms.windows_for("KRX", current.date())
+             if w.start >= hours[1] + timedelta(minutes=10)):
+        session, label = "afterhours", f"장후 시간외·애프터마켓 (KST {time_label})"
     else:
         session, label = "closed", f"장 외 시간 · 직전 확정 시세 (KST {time_label})"
     return {"session": session, "session_label": label, "as_of": current.isoformat()}
@@ -6728,10 +6750,12 @@ def _kr_surge_rvol(volume: float, avg_daily_volume: float, session: str, now: Op
     elapsed_ratio = 1.0
     if session == "regular":
         try:
-            from zoneinfo import ZoneInfo as _ZI
-            current = now or dt.now(_ZI("Asia/Seoul"))
-            minutes = current.hour * 60 + current.minute - 9 * 60
-            elapsed_ratio = min(1.0, max(0.08, minutes / 390.0))
+            from market_briefing import market_sessions as _ms
+            current = _ms.local_now("KRX", now)
+            opened, closes = _ms.regular_hours("KRX", current.date()) or (
+                current.replace(hour=9, minute=0, second=0, microsecond=0),
+                current.replace(hour=15, minute=30, second=0, microsecond=0))
+            elapsed_ratio = min(1.0, max(0.08, (current - opened) / (closes - opened)))
         except Exception:
             elapsed_ratio = 0.5
     elif session == "preopen":
@@ -8174,27 +8198,17 @@ def fetch_us_opening_surge():
     """현재 세션 가격이 $20 미만인 미국 개장 급등 추천 Top 10."""
     try:
         # ── 세션 감지 ────────────────────────────────────────────────
-        try:
-            from zoneinfo import ZoneInfo as _ZI
-            _et_now = dt.now(_ZI("America/New_York"))
-        except Exception:
-            _utc_now = dt.utcnow()
-            _m = _utc_now.month
-            _et_now = _utc_now + timedelta(hours=(-4 if 3 <= _m <= 10 else -5))
+        # 휴장일·조기 폐장·서머타임은 거래소 달력을 따른다(예전에는 시각만 봐서 토요일 낮에도 '정규장'이었다).
+        from market_briefing import market_sessions as _ms
+        _et_now = _ms.local_now("US")
         _et_h = _et_now.hour + _et_now.minute / 60.0
         _time_str = _et_now.strftime("%H:%M")
-        if 4.0 <= _et_h < 9.5:
-            _session = "premarket"
-            _session_label = f"프리마켓 (ET {_time_str})"
-        elif 9.5 <= _et_h < 16.0:
-            _session = "regular"
-            _session_label = f"정규장 (ET {_time_str})"
-        elif 16.0 <= _et_h < 20.0:
-            _session = "afterhours"
-            _session_label = f"시간외거래 (ET {_time_str})"
-        else:
-            _session = "closed"
-            _session_label = f"장 외 시간 (ET {_time_str})"
+        _status = _ms.session_status("US", _et_now)
+        _session, _session_name = {
+            _ms.PRE: ("premarket", "프리마켓"), _ms.REGULAR: ("regular", "정규장"),
+            _ms.AFTER: ("afterhours", "시간외거래"),
+        }.get(_status["kind"], ("closed", "장 외 시간" if _status["is_trading_day"] else "휴장"))
+        _session_label = f"{_session_name} (ET {_time_str})"
 
         tickers = _US_SURGE_SCAN_UNIVERSE  # $20 미만 가능성이 높은 고변동 후보군
 
@@ -8205,18 +8219,18 @@ def fetch_us_opening_surge():
         if daily.empty:
             return {"error": "데이터 없음", "items": []}
 
-        today_utc = dt.utcnow().date()
+        today_et = _et_now.date()
         try:
             last_bar_date = pd.Timestamp(daily.index[-1]).date()
         except Exception:
-            last_bar_date = today_utc
+            last_bar_date = today_et
 
         # prev_close 인덱스 결정
-        # - afterhours: 오늘 정규장이 닫혔으므로 오늘 종가(-1) 기준
-        # - premarket/regular: 오늘 봉이 미완성이면 -2(전일 종가) 기준
-        if _session == "afterhours":
+        # - afterhours·closed: 정규장이 닫혔으므로 마지막 종가(-1) 기준
+        # - premarket/regular: 오늘 봉이 미완성이면 -2(전일 종가) 기준. 날짜는 현지(ET)로 비교한다.
+        if _session in ("afterhours", "closed"):
             _pc_idx = -1
-        elif last_bar_date == today_utc and len(daily) >= 2:
+        elif last_bar_date == today_et and len(daily) >= 2:
             _pc_idx = -2
         else:
             _pc_idx = -1
@@ -8273,9 +8287,11 @@ def fetch_us_opening_surge():
             pass
 
         if isinstance(pm_raw.columns, pd.MultiIndex):
-            latest_price = pm_raw["Close"].iloc[-1]
+            # 여러 종목의 1분봉을 합친 표라 마지막 1분에 체결이 없던 종목은 NaN 이다. 마지막 줄만 읽으면 거래가 드문
+            # 프리마켓 급등주가 통째로 빠지므로 종목별 마지막 체결가를 쓴다.
+            latest_price = pm_raw["Close"].ffill().iloc[-1]
         else:
-            latest_price = pd.Series({eligible_tickers[0]: float(pm_raw["Close"].iloc[-1])})
+            latest_price = pd.Series({eligible_tickers[0]: float(pm_raw["Close"].ffill().iloc[-1])})
 
         # ── PM 변동률 계산 + RVOL 추정 ──────────────────────────────
         _pm_elapsed = max(0.1, min(_et_h - 4.0, 5.5)) if _session == "premarket" else 6.5
@@ -17864,6 +17880,12 @@ def recommend_scalp_analysis_period(
     minute_of_day = local_now.hour * 60 + local_now.minute
     open_minute = config["open"][0] * 60 + config["open"][1]
     close_minute = config["close"][0] * 60 + config["close"][1]
+    if market_key == "KRX":
+        # 수능일·새해 첫 거래일은 10시에 열린다. 9시 기준으로 세면 개장 전을 '연속매매 구간'으로 본다.
+        from market_briefing.krx_calendar import session_hours as _krx_hours
+        _open_t, _close_t = _krx_hours(local_now.date())
+        open_minute = _open_t.hour * 60 + _open_t.minute
+        close_minute = _close_t.hour * 60 + _close_t.minute
     if calendar_status.get("is_early_close"):
         try:
             close_hour, close_value = str(calendar_status["early_close_time"]).split(":", 1)
@@ -18160,16 +18182,14 @@ def _log_route_issue(symbol: str, component: str, exc: BaseException | None = No
 
 
 def _us_regular_session_now(now: dt | None = None) -> bool:
-    """미국 동부시간 기준 평일 09:30~16:00 여부 (휴장일은 호출측 캘린더에서 별도 판단)."""
+    """미국 정규장이 열려 있는지(휴장일·조기 폐장·서머타임 반영)."""
     try:
-        from zoneinfo import ZoneInfo as _ZI
-        et = (now or dt.now(_ZI("America/New_York"))).astimezone(_ZI("America/New_York"))
+        from market_briefing import market_sessions as _ms
+        et = _ms.local_now("US", now)
+        hours = _ms.regular_hours("US", et.date())
+        return bool(hours and hours[0] <= et < hours[1])
     except Exception:
         return False
-    if et.weekday() >= 5:
-        return False
-    minutes = et.hour * 60 + et.minute
-    return 9 * 60 + 30 <= minutes < 16 * 60
 
 
 def _bar_in_progress(market: str, last_bar_date: str, now: dt | None = None) -> bool:
@@ -18614,6 +18634,7 @@ def route(path: str, params: Dict) -> Dict:
         # US : USStockPriceFetcher → Pre-Market / Overnight / After-Hours / 정규장 순 자동 선택
         session_name = "정규장"   # 기본값
         realtime_meta: Dict[str, Any] = {}
+        extended_quote: Dict[str, Any] | None = None
         _last_bar_date = str((dd.get("Date") or [""])[-1])[:10]
         if market == "KRX":
             session_name = _krx_session_label()
@@ -18622,6 +18643,7 @@ def route(path: str, params: Dict) -> Dict:
             # 다시 눌러도 최대 1분간 같은 현재가가 반환된다.
             _rt = fetch_naver_realtime(sym)
             _src = _rt if (_rt and _rt.get("price")) else (naver or {})
+            extended_quote = (_rt or {}).get("extended")
             if _src.get("price"):
                 try:
                     real_price = float(_src["price"])
@@ -18905,6 +18927,21 @@ def route(path: str, params: Dict) -> Dict:
         except Exception as _news_e:
             _log_route_issue(sym, "news_normalize", _news_e)
             _component_status["news"] = "failed"
+        # 사건 종류·같은 사건 묶음은 뉴스 탭 표시에만 쓴다. 아래 점수·확률 계산은 이 값을 읽지 않는다.
+        try:
+            from market_briefing.news_events import annotate as _annotate_news
+            _nv, _us = (naver if isinstance(naver, dict) else {}), (us_enriched if isinstance(us_enriched, dict) else {})
+            _tagged = _annotate_news([_nv.get("news"), _us.get("news"), news], _news_terms)
+            _tagged_disclosures = _annotate_news([_nv.get("disclosures")], _news_terms)[0]
+            if _nv.get("news"):
+                naver = {**_nv, "news": _tagged[0]}
+            if _tagged_disclosures:
+                naver = {**naver, "disclosures": _tagged_disclosures}
+            if _us.get("news"):
+                us_enriched = {**_us, "news": _tagged[1]}
+            news = _tagged[2]
+        except Exception as _news_tag_e:
+            _log_route_issue(sym, "news_events", _news_tag_e)
 
         # ── Step 4: 예측·리스크 계산 — 보정된 현재가(last) 기준 ─────────────
         # ATR fallback 도 보정된 last 기준으로 재계산
@@ -19408,6 +19445,17 @@ def route(path: str, params: Dict) -> Dict:
             except Exception as _sr_exc:
                 _log_route_issue(sym, "sr_levels", _sr_exc)
                 sr_levels_payload = {}
+        # 여러 근거(스윙·주봉·이동평균·VWAP·매물대·피보나치·갭)가 겹치는 지지·저항 구간. 서술용이며 점수·확률에 들어가지 않는다.
+        sr_zones_payload: Dict[str, Any] = {}
+        if os.environ.get("STOCKORACLE_SR_ZONES", "1") != "0":
+            try:
+                from market_briefing.pattern_engine import resolve_timeframe as _resolve_tf
+                if _resolve_tf(period) == "1D":
+                    from market_briefing.sr_zones import payload as _zones_payload
+                    sr_zones_payload = _zones_payload(dd, last, market)
+            except Exception as _zone_exc:
+                _log_route_issue(sym, "sr_zones", _zone_exc)
+                sr_zones_payload = {}
 
         _price_rnd = 4 if market == "US" else 2
         # ── 투자매력 진단 (ChoiceStock 스마트스코어 참고) ──────────────────
@@ -19534,6 +19582,9 @@ def route(path: str, params: Dict) -> Dict:
             "data_quality": data_quality,
             "weekly_analysis": weekly_context,
             "session_name": session_name,
+            # 거래소 달력 기준의 현재 세션과 다음 전환 시각. 시간외 가격은 정규장 현재가와 섞지 않고 따로 둔다.
+            "market_session": _market_session_status(market),
+            "extended_quote": extended_quote,
             # 미확보 지표를 RSI 50(중립)·거래량 0으로 채우면 실제 값처럼 보이므로 null 로 둔다.
             "rsi": round(float((dd.get("RSI") or [None])[-1]), 1) if (dd.get("RSI") or []) and _is_finite_number((dd.get("RSI") or [])[-1]) else None,
             # 현재 거래량은 실제 누적값(분석 사본의 정착 값이 아님)을 보여 준다.
@@ -19570,6 +19621,7 @@ def route(path: str, params: Dict) -> Dict:
                 "signal_line": dd.get("Signal_Line", []),
                 "pattern_overlays": pattern_overlays,
                 "sr_levels": sr_levels_payload,
+                "sr_zones": sr_zones_payload,
                 "pattern_overlay_options": {
                     "show_pattern_overlay": True,
                     "interaction_mode": "hover_touch",
@@ -19721,6 +19773,17 @@ def route(path: str, params: Dict) -> Dict:
         debug_info["batch_api_with_ticker"] = batch_result
         return debug_info
 
+    if path == "/api/chart":
+        return fetch_chart(str(params.get("ticker") or "").strip(), str(params.get("market") or "").strip().upper(),
+                           str(params.get("interval") or "5m").strip().lower(), str(params.get("session") or "all"))
+
+    if path == "/api/session":
+        # 지금 거래 세션(KRX·넥스트레이드·미국). 네트워크 호출이 없어 화면이 자주 불러도 된다.
+        from market_briefing import market_sessions as _ms
+        requested = str(params.get("market") or "").strip().upper()
+        markets = [requested] if requested in ("KRX", "US") else ["KRX", "US"]
+        return {"sessions": {m: _ms.session_status(m) for m in markets}}
+
     if path == "/api/cron":
         # 주간 예측 원장은 다른 작업 실패와 무관하게 갱신한다(매시 정각: 장 시작 전·장중·마감 결과 기록).
         weekly_status: Dict[str, Any] = {}
@@ -19731,6 +19794,17 @@ def route(path: str, params: Dict) -> Dict:
                              "stale": bool(weekly.get("data_stale"))}
         except Exception as e:
             weekly_status = {"ok": False, "error": str(e)}
+        # 일일 평가: 저장된 예측과 실제 결과를 비교만 한다. 모델 재학습·교체는 하지 않는다.
+        try:
+            from market_briefing import model_registry, weekly_forecast as _wf
+            evaluation = model_registry.run_daily(
+                _wf.now_kst(), _wf.load_state()[0], _wf.VALIDATION,
+                _dedupe_learning_outcomes(r for r in _read_prediction_learning_events()
+                                          if r.get("type") == "outcome" and r.get("execution_model") == "band_overlap_stop_first_v2"))
+            weekly_status["evaluation"] = {"decision": evaluation["decision"], "stored": evaluation["stored"]}
+        except Exception as e:
+            _log_route_issue("-", "daily_evaluation", e)
+            weekly_status["evaluation"] = {"error": "일일 평가 실패"}
         try:
             fetch_screener()
             fetch_toss_overseas_screener()
@@ -19763,7 +19837,8 @@ def route(path: str, params: Dict) -> Dict:
                 pct  = (p - pc) / pc * 100 if pc else 0.0
                 sn   = _PRICE_TYPE_LABEL.get(res.price_type, "정규장")
                 return {"symbol": ticker_r, "market": "US", "price": round(p, 4),
-                        "prev_close": round(pc, 4), "pct_change": round(pct, 4), "session_name": sn}
+                        "prev_close": round(pc, 4), "pct_change": round(pct, 4), "session_name": sn,
+                        "market_session": _market_session_status("US")}
         except Exception:
             pass
         return {"error": "price unavailable"}
@@ -20018,6 +20093,18 @@ def route(path: str, params: Dict) -> Dict:
         except Exception as e:
             print(f"[weekly-forecast] 오류: {e}\n{traceback.format_exc()}")
             return {"ok": False, "error": f"주간 예측 생성 실패: {e}", "data_stale": True}
+
+    if path == "/api/model-status":
+        # 운영 모델 목록·검증 성적과 실시간 예측 성적. 외부 시세를 부르지 않는다.
+        try:
+            from market_briefing import model_registry, state_store, weekly_forecast
+            state, _ = weekly_forecast.load_state()
+            return {**model_registry.registry(), "live": model_registry.evaluate_live(state, weekly_forecast.VALIDATION),
+                    "live_labels": weekly_forecast.INDEX_NAMES, "min_live": model_registry.MIN_LIVE,
+                    "history_persistent": state_store.configured()}
+        except Exception as e:
+            _log_route_issue("-", "model_status", e)
+            return {"error": "모델 성적을 불러오지 못했습니다."}
 
     # ── HybridTurtle 통합 엔드포인트 ─────────────────────────────────────────
     # /api/scan             → 7단계 스캔 엔진 실행
@@ -21425,6 +21512,31 @@ input::placeholder{color:#484f58}
 @media(max-width:760px){.ts-grid3{grid-template-columns:minmax(0,1fr)}}
 .ts-box h4 .ts-badge{font-size:12px;padding:2px 9px;margin-left:6px}
 .ts-target{color:#58a6ff}.ts-now{color:#e6edf3;font-weight:700}
+.iv-bar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-bottom:10px}
+.iv-seg{display:inline-flex;border:1px solid #30363d;border-radius:8px;overflow:hidden}
+.iv-seg button{background:none;border:none;color:#8b949e;font-size:12px;padding:6px 10px;min-height:32px;cursor:pointer;white-space:nowrap}
+.iv-seg button[aria-pressed="true"]{background:#21262d;color:#e6edf3;font-weight:700}
+.iv-seg button:focus-visible{outline:2px solid #58a6ff;outline-offset:-2px}
+.iv-status{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:#8b949e;line-height:1.6;margin-bottom:10px;word-break:keep-all}
+.iv-status b{color:#e6edf3;font-weight:700}
+.iv-wrap{position:relative;height:360px}
+.iv-chart{position:absolute;inset:0;transition:opacity .15s}
+.iv-chart.loading{opacity:.45}
+.iv-profile{position:absolute;left:0;top:0;pointer-events:none;z-index:2;overflow:hidden}
+.iv-profile div{position:absolute}
+.iv-profile .vp{left:0;border-radius:0 3px 3px 0;background:rgba(139,148,158,.22)}
+.iv-profile .vp.poc{background:rgba(139,148,158,.5)}
+.iv-profile .seg{top:0;bottom:0;font-size:10px;color:#8b949e;text-align:center;overflow:hidden;white-space:nowrap;padding-top:2px}
+.iv-profile .zone{left:0;right:0;font-size:10px;color:#e6edf3;text-align:right;padding-right:4px;line-height:1;border:0 solid;border-width:1px 0}
+.iv-profile .zone.support{background:rgba(63,185,80,.13);border-color:rgba(63,185,80,.45)}
+.iv-profile .zone.resistance{background:rgba(248,81,73,.13);border-color:rgba(248,81,73,.45)}
+.iv-readout{min-height:19px;font-size:11px;color:#8b949e;margin:6px 0 0;font-variant-numeric:tabular-nums;line-height:1.7}
+.iv-readout b{color:#e6edf3;font-weight:700}
+.iv-key{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:4px}
+.iv-table-wrap{overflow-x:auto;margin-top:8px}
+#model-status-table th,#model-status-table td{white-space:pre-line;text-align:left;vertical-align:top;line-height:1.5}
+.zone-role{font-weight:700;color:#e6edf3}
+.zone-role i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
 .ts-toggle{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer}
 .ts-toggle input{width:auto;margin:0}
 .ts-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
@@ -21487,6 +21599,20 @@ input::placeholder{color:#484f58}
 .risk-tp-head span:last-child{text-align:right}
 /* 뉴스 */
 .news-tab-stack{display:flex;flex-direction:column;gap:12px}
+.news-filter{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.news-filter button{background:none;border:1px solid #30363d;border-radius:14px;color:#8b949e;font-size:12px;padding:5px 11px;min-height:30px;cursor:pointer}
+.news-filter button[aria-pressed="true"]{background:#21262d;color:#e6edf3;font-weight:700}
+.news-kind{color:#c9d1d9;font-weight:600}
+#news-reader{margin:auto;width:min(640px,calc(100vw - 24px));max-height:min(80vh,720px);background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:14px;padding:20px}
+#news-reader::backdrop{background:rgba(1,4,9,.65)}
+#news-reader h3{font-size:17px;line-height:1.5;margin:0 0 8px;word-break:keep-all;overflow-wrap:anywhere}
+#news-reader p{font-size:13px;line-height:1.75;color:#c9d1d9;margin:0 0 12px;word-break:keep-all;overflow-wrap:anywhere}
+#news-reader .news-meta{margin:0 0 12px}
+#news-reader ul{list-style:none;margin:0 0 14px;padding:0;font-size:12px;line-height:1.7}
+#news-reader li a{color:#58a6ff}
+#news-reader .reader-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+#news-reader .reader-actions a,#news-reader .reader-actions button{border:1px solid #30363d;border-radius:8px;background:none;color:#e6edf3;font-size:13px;padding:8px 14px;text-decoration:none;cursor:pointer}
+#news-reader .reader-actions a{background:#1f6feb;border-color:#1f6feb;color:#fff}
 .news-item{border-bottom:1px solid #21262d}
 .news-item:last-child{border-bottom:none}
 .news-row{display:grid;grid-template-columns:minmax(0,1fr) 80px;gap:14px;align-items:start;padding:14px 2px;color:inherit;text-decoration:none;border-radius:8px;transition:background .16s ease}
@@ -22621,6 +22747,11 @@ input::placeholder{color:#484f58}
           <div class="wf-days" id="wf-days"></div>
           <div class="wf-detail" id="wf-detail" aria-live="polite"></div>
         </div>
+        <details id="model-status" style="margin-top:12px">
+          <summary style="cursor:pointer;font-size:12px;color:#8b949e">예측 모델별 성적</summary>
+          <div class="iv-table-wrap" id="model-status-table"></div>
+          <div class="co-note" id="model-status-note"></div>
+        </details>
       </section>
 
       <!-- 2. 🏭 업종별 흐름 -->
@@ -22717,6 +22848,25 @@ input::placeholder{color:#484f58}
           <div class="card-title">📡 기술적 지표 종합 시그널</div>
           <div id="indicator-signals-section"></div>
         </div>
+        <div class="card" id="iv-card">
+          <div class="card-title">세션별 시세 차트</div>
+          <div class="iv-bar">
+            <div class="iv-seg" id="iv-intervals" role="group" aria-label="봉 간격"></div>
+            <div class="iv-seg" id="iv-style" role="group" aria-label="차트 모양"></div>
+            <div class="iv-seg" id="iv-session" role="group" aria-label="세션 범위"></div>
+          </div>
+          <div class="iv-status" id="iv-status" role="status" aria-live="polite"></div>
+          <div class="iv-wrap" id="iv-wrap"><div class="iv-chart" id="iv-chart"></div><div class="iv-profile" id="iv-profile" aria-hidden="true"></div></div>
+          <div class="iv-readout" id="iv-readout"></div>
+          <div class="iv-bar" id="iv-overlays" style="margin:4px 0 0"></div>
+          <div class="iv-table-wrap" id="iv-summary"></div>
+          <div class="co-note" id="iv-note"></div>
+        </div>
+        <div class="card" id="zone-card" style="display:none">
+          <div class="card-title">지지·저항 구간</div>
+          <div class="iv-table-wrap" id="zone-table"></div>
+          <div class="co-note" id="zone-note"></div>
+        </div>
         <div class="card">
           <div class="card-title">가격 차트 (캔들 + MA + 볼린저 + 거래량)</div>
           <div id="price-chart" style="height:380px"></div>
@@ -22796,6 +22946,7 @@ input::placeholder{color:#484f58}
         <div class="news-tab-stack">
           <div class="card" id="news-col1">
             <div class="card-title" id="news-col1-title">📰 주요 뉴스</div>
+            <div class="news-filter" id="news-filter" role="group" aria-label="사건 종류"></div>
             <div id="news-list" role="list" aria-live="polite"></div>
           </div>
           <div class="card" id="disclosure-col" style="display:none">
@@ -23967,22 +24118,46 @@ function _startPricePolling(symbol) {
       clearTimeout(timeout);
       if (_pricePollController === controller) _pricePollController = null;
       // Schedule only after completion; slow requests must never overlap.
-      if (isCurrent()) _pricePoller = setTimeout(poll, 5000);
+      schedule();
     }
   };
-  _pricePoller = setTimeout(poll, 5000);
+  // 간격은 세션을 따른다(정규장 15초, 프리·애프터 30초, 오버나이트 60초). 거래가 없거나 화면이 숨겨져 있으면 부르지 않는다.
+  const schedule = () => {
+    if (!isCurrent()) return;
+    const session = _ivLiveSession || snapshot?.market_session || {};
+    const seconds = Number(session.poll_seconds) || 0;
+    const waitForOpen = Math.min(3600, Math.max(60, (Date.parse((session.next_session || {}).start || '') - Date.now()) / 1000 || 600));
+    if (document.visibilityState === 'hidden') _pricePoller = setTimeout(schedule, 30000);      // 서버를 부르지 않고 다시 보일 때만 확인
+    else if (seconds > 0) _pricePoller = setTimeout(poll, seconds * 1000);
+    else _pricePoller = setTimeout(async () => { await _refreshSession('US'); schedule(); }, waitForOpen * 1000);
+  };
+  schedule();
+}
+
+// 거래소 달력의 현재 세션만 다시 읽는다(시세 호출 없음).
+let _ivLiveSession = null;
+async function _refreshSession(market) {
+  if (document.visibilityState === 'hidden') return;
+  try {
+    const response = await fetch(`/api/session?market=${market}`);
+    const session = ((await response.json()).sessions || {})[market];
+    if (session && currentMarket === market) { _ivLiveSession = session; _ivSessionStatus(session); }
+  } catch(e) { /* 다음 차례에 다시 시도한다 */ }
 }
 
 function _applyPriceUpdate(d) {
   // 화면 표시 비활성화 요청으로 별도 최신 시세 패널 렌더링 제거 — 데이터는 _liveQuote에만 보관
   if (!_isFiniteNumber(d.price) || Number(d.price) <= 0) return;
   _liveQuote = {...d};
+  if (d.market_session) _ivLiveSession = d.market_session;
+  _ivSessionStatus(_ivLiveSession || currentData?.market_session);   // 세션 차트 위의 '최근 체결가'에만 반영한다
   const el = document.getElementById('live-quote-panel');
   if (el) { el.style.display = 'none'; el.textContent = ''; }
 }
 async function analyze(tickerOverride = '') {
   _stopPricePolling();   // 새 검색 시 이전 폴링 중단
   _liveQuote = null;
+  _ivLiveSession = null;
   if (_tossAiController) _tossAiController.abort();
   _tossAiSummary = '';
   resetPeerIndustryTab();
@@ -24305,7 +24480,7 @@ function renderResult(d) {
   switchTab('chart');
   // 차트는 탭 전환 후 렌더
   const chartRequestId = _analysisRequestId;
-  setTimeout(() => { if (currentData === d && chartRequestId === _analysisRequestId) renderCharts(d, isKrx); }, 50);
+  setTimeout(() => { if (currentData === d && chartRequestId === _analysisRequestId) { renderCharts(d, isKrx); initSessionChart(d); } }, 50);
 }
 
 function renderAI(d, isKrx) {
@@ -27028,10 +27203,98 @@ function _normalizeNewsItems(d, isKrx) {
     const coreTitle = displayTitle.includes(' - ') ? displayTitle.slice(0, displayTitle.lastIndexOf(' - ')) : displayTitle;
     const key = coreTitle.toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
     if (!displayTitle || !key || seen.has(key)) return false;
+    // 같은 사건을 다룬 보도는 한 줄로 묶고 나머지는 리더에서 보여 준다.
+    const group = Number(n.report_count) > 1 ? `event:${n.event_group}` : null;
+    if (group && seen.has(group)) return false;
     seen.add(key);
+    if (group) seen.add(group);
     return true;
-  }).slice(0, 10);
+  });
 }
+
+// ── 뉴스 리더 — 수집한 제목·요약만 보여 주고 전문은 언론사 원문으로 연결한다 ──
+let _newsShown = [], _newsFilter = 'all';
+const _NEWS_TONES = {positive:'긍정 표현', negative:'부정 표현', mixed:'긍정·부정 표현 혼재'};
+function _newsKind(n) { return [n.event_label, _NEWS_TONES[n.tone]].filter(Boolean).join(' · '); }
+
+function openNewsReader(n) {
+  let dialog = document.getElementById('news-reader');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'news-reader';
+    dialog.setAttribute('aria-labelledby', 'news-reader-title');
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    document.body.appendChild(dialog);
+  }
+  dialog.textContent = '';
+  const add = (tag, text, className) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    dialog.appendChild(node);
+    return node;
+  };
+  const anchor = (item, text) => {
+    const link = _safeNewsUrl(item.link || item.url || '');
+    if (!link || link === '#') return null;
+    const node = document.createElement('a');
+    node.href = link; node.target = '_blank'; node.rel = 'noopener noreferrer'; node.textContent = text;
+    return node;
+  };
+  const title = String(n.title_ko || n.title || '').trim(), original = String(n.original_title || n.title || '').trim();
+  const when = Date.parse(n.published_at || n.published || n.date || '');
+  add('h3', title).id = 'news-reader-title';
+  add('div', [n.event_label ? _newsKind(n) : '', n.source || n.publisher, Number.isFinite(when) ? new Date(when).toLocaleString('ko-KR', {dateStyle:'medium', timeStyle:'short'}) : ''].filter(Boolean).join(' · '), 'news-meta');
+  if (n.translation_source && original && original !== title) add('p', `원제목: ${original} (위 제목은 자동 번역)`);
+  const summary = String(n.summary_ko || n.summary || n.description || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  add('p', summary && summary !== title && summary !== original ? summary : '제공된 요약이 없습니다. 내용은 원문에서 확인해 주세요.');
+  const feeds = currentData ? [...((currentData.naver || {}).news || []), ...((currentData.us_enriched || {}).news || []), ...(currentData.news || [])] : [];
+  const related = Number(n.report_count) > 1 ? feeds.filter(x => x.event_group === n.event_group && x !== n) : [];
+  if (related.length) {
+    add('div', '같은 사건을 다룬 다른 보도', 'news-meta');
+    const list = add('ul');
+    related.slice(0, 6).forEach(item => {
+      const row = document.createElement('li'), text = String(item.title_ko || item.title || '');
+      row.appendChild(anchor(item, text) || document.createTextNode(text));
+      list.appendChild(row);
+    });
+  }
+  const actions = add('div', '', 'reader-actions'), close = document.createElement('button'), source = anchor(n, '언론사 원문 보기');
+  close.type = 'button'; close.textContent = '닫기'; close.addEventListener('click', () => dialog.close());
+  actions.appendChild(close);
+  if (source) actions.appendChild(source);
+  dialog.showModal();
+  dialog.scrollTop = 0;
+}
+
+function _newsFilterBar(items, isKrx) {
+  const bar = document.getElementById('news-filter');
+  if (!bar) return;
+  bar.textContent = '';
+  const kinds = new Map();
+  items.forEach(n => { if (n.event_type && n.event_type !== 'other') kinds.set(n.event_type, [n.event_label, (kinds.get(n.event_type) || ['', 0])[1] + 1]); });
+  if (kinds.size < 2) { _newsFilter = 'all'; return; }
+  const important = items.filter(n => n.important).length;
+  const choices = [['all', '전체', items.length], ...(important ? [['important', '주요 사건', important]] : []), ...[...kinds].map(([key, [label, count]]) => [key, label, count])];
+  if (!choices.some(([key]) => key === _newsFilter)) _newsFilter = 'all';
+  choices.forEach(([key, label, count]) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = `${label} ${count}`;
+    button.setAttribute('aria-pressed', String(key === _newsFilter));
+    button.addEventListener('click', () => { _newsFilter = key; renderNews(currentData, isKrx); });
+    bar.appendChild(button);
+  });
+}
+
+document.addEventListener('click', event => {
+  const row = event.target.closest && event.target.closest('a.news-row[data-news]');
+  // 새 탭으로 열려는 클릭과 <dialog> 미지원 브라우저는 원래 링크 동작을 따른다.
+  if (!row || event.ctrlKey || event.metaKey || event.shiftKey || event.button || typeof HTMLDialogElement === 'undefined') return;
+  const item = _newsShown[Number(row.dataset.news)];
+  if (!item) return;
+  event.preventDefault();
+  openNewsReader(item);
+});
 
 function _renderNewsItem(n, fallbackIcon = '📰') {
   const title = String(n.title_ko || n.title || '').trim();
@@ -27043,10 +27306,11 @@ function _renderNewsItem(n, fallbackIcon = '📰') {
   const relative = _newsRelativeTime(dateValue);
   const link = _safeNewsUrl(n.link || n.url || '#');
   const imageUrl = _safeNewsUrl(n.image_url || n.image || n.thumbnail || '', true);
-  const meta = [source, relative, n.stale ? '7일 이상 경과' : ''].filter(Boolean).map(_escPrediction).join(' · ');
+  const kind = n.event_type && n.event_type !== 'other' ? `<span class="news-kind">${_escPrediction(_newsKind(n))}</span>` : '';
+  const meta = [kind, ...[source, relative, n.stale ? '7일 이상 경과' : '', Number(n.report_count) > 1 ? `같은 사건 보도 ${n.report_count}건` : ''].filter(Boolean).map(_escPrediction)].filter(Boolean).join(' · ');
   const translated = n.translation_source && originalTitle && originalTitle !== title;
   return `<article class="news-item" role="listitem">
-    <a class="news-row" href="${_escPrediction(link || '#')}" target="_blank" rel="noopener noreferrer" aria-label="${_escPrediction(title)}">
+    <a class="news-row" data-news="${_newsShown.push(n) - 1}" href="${_escPrediction(link || '#')}" target="_blank" rel="noopener noreferrer" aria-label="${_escPrediction(title)}">
       <div class="news-body">
         <div class="news-a">${_escPrediction(title)}</div>
         ${summary ? `<div class="news-summary">${_escPrediction(summary)}</div>` : ''}
@@ -27069,7 +27333,10 @@ function renderNews(d, isKrx) {
   const discEl = document.getElementById('disclosure-col');
   const col1Title = document.getElementById('news-col1-title');
 
-  const newsArr = _normalizeNewsItems(d, isKrx);
+  _newsShown = [];
+  const allNews = _normalizeNewsItems(d, isKrx);
+  _newsFilterBar(allNews, isKrx);
+  const newsArr = allNews.filter(n => _newsFilter === 'all' || (_newsFilter === 'important' ? n.important : n.event_type === _newsFilter)).slice(0, 10);
   if (isKrx) {
     col1Title.textContent = '📰 주요 뉴스';
     discEl.style.display = 'block';
@@ -27100,6 +27367,7 @@ function destroyCharts() {
   Object.values(chartInstances).forEach(c => { try { c.remove(); } catch(e){} });
   chartInstances = {};
   _tradeChart = null;
+  _ivDispose();
 }
 
 function _bindInteractivePatternOverlays(priceEl, chart, candleSeries, cd, overlayOptions, patternOverlays) {
@@ -27615,6 +27883,366 @@ function renderCharts(d, isKrx) {
 }
 
 // ── 탭 전환 ──
+// ── 세션별 시세 차트(분봉·일·주·월) + 지지·저항 구간 ─────────────────────────
+// 봉·세션·VWAP·매물대는 /api/chart 가 계산한다. 화면은 받은 값만 그리고, 거래가 없는 시간에는 다시 조회하지 않는다.
+const _IV_INTERVALS = [['1m','1분'],['5m','5분'],['15m','15분'],['30m','30분'],['60m','60분'],['1d','일'],['1wk','주'],['1mo','월']];
+const _IV_COLORS = {ma20:'#d95926', ma60:'#9085e9', vwap:'#199e70'};
+const _IV_SESSIONS = {pre_market:['프리마켓','rgba(88,166,255,.10)'], after_market:['애프터마켓','rgba(188,140,255,.10)'],
+  single_price:['시간외 단일가','rgba(188,140,255,.10)'], closing_price:['시간외 종가','rgba(188,140,255,.10)'],
+  overnight:['오버나이트','rgba(139,148,158,.12)'], regular:['정규장','rgba(0,0,0,0)']};
+const _iv = {interval:'5m', style:'candle', session:'all', overlays:{ma:true, vwap:true, profile:true, zones:true},
+             symbol:null, data:null, chart:null, timer:null, generation:0, controller:null, fitKey:null};
+
+function _ivStop() {
+  ++_iv.generation;
+  if (_iv.timer) clearTimeout(_iv.timer);
+  _iv.timer = null;
+  if (_iv.controller) _iv.controller.abort();
+  _iv.controller = null;
+}
+
+function _ivDispose() {
+  _ivStop();
+  if (_iv.chart) { try { _iv.chart.remove(); } catch(e) {} }
+  Object.assign(_iv, {chart:null, data:null, symbol:null, fitKey:null});
+  ['iv-status','iv-readout','iv-summary','iv-note','iv-profile','zone-table','zone-note'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.textContent = '';
+  });
+}
+
+function _ivButtons(id, items, current, onPick) {
+  const box = document.getElementById(id);
+  if (!box) return;
+  box.textContent = '';
+  items.forEach(([key, label]) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = label;
+    button.setAttribute('aria-pressed', String(key === current));
+    button.addEventListener('click', () => onPick(key));
+    box.appendChild(button);
+  });
+}
+
+function _ivControls() {
+  _ivButtons('iv-intervals', _IV_INTERVALS, _iv.interval, key => { _iv.interval = key; _ivControls(); _ivLoad(); });
+  _ivButtons('iv-style', [['candle','캔들'],['line','선']], _iv.style, key => { _iv.style = key; _ivControls(); _ivDraw(); });
+  _ivButtons('iv-session', [['all','전체 세션'],['regular','정규장만']], _iv.session, key => { _iv.session = key; _ivControls(); _ivLoad(); });
+  const sessionBox = document.getElementById('iv-session');
+  // 일·주·월봉은 정규장 기준이라 세션 선택이 의미가 없다.
+  if (sessionBox) sessionBox.style.display = ['1d','1wk','1mo'].includes(_iv.interval) ? 'none' : '';
+  const overlays = document.getElementById('iv-overlays');
+  if (!overlays) return;
+  overlays.textContent = '';
+  const intraday = !['1d','1wk','1mo'].includes(_iv.interval);
+  [['ma','이동평균 20·60', [_IV_COLORS.ma20, _IV_COLORS.ma60]], ['vwap','VWAP(거래일마다)', [_IV_COLORS.vwap]],
+   ['profile','매물대', []], ['zones','지지·저항 구간', []]].forEach(([key, label, colors]) => {
+    if (key === 'vwap' && !intraday) return;
+    const wrap = document.createElement('label');
+    wrap.className = 'ts-toggle'; wrap.style.fontSize = '11px'; wrap.style.color = '#8b949e';
+    const input = document.createElement('input');
+    input.type = 'checkbox'; input.checked = _iv.overlays[key];
+    input.addEventListener('change', () => { _iv.overlays[key] = input.checked; _ivDraw(); });
+    wrap.appendChild(input);
+    colors.forEach(color => { const line = document.createElement('span'); line.className = 'iv-key'; line.style.borderColor = color; line.style.margin = '0 2px'; wrap.appendChild(line); });
+    wrap.appendChild(document.createTextNode(label));
+    overlays.appendChild(wrap);
+  });
+}
+
+function initSessionChart(d) {
+  if (!document.getElementById('iv-card')) return;
+  _ivDispose();
+  if (!d || !d.symbol) return;
+  _iv.symbol = d.symbol;
+  _ivControls();
+  _ivSessionStatus(d.market_session);
+  renderZoneTable(d);
+  if (currentTab === 'chart') _ivLoad();
+}
+
+function _ivVisible() { return currentTab === 'chart' && document.visibilityState !== 'hidden' && !!_iv.symbol; }
+
+async function _ivLoad() {
+  _ivStop();
+  if (!_ivVisible()) return;
+  const generation = _iv.generation, symbol = _iv.symbol;
+  const isCurrent = () => generation === _iv.generation && symbol === _iv.symbol;
+  const chartEl = document.getElementById('iv-chart');
+  const controller = _iv.controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+  if (chartEl) chartEl.classList.add('loading');
+  let next = 0;
+  try {
+    const url = `/api/chart?ticker=${encodeURIComponent(symbol)}&market=${currentMarket}&interval=${_iv.interval}&session=${_iv.session}`;
+    const response = await fetch(url, {signal: controller.signal});
+    const data = await response.json();
+    if (!isCurrent()) return;
+    if (data.session) { _ivLiveSession = data.session; _ivSessionStatus(data.session); }
+    if (data.error) { _ivMessage(data.error); next = 60; }
+    else { _iv.data = data; _ivDraw(); next = Number(data.poll_seconds) || 0; }
+  } catch(e) {
+    if (!isCurrent()) return;
+    _ivMessage(e && e.name === 'AbortError' ? '차트 응답이 늦어 중단했습니다.' : '차트 시세를 받지 못했습니다.');
+    next = 60;
+  } finally {
+    clearTimeout(timeout);
+    if (isCurrent()) {
+      if (chartEl) chartEl.classList.remove('loading');
+      _iv.controller = null;
+      if (next > 0) _iv.timer = setTimeout(() => { if (_ivVisible()) _ivLoad(); }, next * 1000);
+    }
+  }
+}
+
+function _ivMessage(text) {
+  const note = document.getElementById('iv-note');
+  if (note) note.textContent = text + (_iv.data ? ' 직전에 받은 차트를 그대로 표시합니다.' : '');
+}
+
+function _ivClock(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(String(iso || ''));
+  return match ? {date: `${Number(match[2])}/${Number(match[3])}`, day: match[0].slice(0, 10), time: match[4]} : null;
+}
+
+function _ivSessionStatus(session) {
+  const box = document.getElementById('iv-status');
+  if (!box) return;
+  box.textContent = '';
+  if (!session || session.kind === 'unknown') return;
+  const add = (label, value) => {
+    const span = document.createElement('span'), strong = document.createElement('b');
+    strong.textContent = value; span.append(label + ' ', strong); box.appendChild(span);
+  };
+  const zone = session.market === 'US' ? '미국 동부' : '한국';
+  const now = _ivClock(session.as_of), next = session.next_session ? _ivClock(session.next_session.start) : null;
+  add(`${zone} 시각 기준`, session.label);
+  if (session.can_trade) {
+    const places = {KRX:'한국거래소', NXT:'넥스트레이드', US:'미국 거래소', ATS:'대체거래소'};
+    const open = [...new Set((session.venues || []).filter(v => v.trading).map(v => places[v.venue] || v.venue))];
+    if (open.length) add('열린 시장', open.join(' · '));
+  }
+  if (next) add('다음 세션', `${session.next_session.label} ${now && next.day !== now.day ? next.date + ' ' : ''}${next.time}`);
+  (session.notes || []).forEach(note => { const span = document.createElement('span'); span.textContent = note; box.appendChild(span); });
+  if (_liveQuote && currentData && _liveQuote.symbol === currentData.symbol) {
+    const pct = Number(_liveQuote.pct_change);
+    add(`최근 체결가(${_liveQuote.session_name})`, `${fmt(_liveQuote.price, false)}${Number.isFinite(pct) ? ` (${pct > 0 ? '+' : ''}${pct.toFixed(2)}%)` : ''}`);
+  }
+  const quote = currentData && currentData.extended_quote;
+  if (quote && _isFiniteNumber(quote.price)) {
+    const at = _ivClock(quote.traded_at);
+    add(`${quote.session} 체결가`, `${fmt(quote.price, currentData.market === 'KRX')}${_isFiniteNumber(quote.vs_regular_pct) ? ` (정규장 대비 ${Number(quote.vs_regular_pct) > 0 ? '+' : ''}${Number(quote.vs_regular_pct).toFixed(2)}%)` : ''}${at ? ` · ${at.date} ${at.time}` : ''}`);
+  }
+}
+
+function _ivDraw() {
+  const data = _iv.data, el = document.getElementById('iv-chart');
+  if (!el || !data) return;
+  if (typeof LightweightCharts === 'undefined') {
+    const library = document.getElementById('chart-lib');
+    if (library && !window.__chartLibFailed) library.addEventListener('load', _ivDraw, {once:true});
+    else _ivMessage('차트 도구를 불러오지 못했습니다.');
+    return;
+  }
+  const isKrx = data.market === 'KRX', bars = data.bars || [];
+  const fitKey = [data.symbol, data.interval, data.session_filter].join('|');
+  const range = _iv.chart && _iv.fitKey === fitKey ? _iv.chart.timeScale().getVisibleLogicalRange() : null;
+  if (_iv.chart) { try { _iv.chart.remove(); } catch(e) {} _iv.chart = null; }
+  _ivSummary(data); _ivNote(data);
+  const readout = document.getElementById('iv-readout'), profileEl = document.getElementById('iv-profile');
+  if (profileEl) profileEl.textContent = '';
+  if (!bars.length) { if (readout) readout.textContent = ''; return; }
+  const up = isKrx ? '#f85149' : '#3fb950', down = isKrx ? '#388bfd' : '#f85149';
+  const upSoft = isKrx ? 'rgba(248,81,73,.4)' : 'rgba(63,185,80,.4)', downSoft = isKrx ? 'rgba(56,139,253,.4)' : 'rgba(248,81,73,.4)';
+  const last = bars[bars.length - 1], precision = isKrx ? 0 : (last.close < 1 ? 4 : 2);
+  const priceFormat = {type:'price', precision, minMove: isKrx ? 1 : Math.pow(10, -precision)};
+  const chart = _iv.chart = LightweightCharts.createChart(el, {
+    autoSize: true, layout: {background:{color:'#161b22'}, textColor:'#8b949e'},
+    grid: {vertLines:{color:'#1c2128'}, horzLines:{color:'#21262d'}},
+    rightPriceScale: {borderColor:'#30363d', scaleMargins:{top:.06, bottom:.22}},
+    timeScale: {borderColor:'#30363d', timeVisible: typeof last.time === 'number', secondsVisible:false},
+    crosshair: {mode: LightweightCharts.CrosshairMode.Normal},
+  });
+  const main = _iv.style === 'line'
+    ? chart.addLineSeries({color:'#58a6ff', lineWidth:2, priceFormat})
+    : chart.addCandlestickSeries({upColor:up, downColor:down, borderUpColor:up, borderDownColor:down, wickUpColor:up, wickDownColor:down, priceFormat});
+  main.setData(_iv.style === 'line' ? bars.map(b => ({time:b.time, value:b.close})) : bars);
+  const line = (key, title) => {
+    const values = (data.lines || {})[key];
+    if (!Array.isArray(values)) return;
+    const series = chart.addLineSeries({color:_IV_COLORS[key], lineWidth:2, title, priceFormat, priceLineVisible:false, crosshairMarkerVisible:false});
+    series.setData(values.map((v, i) => v == null ? {time:bars[i].time} : {time:bars[i].time, value:v}));
+  };
+  if (_iv.overlays.ma) { line('ma20', 'MA20'); line('ma60', 'MA60'); }
+  if (_iv.overlays.vwap) line('vwap', 'VWAP');
+  if (bars.some(b => b.volume != null)) {
+    const volume = chart.addHistogramSeries({priceFormat:{type:'volume'}, priceScaleId:'vol', priceLineVisible:false, lastValueVisible:false});
+    chart.priceScale('vol').applyOptions({scaleMargins:{top:.82, bottom:0}});
+    volume.setData(bars.filter(b => b.volume != null).map(b => ({time:b.time, value:b.volume, color:b.close >= b.open ? upSoft : downSoft})));
+  }
+  const byTime = new Map(bars.map((b, i) => [String(typeof b.time === 'object' ? JSON.stringify(b.time) : b.time), i]));
+  const showBar = index => {
+    if (!readout) return;
+    const b = bars[index]; readout.textContent = '';
+    const stamp = typeof b.time === 'number' ? new Date(b.time * 1000).toISOString().slice(5, 16).replace('T', ' ') : b.time;
+    readout.append(`${stamp} · ${(_IV_SESSIONS[b.session] || ['정규장'])[0]} `);
+    const add = (label, value) => { const strong = document.createElement('b'); strong.textContent = value; readout.append(` ${label} `, strong); };
+    add('시', fmt(b.open, isKrx)); add('고', fmt(b.high, isKrx)); add('저', fmt(b.low, isKrx)); add('종', fmt(b.close, isKrx));
+    add('거래량', b.volume == null ? '미제공' : Number(b.volume).toLocaleString());
+    const vwap = (data.lines || {}).vwap;
+    if (_iv.overlays.vwap && vwap && vwap[index] != null) add('VWAP', fmt(vwap[index], isKrx));
+  };
+  showBar(bars.length - 1);
+  chart.subscribeCrosshairMove(param => {
+    const index = param && param.time != null ? byTime.get(String(typeof param.time === 'object' ? JSON.stringify(param.time) : param.time)) : undefined;
+    showBar(index === undefined ? bars.length - 1 : index);
+  });
+  // 세션 배경·지지저항 구간·매물대는 가격 계열이 아니라 배경이므로 차트 위에 겹친 HTML 로 그린다.
+  const drawOverlay = () => {
+    if (!profileEl || _iv.chart !== chart) return;
+    const scale = chart.timeScale(), width = scale.width(), height = el.clientHeight - scale.height();
+    profileEl.textContent = '';
+    profileEl.style.width = `${width}px`; profileEl.style.height = `${height}px`;
+    const box = (className, styles, text) => {
+      const node = document.createElement('div');
+      node.className = className; Object.assign(node.style, styles);
+      if (text) node.textContent = text;
+      profileEl.appendChild(node);
+    };
+    if (bars.some(b => b.session !== 'regular') && typeof bars[0].time === 'number') {
+      const half = scale.options().barSpacing / 2;
+      for (let i = 0, start = 0; i < bars.length; i += 1) {
+        const next = bars[i + 1];
+        if (next && next.session === bars[start].session) continue;
+        const session = bars[start].session, x1 = scale.logicalToCoordinate(start) - half, x2 = scale.logicalToCoordinate(i) + half;
+        if (session !== 'regular' && x2 > 0 && x1 < width) {
+          const [label, color] = _IV_SESSIONS[session] || ['시간외', 'rgba(139,148,158,.12)'];
+          const left = Math.max(0, x1), size = Math.min(width, x2) - left;
+          box('seg', {left:`${left}px`, width:`${size}px`, background:color}, size > 58 ? label : '');
+        }
+        start = i + 1;
+      }
+    }
+    if (_iv.overlays.zones) {
+      const zones = ((currentData && currentData.chart_data && currentData.chart_data.sr_zones) || {}).zones || [];
+      zones.forEach(zone => {
+        const y1 = main.priceToCoordinate(zone.high), y2 = main.priceToCoordinate(zone.low);
+        if (zone.role === 'inside' || y1 == null || y2 == null || y2 < 0 || y1 > height) return;
+        const top = Math.max(0, y1), size = Math.max(2, Math.min(height, y2) - top);
+        box(`zone ${zone.role}`, {top:`${top}px`, height:`${size}px`}, size >= 12 ? (zone.role === 'support' ? '지지' : '저항') : '');
+      });
+    }
+    if (_iv.overlays.profile && data.volume_profile) {
+      const bins = data.volume_profile.bins, top = Math.max(...bins.map(b => b.share));
+      bins.forEach(bin => {
+        const y1 = main.priceToCoordinate(bin.high), y2 = main.priceToCoordinate(bin.low);
+        if (y1 == null || y2 == null || y2 <= 0 || y1 >= height || !bin.share) return;
+        box(bin.share === top ? 'vp poc' : 'vp', {top:`${y1 + 1}px`, height:`${Math.max(1, y2 - y1 - 2)}px`, width:`${bin.share / top * 22}%`});
+      });
+    }
+  };
+  if (range) chart.timeScale().setVisibleLogicalRange(range);
+  else chart.timeScale().setVisibleLogicalRange({from: Math.max(-1, bars.length - (el.clientWidth < 500 ? 70 : 160)), to: bars.length + 3});
+  _iv.fitKey = fitKey;
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawOverlay));
+  requestAnimationFrame(() => requestAnimationFrame(drawOverlay));
+}
+
+function _ivTable(box, head, rows) {
+  box.textContent = '';
+  if (!rows.length) return;
+  const table = document.createElement('table'), thead = table.createTHead().insertRow(), body = table.createTBody();
+  table.className = 'co-table';
+  head.forEach(text => { const th = document.createElement('th'); th.textContent = text; thead.appendChild(th); });
+  rows.forEach(cells => {
+    const row = body.insertRow();
+    cells.forEach(value => { const cell = row.insertCell(); if (value instanceof Node) cell.appendChild(value); else cell.textContent = value; });
+  });
+  box.appendChild(table);
+}
+
+function _ivSummary(data) {
+  const box = document.getElementById('iv-summary');
+  if (!box) return;
+  const isKrx = data.market === 'KRX', summary = data.summary;
+  const signed = v => _isFiniteNumber(v) ? `${Number(v) > 0 ? '+' : ''}${Number(v).toFixed(2)}%` : '—';
+  _ivTable(box, ['세션', '시가', '고가', '저가', '종가', '등락', '거래량'], ((summary && summary.sessions) || []).map(s => [
+    s.label, fmt(s.open, isKrx), fmt(s.high, isKrx), fmt(s.low, isKrx), fmt(s.close, isKrx), signed(s.change_pct),
+    s.volume == null ? '미제공' : Number(s.volume).toLocaleString()]));
+}
+
+function _ivNote(data) {
+  const box = document.getElementById('iv-note');
+  if (!box) return;
+  const last = _ivClock(data.last_bar_at), parts = [];
+  if (last) parts.push(`마지막 봉 ${last.date} ${last.time}`);
+  const got = data.received_at ? new Date(data.received_at) : null;
+  if (got) parts.push(`받은 시각 ${got.toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit'})}`);
+  if (data.market_open && data.age_seconds > 900) parts.push(`지연 약 ${Math.round(data.age_seconds / 60)}분`);
+  parts.push(data.source);
+  const gap = data.summary && data.summary.gap;
+  const lines = [parts.join(' · ')];
+  if (gap && Math.abs(gap.pct) >= .3) lines.push(`${data.summary.date} 시가 갭 ${gap.pct > 0 ? '+' : ''}${gap.pct.toFixed(2)}% · ${gap.filled ? '장중에 메워짐' : '아직 메워지지 않음'}`);
+  if (data.volume_profile) lines.push(`매물대: ${data.volume_profile.basis} · 최다 거래 가격대 ${fmt(data.volume_profile.poc, data.market === 'KRX')}`);
+  if (data.reason) lines.push(data.reason);
+  if (data.delay_note && typeof ((data.bars || [])[0] || {}).time === 'number') lines.push(data.delay_note);
+  box.textContent = '';
+  lines.forEach(text => { const row = document.createElement('div'); row.textContent = text; box.appendChild(row); });
+}
+
+// 모델 성적은 펼칠 때 한 번만 불러온다.
+async function loadModelStatus() {
+  const box = document.getElementById('model-status-table'), note = document.getElementById('model-status-note');
+  if (!box || box.dataset.loaded) return;
+  note.textContent = '불러오는 중입니다.';
+  try {
+    const data = await (await fetch('/api/model-status')).json();
+    if (data.error) throw new Error(data.error);
+    const states = {champion:'사용 중', challenger:'검증 전', retired:'중단'};
+    const number = v => Number(v).toFixed(3);
+    _ivTable(box, ['모델', '검증 성적', '판정'], data.models.map(m => [`${m.label}\n${states[m.status] || m.status} · ${m.version}`,
+      m.metrics.map(x => `${x.name} ${number(x.value)} (기준 ${number(x.baseline)})`).join('\n') || '없음', m.verdict]));
+    const lines = Object.entries(data.live || {}).map(([code, live]) => {
+      const name = (data.live_labels || {})[code] || code;
+      if (live.status === 'insufficient') return `${name} 실시간 예측 기록 ${live.scored}건 · ${data.min_live}건부터 검증 성적과 비교합니다.`;
+      const pct = v => `${(v * 100).toFixed(1)}%`;
+      return `${name} 실시간 적중 ${live.hits}/${live.decided}건(${pct(live.accuracy)}, 95% 구간 ${live.accuracy_ci95.map(pct).join('~')}) · 검증 때 ${pct(live.validated_accuracy)} · ${live.status === 'ok' ? '차이 없음' : live.reasons.join(', ')}`;
+    });
+    note.textContent = '';
+    lines.forEach(text => { const row = document.createElement('div'); row.textContent = text; note.appendChild(row); });
+    box.dataset.loaded = '1';
+  } catch(e) { note.textContent = '모델 성적을 불러오지 못했습니다. 접었다 펼치면 다시 시도합니다.'; }
+}
+document.addEventListener('toggle', event => { if (event.target.id === 'model-status' && event.target.open) loadModelStatus(); }, true);
+
+function renderZoneTable(d) {
+  const card = document.getElementById('zone-card'), box = document.getElementById('zone-table'), note = document.getElementById('zone-note');
+  const payload = (d.chart_data && d.chart_data.sr_zones) || {};
+  if (!card || !box) return;
+  card.style.display = payload.available ? '' : 'none';
+  if (!payload.available) return;
+  const isKrx = d.market === 'KRX', names = {support:['지지','#3fb950'], resistance:['저항','#f85149'], inside:['현재가 포함','#8b949e']};
+  _ivTable(box, ['구간', '가격 범위', '현재가 대비', '겹침 점수', '시험·반등·이탈', '거짓 이탈', '최근 반응', '근거'], payload.zones.map(zone => {
+    const role = document.createElement('span'), dot = document.createElement('i'), [label, color] = names[zone.role] || names.inside;
+    role.className = 'zone-role'; dot.style.background = color; role.append(dot, label);
+    const h = zone.history || {}, last = h.last;
+    const lastText = last ? `${({bounce:'반등', break:'이탈', false_break:'거짓 이탈', open:'시험 중', undecided:'방향 없음'})[last.type] || ''} ${last.bars_ago ? `${last.bars_ago}일 전` : '(최근 일봉)'}` : '없음';
+    return [role, fmtRange(zone.low, zone.high, isKrx), zone.role === 'inside' ? '안쪽' : `${zone.distance_pct > 0 ? '+' : ''}${zone.distance_pct.toFixed(1)}%`,
+      `${Math.round(zone.strength)}`, `${h.tests || 0} · ${h.bounces || 0} · ${h.breaks || 0}`, `${h.false_breaks || 0}`, lastText, (zone.family_labels || []).join(', ')];
+  }));
+  if (!note) return;
+  const lines = ['겹침 점수는 근거가 얼마나 모여 있는지를 나타내며, 점수가 높다고 더 잘 버틴다는 뜻이 아닙니다. 횟수는 최근 1년 일봉 기준입니다.'];
+  const evidence = payload.evidence || {};
+  [['support','지지'], ['resistance','저항']].forEach(([key, label]) => {
+    const row = evidence[key];
+    if (row && _isFiniteNumber(row.break_rate)) lines.push(`과거 검증: ${label} 구간을 건드린 뒤 10거래일 안에 이탈 ${Number(row.break_rate).toFixed(0)}% · 같은 거리의 임의 구간 ${Number(row.placebo_break_rate).toFixed(0)}% (${Number(row.n).toLocaleString()}건)`);
+  });
+  if (evidence.note) lines.push(evidence.note);
+  note.textContent = '';
+  lines.forEach(text => { const row = document.createElement('div'); row.textContent = text; note.appendChild(row); });
+}
+
+document.addEventListener('visibilitychange', () => { if (_ivVisible()) _ivLoad(); else _ivStop(); });
+
 const ALL_TABS = ['chart','ai','report','forecast','news','company','evening'];
 function switchTab(tab) {
   currentTab = tab;
@@ -27626,6 +28254,8 @@ function switchTab(tab) {
   if (tab === 'ai' && typeof window._redrawRadar === 'function') {
     requestAnimationFrame(() => setTimeout(() => { try { window._redrawRadar(); } catch(e){} }, 40));
   }
+  // 세션 차트는 차트 탭을 볼 때만 조회한다. 다른 탭으로 가면 폴링을 멈춘다.
+  if (tab === 'chart') _ivLoad(); else _ivStop();
   // 버튼 active 상태 (display:none 버튼도 포함)
   document.querySelectorAll('#result-tabs .tab-btn').forEach(btn => {
     const onclick = btn.getAttribute('onclick') || '';
@@ -31665,6 +32295,95 @@ _HOME_DATA_PATHS = ("/api/market/summary", "/api/market/sector-summary",
                     "/api/market/sector-top-stocks", "/api/kr/weekly-forecast")
 
 
+def _chart_source_rows(frame) -> List[Dict[str, Any]]:
+    """yfinance 분봉 표 → chart_data 입력. 시각에 시간대가 없으면 세션을 판정할 수 없어 쓰지 않는다."""
+    if frame is None or frame.empty or getattr(frame.index, "tz", None) is None:
+        return []
+    if isinstance(frame.columns, pd.MultiIndex):
+        frame = frame.copy()
+        frame.columns = [c[0] if isinstance(c, tuple) else c for c in frame.columns]
+    return [{"t": t.to_pydatetime(), "o": o, "h": h, "l": l, "c": c, "v": v} for t, o, h, l, c, v in zip(
+        frame.index, frame["Open"], frame["High"], frame["Low"], frame["Close"], frame["Volume"])]
+
+
+# 분봉 하나당 받을 기간. 1분봉은 Yahoo 가 최근 며칠만 준다. 60분봉은 30분봉을 합쳐 정규장 시작(9:30 등)에 맞춘다.
+_CHART_INTRADAY_FETCH = {"1m": ("1m", "2d"), "5m": ("5m", "5d"), "15m": ("15m", "1mo"), "30m": ("30m", "1mo"),
+                         "60m": ("30m", "60d")}
+_CHART_CACHE: Dict[tuple, tuple] = {}
+
+
+@ttl_cache(300)
+def _chart_daily(symbol: str) -> Dict[str, list]:
+    """차트용 전체 기간 일봉. fetch_stock_data 와 출처·수정주가 계산이 같고 지표·뉴스는 받지 않는다."""
+    frame = _stable_adjust_prices(yf.Ticker(symbol).history(period="max", interval="1d", auto_adjust=False, timeout=12))
+    if frame is None or frame.empty:
+        raise ValueError("empty daily history")
+    out = {"Date": [t.date().isoformat() for t in frame.index]}
+    out.update({k: [None if pd.isna(x) else float(x) for x in frame[k]] for k in ("Open", "High", "Low", "Close", "Volume")})
+    return out
+
+
+def fetch_chart(ticker_raw: str, market: str, interval: str, session_filter: str = "all") -> Dict[str, Any]:
+    """분봉(세션 구분)·일·주·월봉. 일봉 이상은 예측과 같은 출처·같은 수정주가 계산의 일봉을 합친다."""
+    from market_briefing import chart_data as _cd
+    from market_briefing import market_sessions as _ms
+
+    if interval not in _cd.INTERVALS:
+        return {"error": f"지원하지 않는 봉 간격입니다: {interval}"}
+    symbol, resolved_market, _company = resolve_ticker(ticker_raw)
+    if not symbol:
+        return {"error": f"'{ticker_raw}' 종목을 찾을 수 없습니다."}
+    market = resolved_market if resolved_market in ("KRX", "US") else _ms.market_key(market)
+    status = _ms.session_status(market)
+    intraday = interval in _cd.INTRADAY_MINUTES
+    # 거래가 없는 시간에는 봉이 바뀌지 않는다. 장중 20초, 시간외 45초, 마감 뒤 10분 동안 같은 결과를 쓴다.
+    ttl = (20 if status["stage"] == "intraday" else 45 if status.get("can_trade") else 600) if intraday else 120
+    key = (symbol, interval)
+    cached = _CHART_CACHE.get(key)
+    if cached and time.time() - cached[0] < ttl:
+        _, bars, stats, received, symbol = cached
+    else:
+        received = dt.now(datetime.timezone.utc)
+        if intraday:
+            base, period = _CHART_INTRADAY_FETCH[interval]
+            try:
+                frame = yf.Ticker(symbol).history(period=period, interval=base, prepost=market == "US",
+                                                  auto_adjust=False, actions=False, timeout=12)
+            except Exception as exc:
+                _log_route_issue(symbol, "chart_intraday", exc)
+                return {"error": "분봉 시세를 받지 못했습니다. 잠시 후 다시 시도해 주세요.", "session": status}
+            bars, stats = _cd.normalize_bars(_chart_source_rows(frame), market)
+            bars = _cd.aggregate(bars, market, _cd.INTRADAY_MINUTES[interval])
+        else:
+            try:
+                daily = _chart_daily(symbol)
+            except Exception as exc:
+                _log_route_issue(symbol, "chart_daily", exc)
+                return {"error": "일봉 시세를 받지 못했습니다. 잠시 후 다시 시도해 주세요.", "session": status}
+            bars, stats = _cd.aggregate_daily(daily, interval), {"received": len(daily["Close"])}
+        if bars:
+            if len(_CHART_CACHE) > 60:
+                _CHART_CACHE.pop(min(_CHART_CACHE, key=lambda k: _CHART_CACHE[k][0]), None)
+            _CHART_CACHE[key] = (time.time(), bars, stats, received, symbol)
+    result = _cd.build_payload(
+        bars, market, interval, source="Yahoo Finance", received_at=received, stats=stats,
+        session_filter="regular" if session_filter == "regular" else "all",
+        delay_note=("한국 종목은 거래소 시세보다 늦게 도착할 수 있고, 넥스트레이드 체결은 포함하지 않습니다." if market == "KRX"
+                    else "프리마켓·애프터마켓 봉은 거래량이 제공되지 않으며, 오버나이트 체결은 포함하지 않습니다."))
+    result["session"], result["symbol"] = status, symbol
+    result["poll_seconds"] = max(30, status["poll_seconds"]) if intraday and status["poll_seconds"] else 0
+    return result
+
+
+def _regular_session_open(market: str) -> bool:
+    """캐시 시간 선택용. 판정에 실패하면 장중으로 보고 짧게 캐시한다."""
+    try:
+        from market_briefing import market_sessions as _ms
+        return _ms.session_status(market)["stage"] == "intraday"
+    except Exception:
+        return True
+
+
 def _degraded_cache_control(path: str, data: Any, request_path: str) -> Optional[str]:
     """실패·대체·이전 값 응답이 CDN 에 정상 응답처럼 남지 않게 하는 캐시 정책(해당 없으면 None).
 
@@ -31725,43 +32444,16 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
             cache_control = "public, s-maxage=3600, stale-while-revalidate=86400"
 
         elif path == "/api/market/summary":
-            # 시장 현황 — 가변 TTL (시장 급변 대응)
-            # 장중(KST 09:00~15:30): 2분  → 지수·환율 분 단위 변동 반영
-            # 미국 정규장(KST 22:30~05:00): 3분 → 간밤 지표 반영
-            # 장 외(야간·주말): 8분         → 데이터 거의 고정, 비용 절감
+            # 시장 현황 — 한국 정규장 2분, 미국 정규장 3분, 그 밖(휴장 포함) 8분.
+            # 미국 정규장은 겨울 23:30~06:00, 여름 22:30~05:00 KST 라 고정 시각으로 비교하지 않는다.
             # stale-while-revalidate: CDN이 만료 후에도 즉시 반환 + 백그라운드 갱신
-            try:
-                from datetime import datetime as _dt, timezone as _tz, timedelta as _td
-                _KST = _tz(timedelta(hours=9))
-                _now = _dt.now(_KST)
-                _h   = _now.hour + _now.minute / 60.0
-                _wd  = _now.weekday()
-                if _wd >= 5:                      # 주말
-                    _smx, _swr = 480, 900
-                elif 9.0 <= _h < 15.5:            # 국내 정규장
-                    _smx, _swr = 120, 300
-                elif 22.5 <= _h or _h < 5.0:      # 미국 정규장(EDT)
-                    _smx, _swr = 180, 360
-                else:                              # 장 외 (장전·장후·심야)
-                    _smx, _swr = 480, 900
-            except Exception:
-                _smx, _swr = 180, 360              # 계산 실패 시 3분 기본값
+            _smx, _swr = ((120, 300) if _regular_session_open("KRX") else
+                          (180, 360) if _regular_session_open("US") else (480, 900))
             cache_control = f"public, s-maxage={_smx}, stale-while-revalidate={_swr}"
 
         elif path in ("/api/market/sector-summary", "/api/market/sector-top-stocks"):
             # 업종 흐름/상위 종목 — 장중 5분, 장 외 15분
-            try:
-                from datetime import datetime as _dt, timezone as _tz, timedelta as _td
-                _KST = _tz(timedelta(hours=9))
-                _now = _dt.now(_KST)
-                _h   = _now.hour + _now.minute / 60.0
-                _wd  = _now.weekday()
-                if _wd >= 5 or not (9.0 <= _h < 15.5):
-                    _smx, _swr = 900, 1800         # 장 외: 15분
-                else:
-                    _smx, _swr = 300, 600          # 장중: 5분
-            except Exception:
-                _smx, _swr = 300, 600
+            _smx, _swr = (300, 600) if _regular_session_open("KRX") else (900, 1800)
             cache_control = f"public, max-age=30, s-maxage={_smx}, stale-while-revalidate={_swr}"
 
         elif path == "/api/kr/weekly-forecast" and isinstance(data, dict) and (
@@ -31770,22 +32462,20 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
             cache_control = "no-store"
         elif path == "/api/kr/weekly-forecast":
             # 주간 예측 — 장중/장전에도 데이터 앤커만 바뀌면 갱신되므로 짧은 s-maxage
+            # 개장 30분 전부터 마감 30분 뒤까지 90초, 그 밖(휴장일 포함)에는 10분. 지연 개장일은 달력의 시각을 따른다.
             try:
-                from datetime import datetime as _dt, timezone as _tz, timedelta as _td
-                _KST = _tz(timedelta(hours=9))
-                _now = _dt.now(_KST)
-                _h   = _now.hour + _now.minute / 60.0
-                _wd  = _now.weekday()
-                if _wd >= 5:
-                    _smx, _swr = 600, 1800         # 주말: 10분 + 지연 갱신
-                elif 8.5 <= _h < 16.0:
-                    _smx, _swr = 90, 240           # 장 시작 전후 집중 갱신 구간: 90초
-                else:
-                    _smx, _swr = 600, 1800         # 심야: 10분
+                from market_briefing.market_sessions import is_trading_day, regular_hours
+                from market_briefing.weekly_forecast import now_kst
+                _now = now_kst()
+                _open, _close = regular_hours("KRX", _now.date()) if is_trading_day("KRX", _now.date()) else (None, None)
+                _half = timedelta(minutes=30)
+                _smx, _swr = (90, 240) if _open and _open - _half <= _now < _close + _half else (600, 1800)
             except Exception:
                 _smx, _swr = 120, 300
             cache_control = f"public, s-maxage={_smx}, stale-while-revalidate={_swr}"
 
+        elif path == "/api/model-status":
+            cache_control = "public, s-maxage=600, stale-while-revalidate=1800"
         elif path == "/api/company" and isinstance(data, dict) and not data.get("ok"):
             # 수집 실패는 CDN 에 남기지 않는다(다시 열면 바로 재시도되도록)
             cache_control = "no-store"
@@ -31807,6 +32497,22 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
         elif path == "/api/scan":
             # Keep the internal result cache, but never reuse HTTP errors or
             # let CDN stale responses override an explicit refresh request.
+            cache_control = "no-store"
+
+        elif path in ("/api/cron", "/api/portfolio", "/api/toss-debug"):
+            # 예약 작업은 CDN 이 대신 답하면 실행되지 않고, 포트폴리오 응답에는 이용자가 입력한 자본·단가가 들어 있다.
+            cache_control = "no-store"
+
+        elif path == "/api/session":
+            cache_control = "public, max-age=0, s-maxage=15"
+
+        elif path == "/api/chart" and isinstance(data, dict) and not data.get("error"):
+            # 거래 중에는 20초, 거래가 없는 시간에는 10분. 여러 사람이 같은 종목을 봐도 원본 호출은 한 번이다.
+            _swr = 20 if (data.get("session") or {}).get("can_trade") else 600
+            cache_control = f"public, max-age=0, s-maxage={_swr}, stale-while-revalidate={_swr}"
+
+        elif path.startswith("/api/") and isinstance(data, dict) and data.get("error"):
+            # 오류 JSON 도 HTTP 200 이라 정상 응답처럼 재사용되던 것을 막는다.
             cache_control = "no-store"
 
         elif path.startswith("/api/"):
@@ -31928,9 +32634,25 @@ def _tg_same_origin(handler_self) -> bool:
         return False
 
 
+_CRON_LOCK = threading.Lock()
+
+
+def _cron_authorized(handler_self) -> bool:
+    """CRON_SECRET 이 설정돼 있으면 Vercel 이 보내는 ``Authorization: Bearer <값>`` 과 같을 때만 실행한다.
+
+    설정하지 않으면 이전처럼 누구나 호출할 수 있다(기존 배포가 멈추지 않게). 운영에서는 설정을 권장한다.
+    """
+    secret = (os.getenv("CRON_SECRET", "") or "").strip()
+    if not secret:
+        return True
+    sent = str(handler_self.headers.get("Authorization") or "")
+    return hmac.compare_digest(sent.encode("utf-8"), f"Bearer {secret}".encode("utf-8"))
+
+
 class handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        print(f"[StockOracle] {fmt % args}")
+        # 개인 입력(자본금·진입가)이 주소에 실리는 경로는 물음표 뒤를 로그에 남기지 않는다.
+        print("[StockOracle] " + re.sub(r"(/api/portfolio)\?\S*", r"\1?(가림)", fmt % args))
 
     def do_OPTIONS(self):
         _send(self, {})
@@ -31987,6 +32709,17 @@ class handler(BaseHTTPRequestHandler):
                      return
 
                 params["period"] = FIXED_ANALYSIS_PERIOD
+
+            if path == "/api/cron":
+                if not _cron_authorized(self):
+                    return _send(self, {"status": "error", "message": "인증되지 않은 예약 작업 호출입니다."}, 401)
+                # 같은 인스턴스에서 겹쳐 온 호출은 건너뛴다(Vercel 은 같은 예약 이벤트를 두 번 보낼 수 있다).
+                if not _CRON_LOCK.acquire(blocking=False):
+                    return _send(self, {"status": "skipped", "message": "이미 실행 중입니다."})
+                try:
+                    return _send(self, route(path, params))
+                finally:
+                    _CRON_LOCK.release()
 
             result = route(path, params)
             if result is None:

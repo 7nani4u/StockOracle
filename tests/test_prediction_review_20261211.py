@@ -66,8 +66,11 @@ def holding_scan():
         c = 101 + i
         rows.append(bar(c - .5, c + 1, c - 1, c))
     result = scan_rows(rows)
-    result.ind["atr"][:] = 2.
-    result.ind["atr"][100:] = 20.
+    # pandas 3 는 계산 결과 배열을 읽기 전용으로 돌려줄 수 있어 고친 사본을 넣는다(서비스 코드는 이 배열에 쓰지 않는다).
+    atr = result.ind["atr"].copy()
+    atr[:] = 2.
+    atr[100:] = 20.
+    result.ind["atr"] = atr
     return result
 
 

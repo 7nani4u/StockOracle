@@ -154,42 +154,18 @@ def test_rule_diagnosis_uses_decision_first_order_with_named_sections():
         'data-diagnosis-section="flow"',
         'data-diagnosis-section="risk"',
         'data-diagnosis-section="fundamental"',
-        'data-diagnosis-section="interpretation"',
     ]
 
     positions = [renderer.index(marker) for marker in expected]
     assert positions == sorted(positions)
-    assert "규칙 기반 종합 해석" in renderer
+    # 2026-12-13: 맨 아래 '규칙 기반 종합 해석' 상자는 화면에서 삭제됐다.
+    assert 'data-diagnosis-section="interpretation"' not in renderer
+    assert "규칙 기반 종합 해석" not in renderer
     assert "AI가 생성한 종합 진단" not in renderer
 
 
-def test_rule_diagnosis_semantically_deduplicates_summary_lines():
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("Node.js is needed for the diagnosis dedupe regression check")
-    source = "function _diagnosisEvidenceKey" + HTML.split(
-        "function _diagnosisEvidenceKey", 1
-    )[1].split("function renderTechnicalDiagnosis", 1)[0]
-    script = """
-const vm = require('vm');
-const sandbox = {};
-vm.createContext(sandbox);
-vm.runInContext(SOURCE, sandbox);
-const result = sandbox.dedupeDiagnosisLines([
-  '[투자자 수급] 외국인 +12,000주 / 기관 +5,000주',
-  '외국인 +12,000주 · 기관 +5,000주',
-  '[시장 상태] 대표지수 상승 구조(BULL)',
-  '대표지수 상승 구조(BULL)',
-  '부채비율 150% 초과 — 재무 레버리지 위험 확인 필요'
-]);
-console.log(JSON.stringify(result));
-""".replace("SOURCE", json.dumps(source, ensure_ascii=False))
-    completed = subprocess.run(
-        [node, "-"], input=script, text=True, encoding="utf-8",
-        capture_output=True, check=True, timeout=20,
-    )
-    result = json.loads(completed.stdout)
-
-    assert len(result) == 3
-    assert sum("외국인" in line for line in result) == 1
-    assert sum("대표지수" in line for line in result) == 1
+def test_removed_rule_interpretation_leaves_no_orphan_dedupe_code():
+    """2026-12-13: 해석 상자와 그 문장 중복 제거 함수가 함께 삭제됐다. 상자를 되살리면 중복 제거도 되살려야 한다."""
+    assert "dedupeDiagnosisLines" not in HTML
+    assert "_diagnosisEvidenceKey" not in HTML
+    assert "aiDiagnosisHtml" not in HTML

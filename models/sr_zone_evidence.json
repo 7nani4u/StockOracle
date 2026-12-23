@@ -1,0 +1,89 @@
+{
+ "version": "2026-12-23.sr-zones-v1",
+ "generated_at": "2026-12-23",
+ "script": "scripts/audit_sr_zones.py",
+ "markets": {},
+ "reference": {
+  "us_index_daily": {
+   "tickers": [
+    "S&P 500",
+    "Nasdaq Composite"
+   ],
+   "source": "PyPI arch 9.0.0 에 든 지수 일봉",
+   "stride": 2,
+   "support": {
+    "n": 3179,
+    "touch_rate": 68.4,
+    "placebo_touch_rate": 68.8,
+    "break_rate": 36.1,
+    "placebo_break_rate": 35.2,
+    "difference_ci95": [
+     -1.0,
+     2.7
+    ],
+    "false_break_rate": 21.3,
+    "strength_auc": 0.507,
+    "holds_better": false
+   },
+   "resistance": {
+    "n": 3425,
+    "touch_rate": 78.3,
+    "placebo_touch_rate": 78.7,
+    "break_rate": 42.1,
+    "placebo_break_rate": 40.9,
+    "difference_ci95": [
+     -0.7,
+     3.1
+    ],
+    "false_break_rate": 13.1,
+    "strength_auc": 0.504,
+    "holds_better": false
+   },
+   "sample": 2,
+   "period": [
+    "1999-12-30",
+    "2018-11-23"
+   ],
+   "note": "같은 거리의 임의 구간과 이탈 비율이 다르다고 볼 수 없습니다."
+  },
+  "random_walk": {
+   "series": 30,
+   "stride": 5,
+   "support": {
+    "n": 5646,
+    "touch_rate": 72.9,
+    "placebo_touch_rate": 73.3,
+    "break_rate": 33.3,
+    "placebo_break_rate": 33.3,
+    "difference_ci95": [
+     -1.2,
+     1.2
+    ],
+    "false_break_rate": 13.6,
+    "strength_auc": 0.5,
+    "holds_better": false
+   },
+   "resistance": {
+    "n": 5723,
+    "touch_rate": 74.0,
+    "placebo_touch_rate": 74.1,
+    "break_rate": 33.9,
+    "placebo_break_rate": 34.1,
+    "difference_ci95": [
+     -1.3,
+     1.1
+    ],
+    "false_break_rate": 11.9,
+    "strength_auc": 0.488,
+    "holds_better": false
+   },
+   "sample": 30,
+   "period": [
+    "2018-12-17",
+    "2024-01-15"
+   ],
+   "note": "같은 거리의 임의 구간과 이탈 비율이 다르다고 볼 수 없습니다."
+  }
+ },
+ "reference_note": "미국 지수(1999~2018년)로 검증했을 때 자동 구간의 이탈 비율은 같은 거리의 임의 구간과 다르지 않았습니다. 개별 종목은 아직 검증하지 못했습니다."
+}

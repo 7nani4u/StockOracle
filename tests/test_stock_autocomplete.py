@@ -181,18 +181,18 @@ def test_security_status_policy_blocks_halt_and_delisting_but_allows_management(
 
 
 def test_latest_listing_maintenance_notice_overrides_older_delisting_decision():
-    html = """
-    <table>
-      <tr><th>제목</th><th>정보제공</th><th>날짜</th></tr>
-      <tr><td>테스트(주) 상장유지 결정</td><td>KOSCOM</td><td>2026.08.18</td></tr>
-      <tr><td>테스트(주) (정정)상장폐지</td><td>KOSCOM</td><td>2026.08.17</td></tr>
-    </table>
-    """
+    notices = [
+        {"title": "테스트(주) 상장유지 결정", "date": "2026-08-18"},
+        {"title": "테스트(주) (정정)상장폐지", "date": "2026-08-17"},
+    ]
 
-    status = index._parse_krx_delisting_notice(html)
+    status = index._parse_krx_delisting_notice(notices)
 
     assert status["scheduled"] is False
     assert "상장유지" in status["title"]
+    # 순서가 뒤집혀 들어와도 최신 공시가 이기고, 유지 결정이 없으면 상장폐지가 그대로 남는다.
+    assert index._parse_krx_delisting_notice(notices[::-1]) == status
+    assert index._parse_krx_delisting_notice(notices[1:])["scheduled"] is True
 
 
 def test_halt_release_parser_accepts_only_current_or_future_disclosed_date():

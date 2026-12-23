@@ -437,7 +437,7 @@ def _run_diagnosis_js(flow: dict) -> str:
     from api.index import HTML
 
     desc = "function calcSupplyDesc" + HTML.split("function calcSupplyDesc", 1)[1].split("\n}", 1)[0] + "\n}"
-    diag = "function _diagnosisEvidenceKey" + HTML.split("function _diagnosisEvidenceKey", 1)[1].split(
+    diag = "function renderTechnicalDiagnosis" + HTML.split("function renderTechnicalDiagnosis", 1)[1].split(
         "// ── 투자자 수급 렌더", 1)[0]
     data = {"score": 60, "rsi": 50, "buy_price": None, "candlestick_patterns": [], "analysis_steps": [],
             "investor_flow": flow, "ai_strategy": {"result": ""}}

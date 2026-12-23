@@ -36,7 +36,9 @@ def test_incomplete_charm_data_keeps_smart_score_status_and_existing_diagnosis()
 def test_smart_score_and_diagnosis_follow_one_reading_flow():
     assert "renderTechnicalDiagnosis(d, isKrx, diagEl, fundamentalHtml);" in HTML
     assert "function renderTechnicalDiagnosis(d, isKrx, diagEl)" in HTML
-    assert "hasCompleteRadarData = subScoresForRadar.every" in HTML
+    # 2026-12-13: 5개 축이 모두 있어야 그리던 레이더를 3개 축부터 그리되, 빠진 축 이름을 함께 표시한다.
+    assert "canDrawRadar = subScoresForRadar.filter(v => v != null).length >= 3" in HTML
+    assert "missingAxisNames = subDefs.filter((sd, i) => subScoresForRadar[i] == null)" in HTML
 
 
 def test_ai_diagnosis_numbered_section_titles_are_removed_and_uses_card_layout():
@@ -84,7 +86,8 @@ def test_longterm_cards_render_strict_garp_criteria_for_both_markets():
 
 def test_charm_score_label_and_disclosure_remain_visible():
     assert "스마트스코어" in HTML
-    assert "비교 유니버스 상위" in HTML
+    # 2026-12-13: 비교 유니버스 순위 표시는 화면에서 삭제됐다. 되살아나면 비교 범위 고지도 함께 필요하다.
+    assert "비교 유니버스 상위" not in HTML
     # 비교 유니버스 고지 문구 중 중복 설명은 제거된다
     assert "전체 상장사 순위가 아닌 실제 재무 데이터가 수집된 비교 유니버스 기준" not in HTML
     assert "사업독점력은 시장점유율이 아닌" in HTML

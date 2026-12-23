@@ -1,0 +1,52 @@
+{
+ "schema": 1,
+ "updated": "2026-12-23",
+ "note": "운영(champion)·후보(challenger)·중단(retired) 모델 목록. 숫자는 source 파일의 값이며 tests/test_model_registry_20261223.py 가 일치를 확인한다. 승격은 사람이 이 파일을 고쳐 커밋해야 한다.",
+ "models": [
+  {
+   "id": "kr-index-preopen", "version": "wkf-2.0", "market": "KRX", "status": "champion",
+   "label": "코스피·코스닥 장 시작 전 방향", "adopted": "2026-11-04",
+   "metrics": [
+    {"name": "코스피 AUC", "value": 0.7149, "baseline": 0.5, "source": "docs/backtests/weekly_forecast_backtest_20261104.json"},
+    {"name": "코스닥 AUC", "value": 0.6426, "baseline": 0.5, "source": "docs/backtests/weekly_forecast_backtest_20261104.json"}
+   ],
+   "verdict": "기준보다 나음", "period": "2022-01-03~2026-11-03 보류 구간",
+   "rollback": "market_briefing/weekly_forecast.py 를 이전 커밋으로 되돌린다"
+  },
+  {
+   "id": "stock-range-22d", "version": "2026-10-09", "market": "KRX·US", "status": "champion",
+   "label": "종목 22거래일 가격 범위(P10~P90)", "adopted": "2026-10-09",
+   "metrics": [{"name": "80% 범위 실제 포함", "value": 0.8126, "baseline": 0.8, "source": "docs/system_audit_20261009.md"}],
+   "verdict": "보정됨", "period": "52종목 표본 밖 구간",
+   "rollback": "해당 커밋을 되돌린다"
+  },
+  {
+   "id": "stock-direction-22d", "version": "2026-10-09", "market": "KRX·US", "status": "champion",
+   "label": "종목 22거래일 방향 확률", "adopted": "2026-10-09",
+   "metrics": [{"name": "Brier(낮을수록 좋음)", "value": 0.2446, "baseline": 0.2444, "source": "models/probability_calibration.json"}],
+   "verdict": "방향 구분력 없음", "period": "2024-07-25 이후 4,524건",
+   "rollback": "models/probability_calibration.json 을 이전 커밋으로 되돌린다"
+  },
+  {
+   "id": "stock-lightgbm-22d", "version": "2026-09-01", "market": "KRX·US", "status": "champion",
+   "label": "LightGBM 방향 보조", "adopted": "2026-09-01",
+   "metrics": [{"name": "AUC", "value": 0.5692, "baseline": 0.5, "source": "models/training_metadata.json"}],
+   "verdict": "보정 전 확률에 최대 15% 반영", "period": "2025-09-17 이후 보류 구간",
+   "rollback": "models/lgbm_model.* 와 training_metadata.json 을 함께 되돌린다"
+  },
+  {
+   "id": "stock-next-session", "version": "nsf-1", "market": "KRX·US", "status": "challenger",
+   "label": "종목 다음 정규장 상승·보합·하락 확률", "adopted": null,
+   "metrics": [],
+   "verdict": "실제 시세로 검증하기 전", "period": null,
+   "rollback": "운영 코드에서 호출하지 않는다. 검증: scripts/benchmark_next_session.py"
+  },
+  {
+   "id": "sr-zones", "version": "2026-12-23.sr-zones-v1", "market": "KRX·US", "status": "challenger",
+   "label": "지지·저항 구간의 이탈 확률", "adopted": null,
+   "metrics": [],
+   "verdict": "지수 검증에서 임의 구간과 차이 없음. 종목은 검증 전", "period": null,
+   "rollback": "STOCKORACLE_SR_ZONES=0. 검증: scripts/audit_sr_zones.py"
+  }
+ ]
+}

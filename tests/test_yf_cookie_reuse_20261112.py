@@ -101,7 +101,7 @@ def test_without_cookie_reuse_every_request_fetches_the_cookie_again(app_like_yf
     session = _FakeSession()
     data = _new_data(session)
     for _ in range(5):
-        data._get_cookie_and_crumb()
+        data._get_cookie_and_crumb(timeout=30)
     assert session.count("fc.yahoo.com") >= 5          # 호출마다 쿠키 재요청(첫 호출은 크럼을 받으며 한 번 더) — 락 안에서 직렬로 일어난다
     assert session.count("getcrumb") == 1               # 크럼은 처음 한 번만(self._crumb 가 유지됨)
     assert data._cookie is None
@@ -116,7 +116,7 @@ def test_cookie_reuse_fetches_the_cookie_once_even_with_concurrent_callers(app_l
 
     def worker():
         for _ in range(10):
-            data._get_cookie_and_crumb()
+            data._get_cookie_and_crumb(timeout=30)
 
     threads = [threading.Thread(target=worker) for _ in range(12)]
     for t in threads:
@@ -131,11 +131,11 @@ def test_cookie_reuse_fetches_the_cookie_once_even_with_concurrent_callers(app_l
 
 def test_cookie_reuse_returns_the_same_crumb_and_strategy_as_before(app_like_yfinance):
     plain = _new_data(_FakeSession())
-    crumb_before = plain._get_cookie_and_crumb()
+    crumb_before = plain._get_cookie_and_crumb(timeout=30)
     yf_cookie.enable_cookie_reuse()
     reused = _new_data(_FakeSession())
-    assert reused._get_cookie_and_crumb() == crumb_before == ("crumb-123", "basic")
-    assert reused._get_cookie_and_crumb() == crumb_before                       # 두 번째 호출도 같은 크럼·전략
+    assert reused._get_cookie_and_crumb(timeout=30) == crumb_before == ("crumb-123", "basic")
+    assert reused._get_cookie_and_crumb(timeout=30) == crumb_before                       # 두 번째 호출도 같은 크럼·전략
 
 
 # ───────────────────────── (3) 쿠키를 못 받았으면 기억하지 않는다 ─────────────────────────
@@ -145,7 +145,7 @@ def test_cookie_is_not_remembered_when_the_session_holds_no_yahoo_cookie(app_lik
     session = _FakeSession(sets_cookie=False)
     data = _new_data(session)
     for _ in range(3):
-        data._get_cookie_and_crumb()
+        data._get_cookie_and_crumb(timeout=30)
     assert data._cookie is None
     assert session.count("fc.yahoo.com") >= 3          # 쿠키가 안 들어왔으니 호출마다 다시 시도(첫 호출은 크럼을 받으며 한 번 더)
 
@@ -155,7 +155,7 @@ def test_cookie_with_a_foreign_domain_is_not_taken_for_a_yahoo_cookie(app_like_y
     session = _FakeSession(sets_cookie=False)
     session.cookies.jar.append(SimpleNamespace(domain=".example.com", name="x"))
     data = _new_data(session)
-    data._get_cookie_and_crumb()
+    data._get_cookie_and_crumb(timeout=30)
     assert data._cookie is None
 
 
@@ -165,14 +165,14 @@ def test_strategy_switch_forgets_the_remembered_cookie_and_fetches_again(app_lik
     yf_cookie.enable_cookie_reuse()
     session = _FakeSession()
     data = _new_data(session)
-    data._get_cookie_and_crumb()
+    data._get_cookie_and_crumb(timeout=30)
     assert data._cookie is True and session.count("fc.yahoo.com") == 1
 
     data._set_cookie_strategy("csrf")                  # yfinance 가 401/403 을 받으면 하는 일(쿠키·크럼을 버린다)
     assert data._cookie is None and data._crumb is None
     data._set_cookie_strategy("basic")                 # csrf → basic 으로 돌아올 때 yfinance 가 쿠키 항아리를 비운다
     assert not session.cookies.jar
-    data._get_cookie_and_crumb()
+    data._get_cookie_and_crumb(timeout=30)
     assert session.count("fc.yahoo.com") == 2          # 새로 받았다
     assert data._cookie is True
 

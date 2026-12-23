@@ -291,7 +291,7 @@ def detect_session(dt: Optional[datetime] = None) -> Tuple[MarketSession, dateti
       00:00 ~ 04:00  → OVERNIGHT  (Yahoo "Overnight": PREPRE 상태)
       04:00 ~ 09:30  → PRE_MARKET
       09:30 ~ 16:00  → REGULAR    (조기마감일: 13:00)
-      16:00 ~ 20:00  → AFTER_HOURS
+      16:00 ~ 20:00  → AFTER_HOURS (조기마감일: 13:00~17:00, 이후 20:00까지 CLOSED)
       20:00 ~ 24:00  → OVERNIGHT  (Yahoo "Overnight": POSTPOST 상태)
       주말/공휴일    → CLOSED
 
@@ -317,12 +317,13 @@ def detect_session(dt: Optional[datetime] = None) -> Tuple[MarketSession, dateti
     if not is_trading_day(dt_et):
         return MarketSession.CLOSED, dt_et
 
-    reg_end = 780 if _is_nyse_early_close(dt_et.date()) else 960  # 13:00 or 16:00
+    # 조기마감일에는 정규장이 13:00, 애프터마켓이 17:00 에 끝난다(NYSE 공시 일정).
+    reg_end, after_end = (780, 1020) if _is_nyse_early_close(dt_et.date()) else (960, 1200)
 
     if   240  <= t < 570:      return MarketSession.PRE_MARKET,  dt_et  # 04:00~09:30
     elif 570  <= t < reg_end:  return MarketSession.REGULAR,     dt_et  # 09:30~16:00
-    elif reg_end <= t < 1200:  return MarketSession.AFTER_HOURS, dt_et  # 16:00~20:00
-    else:                      return MarketSession.OVERNIGHT,   dt_et  # 20:00~24:00
+    elif reg_end <= t < after_end: return MarketSession.AFTER_HOURS, dt_et  # 16:00~20:00
+    else:                      return MarketSession.CLOSED,      dt_et  # 조기마감일 17:00~20:00
 
 
 def session_info() -> Dict[str, str]:

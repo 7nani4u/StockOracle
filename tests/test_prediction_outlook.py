@@ -793,7 +793,8 @@ def test_forecast_tab_keeps_only_actionable_sections_in_required_order():
     risk_pos = forecast_html.index('id="risk-grid"')
     ai_pos = forecast_html.index('id="prediction-ai-context-section"')
 
-    assert overview_pos < ai_pos < scenario_pos < buy_pos < risk_pos
+    # 2026-12-13: 판단 근거(AI·패턴)는 결론·전망·가격·손절 다음 맨 아래에 둔다.
+    assert overview_pos < scenario_pos < buy_pos < risk_pos < ai_pos
     assert 'id="prediction-status-section"' not in forecast_html
     assert "분석 흐름" not in forecast_html
     assert "📈 목표 가격 범위" not in forecast_html
@@ -897,8 +898,9 @@ def test_forecast_renders_dynamic_rsi_purchase_timing_and_conditions():
     assert "watch: '관찰'" in renderer
     assert "${_escPrediction(timing.state || '')}" not in renderer
     assert "이 단계 수는 상승확률이나 적중률이 아닙니다" in renderer
-    assert forecast_html.index('id="prediction-overview-section"') < forecast_html.index('id="prediction-ai-context-section"')
-    assert forecast_html.index('id="prediction-ai-context-section"') < forecast_html.index('id="buy-price-section"')
+    assert forecast_html.index('id="prediction-overview-section"') < forecast_html.index('id="buy-price-section"')
+    assert forecast_html.index('id="buy-price-section"') < forecast_html.index('id="prediction-timing-section"')
+    assert forecast_html.index('id="prediction-timing-section"') < forecast_html.index('id="prediction-ai-context-section"')
     assert "127봉 전 신호" not in renderer
 
 
@@ -907,8 +909,9 @@ def test_forecast_wait_state_keeps_all_entry_bands_and_detailed_risk_forecasts()
         "function renderTechnicalSignals", 1
     )[0]
 
-    # 2026-12-11: 단기 대체 진입 카드는 1차 바로 아래에 끼운다(1·2차 구간은 그대로 항상 표시).
-    assert "const entryBandsHtml = `${aggBandsHtml}${renderShortEntryCard(d, isKrx)}${recBandsHtml}`;" in renderer
+    # 2026-12-13: 1차 구간은 항상 표시하고, 단기 대체 진입 카드가 있을 때만 2차 구간 자리를 그 카드가 대신한다.
+    assert "const shortEntryHtml = renderShortEntryCard(d, isKrx);" in renderer
+    assert "const entryBandsHtml = `${aggBandsHtml}${shortEntryHtml || recBandsHtml}`;" in renderer
     assert "closestWaitBand" not in renderer
     assert "daysToEarnings >= 0 && daysToEarnings <= 5" in renderer
     assert "현재가 대비 ${_stopPct}%" in renderer
@@ -964,7 +967,7 @@ def test_analysis_loader_has_timeout_cancellation_and_retry_path():
     assert "finally" in analyzer
     assert 'id="analysis-retry-btn"' in HTML
     assert "function retryLastAnalysis" in HTML
-    assert "function _startLoadingAnimation() {\n  _stopLoadingAnimation();" in HTML
+    assert "function _startLoadingAnimation(steps = _LOADING_MSGS) {\n  _stopLoadingAnimation();" in HTML
     assert "_networkProfile()" in analyzer
     assert "&lite=1" in analyzer
     assert "75000" in analyzer

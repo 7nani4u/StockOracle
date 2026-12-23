@@ -41,6 +41,7 @@ import numpy as np
 from market_briefing import index_series as ix
 from market_briefing import kr_direction_model as km
 from market_briefing import krx_calendar as kc
+from market_briefing import state_store
 
 KST = kc.KST
 MODEL_VERSION = "wkf-2.0"
@@ -160,7 +161,57 @@ def state_path() -> str:
     return os.path.join(root, "datasets", "weekly_forecast_state.json")
 
 
+LEDGER_KEY = "weekly-forecast"
+
+
+def _made_at(forecast: dict | None) -> str:
+    return str((forecast or {}).get("generated_at") or "9999")
+
+
+def merge_ledgers(stored: dict | None, local: dict) -> dict:
+    """영구 저장소의 원장과 이 인스턴스의 원장을 합친다. 실시간으로 남긴 예측과 확정 결과가 항상 이긴다.
+
+    인스턴스가 여러 개면 한쪽이 놓친 날을 '재구성' 예측으로 채운다. 그것이 다른 쪽의 실시간 예측을 덮으면
+    사후에 만든 예측으로 성적을 매기게 되므로, 실시간 → 먼저 만든 것 순서로 고른다.
+    """
+    if not isinstance(stored, dict) or stored.get("schema") != STATE_SCHEMA:
+        return local
+    if not local.get("last_payload"):
+        local["last_payload"] = stored.get("last_payload")      # 새 인스턴스에서 외부 시세가 끊겨도 직전 정상 화면을 보여 준다
+    days = local.setdefault("days", {})
+    for day, by_index in (stored.get("days") or {}).items():
+        mine_day = days.setdefault(day, {})
+        for code, theirs in (by_index or {}).items():
+            mine = mine_day.get(code)
+            if not mine:
+                mine_day[code] = theirs
+                continue
+            finals = [r for r in (mine.get("final"), theirs.get("final")) if r]
+            if finals:
+                mine["final"] = min(finals, key=lambda r: (bool(r.get("reconstructed")), _made_at(r)))
+            firsts = [r for r in (mine.get("first"), theirs.get("first")) if r]
+            if firsts:
+                mine["first"] = min(firsts, key=_made_at)
+            actuals = [r for r in (theirs.get("actual"), mine.get("actual")) if r]
+            if actuals:
+                mine["actual"] = min(actuals, key=lambda r: bool(r.get("provisional")))
+                mine["evaluation"] = _evaluate(mine.get("final"), mine["actual"])
+            for key in ("revisions", "intraday"):
+                if len(theirs.get(key) or []) > len(mine.get(key) or []):
+                    mine[key] = theirs[key]
+    return local
+
+
 def load_state() -> tuple[dict, str | None]:
+    state, note = _load_state_file()
+    stored, error = state_store.load(LEDGER_KEY)
+    if error:
+        print(f"[weekly-forecast] {error}")
+        note = note or "예측 기록 저장소가 응답하지 않아 이 서버에 남은 기록만 표시합니다"
+    return merge_ledgers(stored, state), note
+
+
+def _load_state_file() -> tuple[dict, str | None]:
     path = state_path()
     if not os.path.exists(path):
         return {"schema": STATE_SCHEMA, "days": {}}, None
@@ -188,6 +239,19 @@ def load_state() -> tuple[dict, str | None]:
 
 
 def save_state(state: dict) -> str | None:
+    note = _save_state_file(state)
+    if not state_store.configured():
+        return note
+    stored, error = state_store.load(LEDGER_KEY)          # 그사이 다른 인스턴스가 쓴 기록을 덮지 않는다
+    if error is None:
+        error = state_store.save(LEDGER_KEY, merge_ledgers(stored, state))
+    if error:
+        print(f"[weekly-forecast] {error}")
+        return "예측 기록 저장소에 쓰지 못해 이 서버에만 남겼습니다"
+    return None
+
+
+def _save_state_file(state: dict) -> str | None:
     path = state_path()
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

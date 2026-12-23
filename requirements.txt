@@ -1,9 +1,9 @@
 # ── 핵심 데이터 처리 ─────────────────────────────────────────
-numpy>=1.26.0
-pandas>=2.0.0
+numpy>=1.26.0,<3
+pandas>=2.0.0,<4
 
 # ── 주가 데이터 수집 ─────────────────────────────────────────
-yfinance>=0.2.36
+yfinance>=0.2.36,<2
 requests>=2.31.0
 beautifulsoup4>=4.12.0
 
@@ -26,6 +26,6 @@ certifi>=2024.2.2
 # scipy: Platt calibration (없으면 미보정, 추론에는 불필요)
 # narwhals: lightgbm 의존성 (자동 설치)
 # 학습은 오프라인(scripts/train_ml_model.py), Vercel에는 추론(모델 pkl)만 배포
-scikit-learn>=1.3.0
-scipy>=1.10.0
-lightgbm>=4.0.0
+scikit-learn>=1.3.0,<2
+scipy>=1.10.0,<2
+lightgbm>=4.0.0,<5

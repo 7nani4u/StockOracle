@@ -133,7 +133,7 @@ def test_chart_marker_texts_do_not_collide_and_zoom_brings_them_back():
 def test_forecast_tab_holds_the_merged_sections_and_chart_tab_only_the_toggle():
     forecast = HTML.split('<div id="tab-forecast"', 1)[1].split('<!-- 뉴스 탭 -->', 1)[0]
     ids = ["fx-verdict-section", "prediction-overview-section", "prediction-scenarios-section",
-           "buy-price-section", "fx-entry-section", "risk-grid"]
+           "buy-price-section", "risk-grid", "fx-entry-section"]
     positions = [forecast.index(f'id="{key}"') for key in ids]
     assert positions == sorted(positions)
     # 삭제한 영역(통합 가격 지도·매도·손절 점검·돌파 매수 점검·시나리오 하단 세 갈래)은 구조 자체에 없다.
