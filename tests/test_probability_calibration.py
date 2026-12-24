@@ -127,7 +127,7 @@ def test_shipped_calibration_file_is_valid_and_documents_its_evidence():
 def test_route_calibrates_after_correlation_and_before_the_outlook():
     source = open(os.path.join(REPO_ROOT, "api", "index.py"), encoding="utf-8").read()
     corr_pos = source.index('prob_up = float(_corr.get("prob_up_corr", prob_up))')
-    cal_pos = source.index("calibrate_direction_probability(prob_up, market)")
+    cal_pos = source.index("calibrate_direction_probability(prob_up, market, price=last)")
     outlook_pos = source.index("prediction_outlook = build_prediction_outlook(")
     response_pos = source.index('"prob_up_raw": prob_up_raw')
     assert corr_pos < cal_pos < outlook_pos < response_pos

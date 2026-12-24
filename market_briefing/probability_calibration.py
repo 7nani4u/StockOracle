@@ -30,6 +30,9 @@ from typing import Any, Dict, Iterable, List, Sequence
 
 CALIBRATION_FILENAME = "probability_calibration.json"
 CLIP_PCT = (5.0, 95.0)
+# 보정은 중·대형주 52종목으로 맞췄다(scripts/audit_prediction_layers.py). 이른바 동전주는 표본에 한 번도 없었으므로
+# 대형주의 기저 상승률(US 약 58%)을 붙이면 근거 없는 "상승 확률"이 된다.
+MIN_FITTED_PRICE = {"US": 1.0, "KRX": 1000.0}
 _CACHE_TTL_S = 60.0
 _CACHE: Dict[str, Any] = {}
 _CACHE_TS: Dict[str, float] = {}
@@ -75,12 +78,14 @@ def _market_key(market: Any) -> str:
 
 
 def calibrate_direction_probability(prob_up_pct: Any, market: Any,
-                                    calibration: Dict[str, Any] | None = None) -> Dict[str, Any]:
+                                    calibration: Dict[str, Any] | None = None,
+                                    price: Any = None) -> Dict[str, Any]:
     """상승 확률(%)을 실현 빈도에 맞춘 값으로 바꾼다. 절대 raise 하지 않는다.
 
     Returns:
         ``prob_up``/``prob_down``(보정 후 %), ``raw_prob_up``/``raw_prob_down``(보정 전 %), ``applied``,
         ``method``, ``base_rate_pct``, ``slope``, ``horizon_sessions``, ``note``.
+        ``price`` 가 학습 표본의 가격대(``MIN_FITTED_PRICE``) 밖이면 보정하지 않는다.
     """
     raw = _finite(prob_up_pct)
     if raw is None:
@@ -93,6 +98,16 @@ def calibrate_direction_probability(prob_up_pct: Any, market: Any,
         "applied": False, "method": "identity",
         "note": "보정 파일이 없어 규칙 점수 기반 확률을 그대로 표시합니다.",
     }
+    current = _finite(price)
+    floor = MIN_FITTED_PRICE[_market_key(market)]
+    if current is not None and 0 < current < floor:
+        unit = "1달러" if _market_key(market) == "US" else "1,000원"
+        result.update({
+            "method": "outside_fitted_price_band",
+            "note": (f"{unit} 미만 동전주는 확률 보정 표본에 없어 보정하지 않았습니다. "
+                     "표시 값은 규칙 점수이며 상승 확률이 아닙니다."),
+        })
+        return result
     try:
         payload = calibration if calibration is not None else load_calibration()
         changed_rule_basis = False

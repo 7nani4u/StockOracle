@@ -2629,6 +2629,14 @@ def fetch_stock_data(ticker: str, market: str, period: str = "1y", company: str 
         if missing:
             return None, None, f"컬럼 누락: {missing}"
             
+        # Yahoo 일봉은 1달러 미만 값을 3자리로 반올림한다. 지표를 계산하기 전에 4자리 값으로 보정한다.
+        if market == "US" and interval == "1d":
+            try:
+                from us_price_fetcher import refine_subdollar_bars
+                df = refine_subdollar_bars(sym, df)
+            except Exception as _bar_e:
+                _log_route_issue(sym, "subdollar_bars", _bar_e)
+
         df = add_indicators(df, market=market)
         df = df.dropna(subset=["Close"])
         
@@ -5789,9 +5797,9 @@ def _us_calc_bollinger(close, period=20):
     sma = close.rolling(period).mean()
     std = close.rolling(period).std()
     z = float(((close - sma) / std).iloc[-1])
-    return {"sma": round(float(sma.iloc[-1]), 2),
-            "upper": round(float((sma + 2*std).iloc[-1]), 2),
-            "lower": round(float((sma - 2*std).iloc[-1]), 2),
+    return {"sma": _round_us_price(sma.iloc[-1]),
+            "upper": _round_us_price((sma + 2*std).iloc[-1]),
+            "lower": _round_us_price((sma - 2*std).iloc[-1]),
             "z": round(z, 2), "near_lower": -1.2 <= z <= -1.0}
 
 def _us_calc_adx(df, period=14):
@@ -5846,7 +5854,7 @@ def _us_calc_week52(close, lookback=252):
     cv = close.iloc[-n:]
     hi, lo, cur = float(cv.max()), float(cv.min()), float(close.iloc[-1])
     pos = ((cur - lo) / (hi - lo) * 100) if hi != lo else 50.0
-    return {"pos": round(pos, 2), "near_low": pos <= 10.0, "high": round(hi, 2), "low": round(lo, 2)}
+    return {"pos": round(pos, 2), "near_low": pos <= 10.0, "high": _round_us_price(hi), "low": _round_us_price(lo)}
 
 def _us_calc_atr(df, period=14):
     """ATR 계산"""
@@ -5877,7 +5885,7 @@ def _us_calc_kalman(close, Q=1e-5, R=1e-2, N=1):
     xn = x.copy()
     for _ in range(N):
         xn = F @ xn
-    return {"filtered": round(float(x[0]), 2), "predicted": round(float(xn[0]), 2),
+    return {"filtered": _round_us_price(x[0]), "predicted": _round_us_price(xn[0]),
             "velocity": round(float(x[1]), 4)}
 
 def _us_calc_obv(df):
@@ -5958,7 +5966,7 @@ def _us_analyze_ticker(df, spy_df=None):
         blended = 0.5 * kalman["predicted"] + 0.5 * bb["sma"]
     atr_v = _us_calc_atr(df)
     result = {
-        "close": round(cl, 2), "change_pct": round(chg, 2),
+        "close": _round_us_price(cl), "change_pct": round(chg, 2),
         "rsi": _us_calc_rsi(c),
         "macd": _us_calc_macd(c),
         "bollinger": bb,
@@ -6610,6 +6618,14 @@ def _round_market_price(price: float, market: str = "KRX", mode: str = "nearest"
     else:
         rounded = round(units) * tick
     return round(max(tick, rounded), 4 if tick < 0.01 else 2)
+
+
+def _round_us_price(value):
+    """미국 주식 가격 표시 반올림: 1달러 미만은 호가 단위($0.0001)대로 4자리, 그 이상은 2자리."""
+    if value is None:
+        return None
+    number = float(value)
+    return round(number, 4 if abs(number) < 1 else 2)
 
 
 def _as_int_day_window(lo: float, avg: float, hi: float) -> tuple[int, int, int]:
@@ -8088,12 +8104,12 @@ def fetch_us_longterm_reco():
             cl = a.get("close", 0)
             atr_v = a.get("atr") or 0
             if klt and klt["predicted"] > cl:
-                target = round(max(klt["predicted"] * 1.05, cl * 1.08), 2)
+                target = _round_us_price(max(klt["predicted"] * 1.05, cl * 1.08))
             elif atr_v > 0:
-                target = round(cl + atr_v * 3.0, 2)
+                target = _round_us_price(cl + atr_v * 3.0)
             else:
-                target = round(cl * 1.15, 2)
-            stop = round(cl - atr_v * 2.0, 2) if atr_v > 0 else round(cl * 0.85, 2)
+                target = _round_us_price(cl * 1.15)
+            stop = _round_us_price(cl - atr_v * 2.0 if atr_v > 0 else cl * 0.85)
             exp_ret = round(((target - cl) / cl * 100), 1) if cl else 0
             # 추세 상태
             rs60 = (rs.get("rs60") or 0) if rs else 0
@@ -8311,7 +8327,7 @@ def fetch_us_opening_surge():
                     rvol = round(pm_vol / (avg_vol * _pm_elapsed / 6.5), 2)
                 else:
                     rvol = 0.0
-                gainers.append((tkr, round(lp, 2), round(chg, 2), rvol))
+                gainers.append((tkr, _round_us_price(lp), round(chg, 2), rvol))
             except Exception:
                 continue
 
@@ -8393,12 +8409,12 @@ def fetch_us_opening_surge():
             vol = a.get("volume"); sq = a.get("squeeze"); stoch = a.get("stochastic")
             atr_v = a.get("atr") or 0
             if atr_v > 0:
-                target = round(pm_price + atr_v * 1.5, 2)
-                stop   = round(pm_price - atr_v * 0.5, 2)
+                target = _round_us_price(pm_price + atr_v * 1.5)
+                stop   = _round_us_price(pm_price - atr_v * 0.5)
             else:
                 est    = pm_price * 0.025
-                target = round(pm_price + est, 2)
-                stop   = round(pm_price - est * 0.5, 2)
+                target = _round_us_price(pm_price + est)
+                stop   = _round_us_price(pm_price - est * 0.5)
             ret = round(((target - pm_price) / pm_price) * 100, 2) if pm_price > 0 else 0
             rr  = round((target - pm_price) / (pm_price - stop), 2) if pm_price > stop > 0 else 0
 
@@ -11630,7 +11646,8 @@ def calc_indicator_signals(dd: Dict, market: str = "US") -> Dict:
             st,sig,desc,sc = "하락 추세","매도",f"MACD < Signal, 음수 구간 — 하락 추세 유효",          -0.7
         else:
             st,sig,desc,sc = "하락 전환","관망",f"MACD < Signal이나 양수 구간 — 하락 전환 주시",       -0.3
-        h_disp = f"H:{macd_hist:+.3f}" if macd_hist is not None else f"{macd_val:.3f}"
+        _macd_digits = 5 if market == "US" and 0 < close < 1 else 3     # 동전주는 3자리면 +0.000 이 된다
+        h_disp = f"H:{macd_hist:+.{_macd_digits}f}" if macd_hist is not None else f"{macd_val:.{_macd_digits}f}"
         signals["macd"] = {"name":"MACD (12,26,9)", "state":st, "signal":sig, "desc":desc, "value":h_disp}
         weighted.append((sc, 1.5, "MACD"))
 
@@ -11659,7 +11676,7 @@ def calc_indicator_signals(dd: Dict, market: str = "US") -> Dict:
             st,sig,desc,sc = "단기 하락","관망",f"가격 < MA20({_fmt_plain_price(ma20, market)}), 단기 추세 약화",          -0.3
         ma_val = _fmt_plain_price(ma20, market)
         if ma60:  ma_val += f" / {_fmt_plain_price(ma60, market)}"
-        if ma120: ma_val += f" / {ma120:.2f}"
+        if ma120: ma_val += f" / {_fmt_plain_price(ma120, market)}"
         signals["ma"] = {"name":"이동평균 (20/60/120)", "state":st, "signal":sig, "desc":desc, "value":ma_val}
         weighted.append((sc, 1.2, "MA"))
 
@@ -11705,7 +11722,8 @@ def calc_indicator_signals(dd: Dict, market: str = "US") -> Dict:
         elif atr_pct > 1.5: st,sig,desc = "보통 변동성","관망",f"일간 변동 ≈{atr_pct:.1f}% — 적정 리스크"
         else:                st,sig,desc = "저변동성",   "관망",f"일간 변동 ≈{atr_pct:.1f}% — 돌파 시 강한 추세 기대"
         signals["atr"] = {"name":"ATR (14)", "state":st, "signal":sig, "desc":desc,
-                          "value":f"{atr:.2f} ({atr_pct:.1f}%)", "context_only": True}
+                          "value":f"{atr:.{4 if market == 'US' and close < 1 else 2}f} ({atr_pct:.1f}%)",
+                          "context_only": True}
         # ※ ATR은 방향성 없음 → weighted 미포함
 
     # ── 7. PSAR (Parabolic SAR) ──────────────────────────────────────────────
@@ -11715,7 +11733,7 @@ def calc_indicator_signals(dd: Dict, market: str = "US") -> Dict:
         psar_arr  = dd.get("PSAR_DIR", [])
         prev_pdir = float(psar_arr[-2]) if len(psar_arr) >= 2 and psar_arr[-2] is not None else psar_dir
         flipped   = (psar_dir != prev_pdir)
-        psar_disp = round(psar_v, 2)
+        psar_disp = round(psar_v, 4 if market == "US" and psar_v < 1 else 2)
         if psar_dir == 1.0:
             st,sig,desc,sc = ("상승 전환","매수",f"SAR {psar_disp} — 하락→상승 전환 (추세 반전 확인)",+0.9) if flipped \
                         else ("상승 추세","매수",f"가격 > SAR {psar_disp} — 상승 추세 지속",           +0.5)
@@ -16368,7 +16386,7 @@ def _degraded_prediction_outlook(
     절대 raise하지 않는다.
     """
     try:
-        rnd = 2 if market == "US" else 0
+        rnd = (4 if 0 < float(last_price or 0) < 1 else 2) if market == "US" else 0
         err_detail = f"{type(error).__name__}: {error}" if error is not None else "상세不明"
         if len(err_detail) > 220:
             err_detail = err_detail[:220] + "…"
@@ -18634,6 +18652,7 @@ def route(path: str, params: Dict) -> Dict:
         # US : USStockPriceFetcher → Pre-Market / Overnight / After-Hours / 정규장 순 자동 선택
         session_name = "정규장"   # 기본값
         realtime_meta: Dict[str, Any] = {}
+        price_precision = "full"
         extended_quote: Dict[str, Any] | None = None
         _last_bar_date = str((dd.get("Date") or [""])[-1])[:10]
         if market == "KRX":
@@ -18707,6 +18726,14 @@ def route(path: str, params: Dict) -> Dict:
                                 _quote_date = _price_time.astimezone(_ZI_US("America/New_York")).strftime("%Y-%m-%d")
                             except Exception:
                                 _quote_date = ""
+                        if getattr(_res, "precision", "full") == "cent":
+                            from us_price_fetcher import refine_cent_prev_close, _is_cent_rounded
+                            prev = refine_cent_prev_close(
+                                prev, _res.price_type, _quote_date, dd.get("Date"), dd.get("Close"))
+                            if prev > 0:
+                                pct = (last - prev) / prev * 100
+                            if _is_cent_rounded(last) or _is_cent_rounded(prev):
+                                price_precision = "cent"
                         realtime_meta = {
                             "source": getattr(_res, "source", "") or "us_price_fetcher",
                             "trade_date": _quote_date,
@@ -18793,6 +18820,23 @@ def route(path: str, params: Dict) -> Dict:
                 }
         except Exception as _pc_e:
             _log_route_issue(sym, "price_correction", _pc_e)
+
+        # 가격 옆에 바로 보여 줄 주의 사항. 데이터 품질 패널은 화면에서 꺼져 있어 따로 싣는다.
+        price_notes: List[str] = []
+        if price_precision == "cent":
+            price_notes.append(
+                "시세 원천이 1달러 미만 가격을 센트 단위로만 제공했습니다. 현재가는 최대 $0.005 차이가 날 수 있고 "
+                "등락률도 근사값입니다.")
+        try:
+            _basis_close = float(closes[-1]) if closes else 0.0
+            _in_indicators = bool(price_correction and price_correction.get("applied_to_chart"))
+            if _basis_close > 0 and last > 0 and not _in_indicators and abs(last / _basis_close - 1) >= 0.2:
+                price_notes.append(
+                    f"현재가가 지표 기준인 확정 종가 {_fmt_market_price(_basis_close, market)}({_last_bar_date})에서 "
+                    f"{(last / _basis_close - 1) * 100:+.1f}% 벌어져 있습니다. 점수·목표가·매수 구간은 확정 종가까지의 "
+                    "흐름으로 계산해 지금 가격에는 맞지 않을 수 있습니다.")
+        except (TypeError, ValueError) as _note_e:
+            _log_route_issue(sym, "price_notes", _note_e)
 
         if price_correction and price_correction.get("applied_to_chart"):
             dd = _refresh_current_bar_indicators(dd, market=market)
@@ -19335,7 +19379,7 @@ def route(path: str, params: Dict) -> Dict:
         probability_calibration = {"applied": False, "method": "unavailable"}
         try:
             from market_briefing.probability_calibration import calibrate_direction_probability
-            probability_calibration = calibrate_direction_probability(prob_up, market)
+            probability_calibration = calibrate_direction_probability(prob_up, market, price=last)
             if probability_calibration.get("applied"):
                 prob_up = float(probability_calibration["prob_up"])
                 prob_down = float(probability_calibration["prob_down"])
@@ -19576,6 +19620,8 @@ def route(path: str, params: Dict) -> Dict:
             "last_close": round(last, _price_rnd), "prev_close": round(prev, _price_rnd),
             "pct_change": round(pct, 2),
             "currency": currency, "price_unit": price_unit,
+            "price_precision": price_precision,
+            "price_notes": price_notes,
             "price_correction": price_correction,
             "chart_analysis_consistent": chart_analysis_consistent,
             "chart_analysis_note": (price_correction or {}).get("note"),
@@ -19838,6 +19884,7 @@ def route(path: str, params: Dict) -> Dict:
                 sn   = _PRICE_TYPE_LABEL.get(res.price_type, "정규장")
                 return {"symbol": ticker_r, "market": "US", "price": round(p, 4),
                         "prev_close": round(pc, 4), "pct_change": round(pct, 4), "session_name": sn,
+                        "price_precision": getattr(res, "precision", "full"),
                         "market_session": _market_session_status("US")}
         except Exception:
             pass
@@ -22814,7 +22861,7 @@ input::placeholder{color:#484f58}
       <div id="data-quality-panel" class="card" role="status" style="display:none" aria-hidden="true"></div>
       <div id="live-quote-panel" class="card" role="status" style="display:none" aria-hidden="true"></div>
       <div class="metrics-grid">
-        <div class="metric-card metric-price-card"><div class="m-label">현재가 <span id="r-session-badge" style="display:none;font-size:10px;font-weight:600;padding:1px 6px;border-radius:4px;background:#1f6feb33;color:#58a6ff;margin-left:4px;vertical-align:middle"></span></div><div class="metric-price-row"><div style="display:flex;flex-direction:column;align-items:flex-start;flex-shrink:0"><div class="m-value" id="r-price" style="white-space:nowrap"></div><div class="m-sub" id="r-pct" style="margin-top:0"></div></div><div id="r-prob" style="display:none;flex-direction:column;gap:4px;align-items:flex-start;font-size:11px;font-weight:600;padding-top:4px"></div></div></div>
+        <div class="metric-card metric-price-card"><div class="m-label">현재가 <span id="r-session-badge" style="display:none;font-size:10px;font-weight:600;padding:1px 6px;border-radius:4px;background:#1f6feb33;color:#58a6ff;margin-left:4px;vertical-align:middle"></span></div><div class="metric-price-row"><div style="display:flex;flex-direction:column;align-items:flex-start;flex-shrink:0"><div class="m-value" id="r-price" style="white-space:nowrap"></div><div class="m-sub" id="r-pct" style="margin-top:0"></div></div><div id="r-prob" style="display:none;flex-direction:column;gap:4px;align-items:flex-start;font-size:11px;font-weight:600;padding-top:4px"></div></div><div id="r-price-note" role="status" style="display:none;font-size:11px;line-height:1.45;color:#d29922;margin-top:6px;white-space:pre-line;word-break:keep-all"></div></div>
         <div class="metric-card metric-volume-card"><div class="m-label">거래량</div><div class="m-value" id="r-vol" style="font-size:18px"></div><div id="r-vol-source" style="font-size:10px;color:#8b949e;margin-top:4px"></div></div>
         <div class="metric-card metric-atr-card"><div class="m-label">하루 평균 움직임(ATR)</div><div class="m-value" id="r-atr" style="font-size:18px"></div><div id="r-atr-pct" style="display:none;font-size:11px;color:#8b949e;margin-top:4px"></div></div>
         <div class="metric-card metric-toss-card" id="r-toss-card">
@@ -23464,9 +23511,9 @@ function shareToTelegram() {
   const ticker  = d.symbol;
   const NA      = '분석 데이터 부족';
 
-  // ── 공통 포맷 헬퍼 (KRX 정수 / US 소수 2자리) ───────────────────
+  // ── 공통 포맷 헬퍼 (KRX 정수 / US 2자리, 1달러 미만 4자리) ──────
   const dec    = isKrx ? 0 : 2;
-  const nf     = (v) => Number(v).toLocaleString(undefined,
+  const nf     = (v) => !isKrx ? _fmtUsNum(v) : Number(v).toLocaleString(undefined,
                           { minimumFractionDigits: dec, maximumFractionDigits: dec });
   const fmtP   = (v) => (typeof v === 'number' && isFinite(v) && v > 0)
                          ? nf(v) + unit : null;
@@ -23624,8 +23671,9 @@ function shareToTelegram() {
   // 제목 바로 아래에 확률 라인 연속 출력 — 사이에 빈 줄을 넣지 않는다
   L.push('📊 종목 분석 | ' + company + ' (' + ticker + ')');
   if (typeof d.prob_up === 'number' && typeof d.prob_down === 'number') {
-    L.push('▲ 상승 가능성 ' + d.prob_up.toFixed(1) + '%   ▼ 하락 가능성 ' + d.prob_down.toFixed(1) + '%'
-      + ((d.probability_calibration || {}).applied ? ' (과거 실제 빈도로 보정)' : ''));
+    L.push((d.probability_calibration || {}).applied
+      ? '▲ 상승 가능성 ' + d.prob_up.toFixed(1) + '%   ▼ 하락 가능성 ' + d.prob_down.toFixed(1) + '% (과거 실제 빈도로 보정)'
+      : '▲ 상승 점수 ' + d.prob_up.toFixed(1) + '   ▼ 하락 점수 ' + d.prob_down.toFixed(1) + ' (규칙 점수 · 확률 아님)');
   }
   L.push('');
   L.push('현재 시간 ' + sentTime + ' 기준 / 💰 현재가 ' + price + pctTxt);
@@ -24369,7 +24417,7 @@ function renderResult(d) {
   }
 
   document.getElementById('r-title').innerHTML =
-    `${d.company || fmtSymbol(d.symbol, isKrx)} <span class="ticker-badge">${fmtSymbol(d.symbol, isKrx)}</span>`;
+    `${_escPrediction(d.company || fmtSymbol(d.symbol, isKrx))} <span class="ticker-badge">${_escPrediction(fmtSymbol(d.symbol, isKrx))}</span>`;
   document.getElementById('r-subtitle').textContent =
     `분석 스냅샷 기준: ${d.data_quality?.as_of || d.as_of || '미제공'} | 시장: ${isKrx ? '🇰🇷 KRX (한국)' : '🇺🇸 US (미국)'} | 진단·차트·목표가는 분석 당시 기준`;
   const securityBanner = document.getElementById('security-status-banner');
@@ -24387,8 +24435,18 @@ function renderResult(d) {
       securityBanner.textContent = '';
     }
   }
-  document.getElementById('r-price').textContent = fmt(d.last_close, isKrx);
-  document.getElementById('r-pct').innerHTML = _isFiniteNumber(d.pct_change) ? `<span style="color:${clr}">${up?'▲':'▼'} ${Math.abs(d.pct_change).toFixed(2)}%</span>` : '등락 미제공';
+  // 센트 단위로만 확보한 동전주 가격은 4자리($0.0400)로 늘려 쓰지 않고 근사값(≈$0.04)으로 보여 준다.
+  const centOnly = !isKrx && d.price_precision === 'cent';
+  document.getElementById('r-price').textContent = centOnly && _isFiniteNumber(d.last_close)
+    ? '≈$' + Number(d.last_close).toFixed(Math.abs(Number(d.last_close) * 100 - Math.round(Number(d.last_close) * 100)) < 1e-6 ? 2 : 4)
+    : fmt(d.last_close, isKrx);
+  document.getElementById('r-pct').innerHTML = _isFiniteNumber(d.pct_change) ? `<span style="color:${clr}">${up?'▲':'▼'} ${centOnly ? '≈' : ''}${Math.abs(d.pct_change).toFixed(2)}%</span>` : '등락 미제공';
+  const priceNoteEl = document.getElementById('r-price-note');
+  if (priceNoteEl) {
+    const notes = Array.isArray(d.price_notes) ? d.price_notes : [];
+    priceNoteEl.textContent = notes.join('\n');
+    priceNoteEl.style.display = notes.length ? 'block' : 'none';
+  }
 
   // 상승/하락 가능성 표시 — 요청에 따라 % 표기 및 하단 설명 삭제
   const probEl = document.getElementById('r-prob');
@@ -29844,8 +29902,8 @@ function _coPrice(v, cur) {
   const n = _coNum(v);
   if (n == null) return '—';
   if (cur === 'KRW') return Math.round(n).toLocaleString('ko-KR') + '원';
-  const text = n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-  return cur === 'USD' || !cur ? '$' + text : text + ' ' + cur;
+  if (cur === 'USD' || !cur) return '$' + _fmtUsNum(n);
+  return n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + cur;
 }
 
 function _coEps(v, cur) {
@@ -30902,7 +30960,7 @@ function renderUsLongtermCards(items) {
     if (it.kalman_predicted && it.close) {
       var kret = (((it.kalman_predicted - it.close) / it.close) * 100).toFixed(1);
       kpredHtml = '<div class="us-reco-pi"><div class="us-reco-pi-label">칼만 40일 예측</div>' +
-        '<div class="us-reco-pi-val">$' + it.kalman_predicted.toFixed(2) +
+        '<div class="us-reco-pi-val">$' + _fmtUsNum(it.kalman_predicted) +
         ' <span style="font-size:11px;color:#8b949e">' + (parseFloat(kret) >= 0 ? '+' : '') + kret + '%</span></div></div>';
     }
 
@@ -30939,13 +30997,13 @@ function renderUsLongtermCards(items) {
       /* ── 가격 정보 ── */
       '<div class="us-reco-prices">' +
         '<div class="us-reco-pi"><div class="us-reco-pi-label">최근 일봉 종가' + (it.price_as_of ? ' (' + it.price_as_of + ')' : '') + '</div>' +
-          '<div class="us-reco-pi-val">$' + (it.close || 0).toFixed(2) +
+          '<div class="us-reco-pi-val">$' + _fmtUsNum(it.close || 0) +
           ' <span class="' + pctCls + '" style="font-size:12px">' + pctSign + (it.change_pct || 0).toFixed(2) + '%</span></div></div>' +
         '<div class="us-reco-pi"><div class="us-reco-pi-label">목표가</div>' +
-          '<div class="us-reco-pi-val grn">$' + (it.target_price || 0).toFixed(2) +
+          '<div class="us-reco-pi-val grn">$' + _fmtUsNum(it.target_price || 0) +
           ' <span style="font-size:11px;color:#3fb950">' + expSign + (it.expected_return || 0).toFixed(1) + '%</span></div></div>' +
         '<div class="us-reco-pi"><div class="us-reco-pi-label">손절가</div>' +
-          '<div class="us-reco-pi-val red">$' + (it.stop_loss || 0).toFixed(2) + '</div></div>' +
+          '<div class="us-reco-pi-val red">$' + _fmtUsNum(it.stop_loss || 0) + '</div></div>' +
         kpredHtml +
       '</div>' +
       garpHtml +
@@ -31229,13 +31287,13 @@ function renderUsSurgeCards(items, note) {
       '</div>' +
       '<div class="us-reco-prices">' +
         '<div class="us-reco-pi"><div class="us-reco-pi-label">PM 가격</div>' +
-          '<div class="us-surge-pm">$' + (it.pm_price || 0).toFixed(2) +
+          '<div class="us-surge-pm">$' + _fmtUsNum(it.pm_price || 0) +
           ' <span style="font-size:13px;color:' + pmColor + '">' + pmSign + pmChg.toFixed(2) + '%</span></div></div>' +
         '<div class="us-reco-pi"><div class="us-reco-pi-label">목표가 (ATR)</div>' +
-          '<div class="us-reco-pi-val grn">$' + (it.target_price || 0).toFixed(2) +
+          '<div class="us-reco-pi-val grn">$' + _fmtUsNum(it.target_price || 0) +
           ' <span style="font-size:11px">(+' + (it.target_return || 0).toFixed(1) + '%)</span></div></div>' +
         '<div class="us-reco-pi"><div class="us-reco-pi-label">손절가</div>' +
-          '<div class="us-reco-pi-val red">$' + (it.stop_loss || 0).toFixed(2) + '</div></div>' +
+          '<div class="us-reco-pi-val red">$' + _fmtUsNum(it.stop_loss || 0) + '</div></div>' +
         '<div class="us-reco-pi"><div class="us-reco-pi-label">R:R</div>' +
           '<div class="us-reco-pi-val">' + (it.risk_reward || 0).toFixed(2) + ':1</div></div>' +
       '</div>' +

@@ -528,8 +528,8 @@ def correlate_and_narrow(
             "prob_down_corr": corr_down,
             "side_prob_corr": side_corr,
             "target_narrowed": {
-                "min_price": round(new_lo, 2 if market.upper()=="KRX" else 2),
-                "max_price": round(new_hi, 2 if market.upper()=="KRX" else 2),
+                "min_price": round(new_lo, 4 if market.upper()!="KRX" and 0 < new_lo < 1 else 2),
+                "max_price": round(new_hi, 4 if market.upper()!="KRX" and 0 < new_hi < 1 else 2),
                 "uncertainty": uncertainty,
                 "reason": narrow_reason,
                 "orig_width": round(orig_width, 2),

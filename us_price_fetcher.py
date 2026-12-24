@@ -51,12 +51,13 @@ import os
 import time
 import logging
 import math
+import re
 import warnings
 from contextvars import ContextVar
 from datetime import datetime, date, timedelta
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
@@ -224,6 +225,7 @@ class PriceResult:
     fetch_time:  datetime = field(default_factory=lambda: datetime.now(KST_TZ))
     notes:       str = ""
     freshness:   str = "unknown"
+    precision:   str = "full"   # "restored": 네이버 일봉·등락률로 4자리 복원 / "cent": 센트 단위만 확보
 
     def __str__(self) -> str:
         G, R, RST = "\033[32m", "\033[31m", "\033[0m"
@@ -266,6 +268,7 @@ class PriceResult:
             "fetch_time": self.fetch_time.isoformat(),
             "notes":      self.notes,
             "freshness":  self.freshness,
+            "precision":  self.precision,
         }
 
 
@@ -347,6 +350,52 @@ def _number(value: Any) -> float:
         return 0.0
 
 
+# 1달러 미만 미국 주식의 호가 단위는 $0.0001 이다. 센트(소수 2자리)로 잘린 값을 주는 원천을 그대로 쓰면
+# $0.0397 이 $0.0400 으로, 전일 $0.0212 가 $0.02 로 바뀌어 등락률이 +87% 대신 +100% 가 된다.
+_HALF_CENT = 0.005 + 1e-9
+# 티커는 외부 API 주소의 경로에 그대로 들어가므로 형식을 벗어난 입력은 조회하지 않는다.
+_US_TICKER_RE = re.compile(r"\^?[A-Z0-9][A-Z0-9.\-=]{0,14}")
+
+
+def _is_cent_rounded(value: Any) -> bool:
+    """1달러 미만 값이 센트 단위에 딱 떨어지는지(float32 오차 허용)."""
+    number = _number(value)
+    return 0 < number < 1 and abs(number - round(number, 2)) < 1e-7
+
+
+def _same_quote(coarse: "PriceResult", fine: "PriceResult") -> bool:
+    """센트 단위 결과 ``coarse`` 를 더 정밀한 ``fine`` 으로 바꿔도 되는지."""
+    if abs(fine.prev_close - coarse.prev_close) > _HALF_CENT:
+        return False                       # 기준 종가가 다르면 다른 시점의 시세
+    within_rounding = abs(fine.price - coarse.price) <= _HALF_CENT
+    if coarse.price_time is None or fine.price_time is None:
+        return within_rounding
+    older_by = (coarse.price_time - fine.price_time).total_seconds()
+    if older_by <= 120 and fine.price_type == coarse.price_type:
+        return True                        # 같거나 더 새로운 같은 세션 체결
+    return within_rounding and older_by <= 15 * 60
+
+
+def refine_cent_prev_close(prev_close: float, price_type: str, quote_date: str,
+                           dates: List[Any], closes: List[Any]) -> float:
+    """센트 단위로 잘린 1달러 미만 전일 종가를 일봉 종가로 복원한다. 맞는 봉이 없으면 그대로 둔다.
+
+    애프터마켓·오버나이트의 기준은 당일 정규장 종가까지, 그 밖의 세션은 직전 거래일 종가다.
+    """
+    if not _is_cent_rounded(prev_close) or not quote_date:
+        return prev_close
+    include_quote_day = price_type in ("post_market", "overnight")
+    for day, close in zip(reversed(list(dates or [])), reversed(list(closes or []))):
+        day = str(day)[:10]
+        if day > quote_date or (day == quote_date and not include_quote_day):
+            continue
+        value = _number(close)
+        if value > 0 and abs(value - prev_close) <= _HALF_CENT:
+            return round(value, 4)
+        break                              # 기준일 봉이 다르면 더 과거 봉은 쓰지 않는다
+    return prev_close
+
+
 def _local_timestamp(value: Any, tz=ET_TZ) -> Optional[datetime]:
     try:
         ts = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
@@ -423,8 +472,8 @@ class YahooFinanceDirectClient(_BaseClient):
       crumb: 30분 / quote: cache_ttl 초 (기본 30초)
     """
 
-    _CONSENT_URL = "https://finance.yahoo.com/"
-    _CRUMB_URL   = "https://query2.finance.yahoo.com/v1/test/csrfToken"
+    _CONSENT_URL = "https://fc.yahoo.com/"            # 쿠키 발급용(응답은 404 여도 된다)
+    _CRUMB_URL   = "https://query1.finance.yahoo.com/v1/test/getcrumb"
     _QUOTE_URLS: List[str] = [
         "https://query2.finance.yahoo.com/v7/finance/quote",
         "https://query1.finance.yahoo.com/v7/finance/quote",
@@ -497,7 +546,7 @@ class YahooFinanceDirectClient(_BaseClient):
         [우선순위]
           1) yfinance 내부 YfData (SingletonMeta — 이미 쿠키/crumb 보유 시 즉시 반환)
              → yfinance가 관리하는 세션/쿠키를 그대로 재사용하므로 가장 신뢰도 높음
-          2) 직접 HTTP: finance.yahoo.com 방문 → csrfToken 엔드포인트 호출 (백업)
+          2) 직접 HTTP: fc.yahoo.com 쿠키 → getcrumb 호출 (백업)
         """
         # ── 방법 1: yfinance 내부 YfData 세션 공유 (권장) ──────────────────
         if _HAS_YFINANCE:
@@ -522,17 +571,14 @@ class YahooFinanceDirectClient(_BaseClient):
                 allow_redirects=True,
             )
             r = self._sess.get(self._CRUMB_URL, timeout=REQUEST_TIMEOUT)
-            if r.ok:
-                try:
-                    token = r.json().get("csrfToken", "")
-                except Exception:
-                    token = r.text.strip()
-                if token and len(token) > 2:
-                    self._crumb    = token
-                    self._crumb_at = time.monotonic()
-                    logger.debug("[YFDirect] authentication acquired")
-                    return True
-            logger.warning(f"[YFDirect] csrfToken HTTP {r.status_code}")
+            # getcrumb 는 토큰 하나를 평문으로 준다. 차단 안내문과 HTML 에는 공백이나 '<' 가 섞인다.
+            token = r.text.strip() if r.ok else ""
+            if 2 < len(token) < 64 and " " not in token and "<" not in token:
+                self._crumb    = token
+                self._crumb_at = time.monotonic()
+                logger.debug("[YFDirect] authentication acquired")
+                return True
+            logger.warning(f"[YFDirect] getcrumb HTTP {r.status_code}")
         except Exception as e:
             logger.debug("[YFDirect] authentication failed (%s)", type(e).__name__)
 
@@ -797,9 +843,15 @@ class NaverWorldStockClient(_BaseClient):
       AFTER_HOURS ✓  (overMarketPriceInfo.tradingSessionType == "AFTER_MARKET")
       CLOSED      ✓  (closePrice = 마지막 정규장 종가)
       OVERNIGHT   ✗  (Blue Ocean ATS 미지원 → 항상 None 반환)
+
+    [1달러 미만]
+      /basic 은 가격을 소수 2자리로만 준다(2026-12-24 실측: $0.0217 → "0.02"). 일봉(dayCandle)의 4자리
+      종가와 /basic 의 등락률로 4자리 값을 되살리고, 확인이 안 되면 센트 값을 그대로 돌려준다.
     """
 
     BASE_URL = "https://api.stock.naver.com/stock"
+    CHART_URL = "https://api.stock.naver.com/chart/foreign/item"
+    _CANDLE_TTL = 60.0
     # 접미사 없이 입력된 경우 시도 순서 (NASDAQ이 가장 일반적)
     _SUFFIX_CANDIDATES = [".O", ".N", ".A", ".K"]
     _min_interval = 0.3
@@ -825,6 +877,7 @@ class NaverWorldStockClient(_BaseClient):
         # 실패도 60초 네거티브 캐시 — 오타 티커 반복 조회 시 최대 4 HTTP probing 반복 방지
         self._code_cache: Dict[str, Tuple[Optional[str], float]] = {}
         self._code_negative_ttl = 60.0
+        self._candle_cache: Dict[str, Tuple[List[Tuple[str, float]], float]] = {}
         self._cache_ttl = cache_ttl  # 초 (새로고침 시 실시간 반영을 위해 5초로 단축)
 
     # ── 내부 API 호출 ──────────────────────────────────────────────────────────
@@ -900,6 +953,83 @@ class NaverWorldStockClient(_BaseClient):
         logger.warning(f"[Naver] {t}: 매칭 Reuters code 없음 (스킵, 60초 네거티브 캐시)")
         self._code_cache[t] = (None, time.monotonic())
         return None
+
+    # ── 1달러 미만 가격 복원 ──────────────────────────────────────────────────
+    def _fetch_daily_closes(self, reuters_code: str) -> List[Tuple[str, float]]:
+        """일봉 (YYYYMMDD, 종가) 목록. /basic 과 달리 1달러 미만 종가를 4자리로 준다."""
+        ck = reuters_code.upper()
+        cached = self._candle_cache.get(ck)
+        if cached and (time.monotonic() - cached[1]) < self._CANDLE_TTL:
+            return cached[0]
+        data = self._get(f"{self.CHART_URL}/{reuters_code}", {"periodType": "dayCandle"},
+                         headers=self._HEADERS, label="Naver 일봉")
+        infos = data.get("priceInfos") if isinstance(data, dict) else None
+        rows = sorted(
+            (str(row.get("localDate")), _number(row.get("closePrice")))
+            for row in (infos or []) if isinstance(row, dict) and _number(row.get("closePrice")) > 0)
+        if rows:
+            self._candle_cache[ck] = (rows, time.monotonic())
+        return rows
+
+    def fetch_day_bars(self, reuters_code: str, start: date, end: date) -> Dict[str, dict]:
+        """기간 일봉 {YYYYMMDD: 원본 행}. OHLC 가 1달러 미만에서도 4자리다."""
+        data = self._get(
+            f"{self.CHART_URL}/{reuters_code}/day",
+            {"startDateTime": f"{start:%Y%m%d}0000", "endDateTime": f"{end + timedelta(days=1):%Y%m%d}0000"},
+            headers=self._HEADERS, label="Naver 일봉")
+        return {str(row.get("localDate")): row for row in (data if isinstance(data, list) else [])
+                if isinstance(row, dict)}
+
+    def _restore_subdollar(self, reuters_code: str, data: dict, price: float, prev: float,
+                           price_type: str) -> Optional[Tuple[float, float]]:
+        """센트 단위로 잘린 1달러 미만 시세를 (현재가, 기준 종가) 4자리로 되살린다. 확인이 안 되면 None.
+
+        /basic 의 등락률(fluctuationsRatio)은 자르기 전 가격으로 계산된 값이고 일봉 종가는 4자리다.
+        ``기준 종가 × (1 + 등락률)`` 이 화면의 센트 값과 반 센트 안에서 맞을 때만 채택한다.
+        """
+        extended = price_type in ("pre_market", "post_market")
+        quote = (data.get("overMarketPriceInfo") or {}) if extended else data
+        try:
+            ratio = float(quote.get("fluctuationsRatio")) / 100
+            day = datetime.strptime(str(data.get("localTradedAt"))[:10], "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            return None
+        key = day.strftime("%Y%m%d")
+        rows = self._fetch_daily_closes(reuters_code)
+        before = [row for row in rows if row[0] < key]
+        same_day = next((close for when, close in rows if when == key), None)
+
+        if extended:                      # 기준은 마지막 정규장 종가(localTradedAt 의 날짜)
+            if same_day is None or abs(same_day - prev) > _HALF_CENT:
+                return None
+            base, exact = same_day, same_day * (1 + ratio)
+        elif price_type == "real_time":   # 당일 봉은 미완성이라 직전 거래일 종가에서 계산한다
+            previous = day - timedelta(days=1)
+            while previous.weekday() >= 5 or _is_nyse_holiday(previous):
+                previous -= timedelta(days=1)
+            # prev 는 센트로 잘린 두 값(현재가·변동폭)의 합이라 1센트까지 어긋날 수 있다.
+            if (not before or before[-1][0] != previous.strftime("%Y%m%d")
+                    or abs(before[-1][1] - prev) > 2 * _HALF_CENT):
+                return None
+            base = before[-1][1]
+            exact = base * (1 + ratio)
+        else:                             # last_close: 두 종가가 모두 일봉에 있다
+            if same_day is None or not before or abs(same_day / before[-1][1] - 1 - ratio) > 0.00011:
+                return None
+            base, exact = before[-1][1], same_day
+        exact = round(exact, 4 if exact < 1 else 2)
+        if exact <= 0 or abs(exact - price) > _HALF_CENT:
+            return None
+        return exact, round(base, 4)
+
+    def _exact(self, reuters_code: str, data: dict, price: float, prev: float,
+               price_time: Optional[datetime], price_type: str) -> Tuple[Any, ...]:
+        """get_price 반환값. 센트로 잘린 값을 복원했으면 다섯째 값 "restored" 를 붙인다."""
+        if _is_cent_rounded(price) or _is_cent_rounded(prev):
+            restored = self._restore_subdollar(reuters_code, data, price, prev, price_type)
+            if restored:
+                return restored[0], restored[1], price_time, price_type, "restored"
+        return price, prev, price_time, price_type
 
     # ── 공개 메서드 ───────────────────────────────────────────────────────────
     def get_price(
@@ -999,7 +1129,7 @@ class NaverWorldStockClient(_BaseClient):
                     f"time={over_time.strftime('%H:%M %Z') if over_time else 'N/A'}"
                 )
                 # 프리마켓 prev_close = 오늘 정규장 종가(closePrice)
-                return over_price, close_price, over_time, "pre_market"
+                return self._exact(reuters_code, data, over_price, close_price, over_time, "pre_market")
 
             # 정규장: marketStatus=OPEN 이어야 유효
             elif session == MarketSession.REGULAR:
@@ -1014,7 +1144,7 @@ class NaverWorldStockClient(_BaseClient):
                     f"closePrice={close_price} | "
                     f"time={price_time.strftime('%H:%M %Z') if price_time else 'N/A'}"
                 )
-                return close_price, prev_close_regular, price_time, "real_time"
+                return self._exact(reuters_code, data, close_price, prev_close_regular, price_time, "real_time")
 
             # 애프터마켓: tradingSessionType=AFTER_MARKET 이어야 유효
             elif session == MarketSession.AFTER_HOURS:
@@ -1035,19 +1165,57 @@ class NaverWorldStockClient(_BaseClient):
                     f"time={over_time.strftime('%H:%M %Z') if over_time else 'N/A'}"
                 )
                 # 애프터마켓 prev_close = 오늘 정규장 종가(closePrice)
-                return over_price, close_price, over_time, "post_market"
+                return self._exact(reuters_code, data, over_price, close_price, over_time, "post_market")
 
             # 장마감: closePrice = 마지막 정규장 종가
             elif session == MarketSession.CLOSED:
                 logger.info(
                     f"[Naver] {ticker}: CLOSED | closePrice={close_price}"
                 )
-                return close_price, prev_close_regular, price_time, "last_close"
+                return self._exact(reuters_code, data, close_price, prev_close_regular, price_time, "last_close")
 
         except Exception as e:
             logger.warning(f"[Naver] {ticker} 가격 파싱 실패: {e}")
 
         return None
+
+
+# Yahoo 일봉은 1달러 미만 값을 소수 3자리로 반올림해 준다(실측: 0.0217 → 0.022).
+_THIRD_DECIMAL_HALF = 0.0005 + 1e-7
+_BAR_CLIENT: Optional["NaverWorldStockClient"] = None
+
+
+def refine_subdollar_bars(ticker: str, frame: Any, client: Optional["NaverWorldStockClient"] = None) -> Any:
+    """1달러 미만 종목의 일봉 OHLC 를 네이버 4자리 값으로 바꾼 복사본. 바꿀 것이 없으면 원본 그대로.
+
+    같은 날의 네 값이 모두 3자리 반올림 범위 안에서 일치할 때만 바꾸므로, 배당·병합 조정이 다른 구간은
+    건드리지 않는다. ``frame`` 은 날짜 색인과 Open·High·Low·Close 열을 가진 DataFrame 이다.
+    """
+    global _BAR_CLIENT
+    columns = ["Open", "High", "Low", "Close"]
+    closes = frame["Close"].dropna() if frame is not None and set(columns) <= set(frame.columns) else []
+    if len(closes) == 0 or not 0 < _number(closes.iloc[-1]) < 1:
+        return frame
+    if client is None:
+        client = _BAR_CLIENT = _BAR_CLIENT or NaverWorldStockClient()
+    code = client._resolve_reuters_code(ticker)
+    if not code:
+        return frame
+    bars = client.fetch_day_bars(code, frame.index[0], frame.index[-1])
+    values = frame[columns].to_numpy(dtype=float, copy=True)
+    changed = False
+    for position, stamp in enumerate(frame.index):
+        row = bars.get(stamp.strftime("%Y%m%d")) or {}
+        precise = [_number(row.get(f"{name.lower()}Price")) for name in columns]
+        if all(new > 0 and old < 1 and abs(old - new) <= _THIRD_DECIMAL_HALF
+               for old, new in zip(values[position], precise)):
+            values[position] = precise
+            changed = True
+    if not changed:
+        return frame
+    refined = frame.copy()
+    refined[columns] = values
+    return refined
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1774,7 +1942,7 @@ class USStockPriceFetcher:
         source:  str,
         notes:   str = "",
     ) -> Optional["PriceResult"]:
-        price, prev_close, ts, ptype = raw
+        price, prev_close, ts, ptype = raw[:4]
         if price <= 0:
             return None
         if prev_close <= 0:
@@ -1785,6 +1953,7 @@ class USStockPriceFetcher:
             ticker=ticker, price=round(price, 4), prev_close=round(prev_close, 4),
             change=change, change_pct=change_pct, session=session,
             price_type=ptype, source=source, price_time=ts, notes=notes,
+            precision=raw[4] if len(raw) > 4 else "full",
         )
 
     def _try(
@@ -1864,8 +2033,44 @@ class USStockPriceFetcher:
             logger.warning(f"[{source}] {ticker} 실패: {e}")
             return None
 
-    def _first(self, *results: Optional["PriceResult"]) -> Optional["PriceResult"]:
-        return next((r for r in results if r is not None and r.price > 0), None)
+    def _first(self, *sources: Callable[[], Optional["PriceResult"]],
+               last_resort: Optional[Callable[[], Optional["PriceResult"]]] = None,
+               ) -> Optional["PriceResult"]:
+        """원천을 우선순위대로 **하나씩** 호출해 첫 유효 결과를 돌려준다.
+
+        1달러 미만 가격이 센트 단위로 온 경우에만 뒤 원천을 이어서 확인한다. 같은 시세를 더 정밀하게 주는
+        원천이 있으면 그것을, 없으면 처음 값을 ``precision="cent"`` 로 표시해 돌려준다.
+        ``last_resort`` 는 앞 원천이 모두 빈손일 때만 부른다(호출 한도가 작은 Alpha Vantage).
+        """
+        def _cent(result: "PriceResult") -> bool:
+            if result.precision == "restored":
+                return False           # 확인된 4자리 값은 센트에 떨어져도 그대로 믿는다
+            return _is_cent_rounded(result.price) or _is_cent_rounded(result.prev_close)
+
+        coarse: Optional[PriceResult] = None
+        for source in sources:
+            result = source()
+            if result is None or result.price <= 0:
+                continue
+            if coarse is None:
+                if not _cent(result):
+                    return result
+                coarse = result
+            elif not _cent(result):
+                if _same_quote(coarse, result):
+                    return result
+            elif (result.price, result.prev_close) == (coarse.price, coarse.prev_close):
+                return coarse              # 다른 원천도 같은 값 — 실제 가격이 센트에 떨어지는 경우
+        if coarse is None and last_resort is not None:
+            result = last_resort()
+            if result is None or result.price <= 0:
+                return None
+            coarse = result
+            if not _cent(coarse):
+                return coarse
+        if coarse is not None:
+            coarse.precision = "cent"
+        return coarse
 
     # ── 공개 API ──────────────────────────────────────────────────────────────
     def fetch(
@@ -1877,7 +2082,10 @@ class USStockPriceFetcher:
         `ticker`의 현재 시각에 맞는 최정확 미국 주가 반환.
         Overnight 세션에서는 Yahoo Finance postMarketPrice를 우선 반환합니다.
         """
-        ticker  = ticker.upper().strip()
+        ticker  = str(ticker or "").upper().strip()
+        if ".." in ticker or not _US_TICKER_RE.fullmatch(ticker):
+            logger.warning("[Fetcher] rejected malformed ticker")
+            return None
         session, dt_et = detect_session(override_dt)
         dt_kst  = dt_et.astimezone(KST_TZ)
 
@@ -1913,29 +2121,29 @@ class USStockPriceFetcher:
 
             result = self._first(
                 # ① YFDirect: crumb + overnightMarketPrice (Blue Ocean ATS 실체결가)
-                self._try_yfd(
+                lambda: self._try_yfd(
                     self.yfd.get_overnight_price, ticker, session,
                     "Yahoo Finance Direct",
                     "overnightMarketPrice/postMarketPrice (marketState=PREPRE/POSTPOST)",
                 ),
                 # ② yfinance marketState 직접: POSTPOST/PREPRE → postMarketPrice
-                self._try(
+                lambda: self._try(
                     _ms_overnight, ticker, session, "yfinance(marketState)",
                     "marketState 기반 overnight — postMarketPrice",
                 ),
                 # ③ yfinance info: postMarketPrice + 타임스탬프 검증 (8h)
-                self._try(
+                lambda: self._try(
                     self.yf.get_price, ticker, session, "yfinance",
                     "postMarketPrice — Yahoo Finance Overnight 타임스탬프 검증",
                 ),
                 # ④ yfinance history(prepost=True): 마지막 Extended Hours 캔들
-                self._try(
+                lambda: self._try(
                     lambda t, _s: self.yf.get_price_via_history(t),
                     ticker, session, "yfinance(history)",
                     "history prepost=True — 최신 Extended Hours 캔들",
                 ),
                 # ⑤ Tiingo: 커버리지 낮음, 보조 수단
-                self._try(
+                lambda: self._try(
                     self.tiingo.get_price, ticker, session, "Tiingo IEX",
                     "tngoLast — Overnight 커버리지 낮음 (보조)",
                 ),
@@ -1949,10 +2157,10 @@ class USStockPriceFetcher:
                 f"[Fetcher] {ticker}: Overnight 데이터 없음 — 정규장 종가 fallback"
             )
             eod = self._first(
-                self._try(self.yf.get_price, ticker, MarketSession.CLOSED, "yfinance"),
-                self._try(self.finnhub.get_price, ticker, MarketSession.CLOSED, "Finnhub"),
-                self._try(self.tiingo.get_price, ticker, MarketSession.CLOSED, "Tiingo EOD"),
-                self._try(self.av.global_quote,  ticker, session, "AlphaVantage"),
+                lambda: self._try(self.yf.get_price, ticker, MarketSession.CLOSED, "yfinance"),
+                lambda: self._try(self.finnhub.get_price, ticker, MarketSession.CLOSED, "Finnhub"),
+                lambda: self._try(self.tiingo.get_price, ticker, MarketSession.CLOSED, "Tiingo EOD"),
+                last_resort=lambda: self._try(self.av.global_quote, ticker, session, "AlphaVantage"),
             )
             if eod:
                 eod.notes      = "Overnight 거래 없음 또는 데이터 미제공 — 가장 최근 정규장 종가"
@@ -1982,34 +2190,34 @@ class USStockPriceFetcher:
 
             result = self._first(
                 # ① 네이버 증권: overMarketPriceInfo.overPrice (PRE_MARKET 세션 검증)
-                self._try(
+                lambda: self._try(
                     self.naver.get_price, ticker, session, "Naver 증권",
                     "overMarketPriceInfo.overPrice — 네이버 모바일 증권 프리마켓",
                 ),
                 # ② YFDirect: crumb + preMarketPrice 필드 존재 여부 우선 확인
-                self._try_yfd(
+                lambda: self._try_yfd(
                     self.yfd.get_premarket_price, ticker, session,
                     "Yahoo Finance Direct",
                     "preMarketPrice — YFDirect (marketState 완화 검증)",
                 ),
                 # ③ yfinance marketState 직접: PRE → preMarketPrice
-                self._try(
+                lambda: self._try(
                     _ms_premarket, ticker, session, "yfinance(marketState)",
                     "marketState=PRE 기반 preMarketPrice",
                 ),
                 # ④ yfinance info: preMarketPrice (세션 라우팅 기반)
-                self._try(
+                lambda: self._try(
                     self.yf.get_price, ticker, session, "yfinance",
                     "preMarketPrice — Yahoo Finance/Cboe 실시간",
                 ),
                 # ⑤ yfinance history(prepost=True): 마지막 Pre-market 캔들
-                self._try(
+                lambda: self._try(
                     lambda t, _s: self.yf.get_price_via_history(t),
                     ticker, session, "yfinance(history)",
                     "history prepost=True — 최신 Pre-market 캔들",
                 ),
                 # ⑥ Tiingo tngoLast
-                self._try(
+                lambda: self._try(
                     self.tiingo.get_price, ticker, session, "Tiingo IEX",
                     "tngoLast — IEX 집계 (yfinance ±0.3$ 수준)",
                 ),
@@ -2018,9 +2226,9 @@ class USStockPriceFetcher:
                 return result
             # 모든 Pre-market 소스 실패 → 전일종가
             eod = self._first(
-                self._try(self.yf.get_price, ticker, MarketSession.CLOSED, "yfinance"),
-                self._try(self.tiingo.get_price, ticker, MarketSession.CLOSED, "Tiingo EOD"),
-                self._try(self.av.global_quote,  ticker, session, "AlphaVantage"),
+                lambda: self._try(self.yf.get_price, ticker, MarketSession.CLOSED, "yfinance"),
+                lambda: self._try(self.tiingo.get_price, ticker, MarketSession.CLOSED, "Tiingo EOD"),
+                last_resort=lambda: self._try(self.av.global_quote, ticker, session, "AlphaVantage"),
             )
             if eod:
                 eod.notes      = "프리마켓 데이터 없음 (04:00 ET 이전 또는 거래 없음) — 전일종가 표시"
@@ -2031,32 +2239,32 @@ class USStockPriceFetcher:
         elif session == MarketSession.REGULAR:
             result = self._first(
                 # ① 네이버 증권: closePrice (marketStatus=OPEN 실시간)
-                self._try(
+                lambda: self._try(
                     self.naver.get_price, ticker, session, "Naver 증권",
                     "closePrice — 네이버 모바일 증권 정규장 실시간",
                 ),
-                self._try(
+                lambda: self._try(
                     self.tiingo.get_price, ticker, session, "Tiingo IEX",
                     "IEX 실시간 last trade",
                 ),
-                self._try(
+                lambda: self._try(
                     self.yf.get_price, ticker, session, "yfinance",
                     "currentPrice — Yahoo Finance 실시간",
                 ),
-                self._try(
+                lambda: self._try(
                     self.finnhub.get_price, ticker, session, "Finnhub",
                     "last trade (약간 지연 가능)",
                 ),
-                self._try(self.av.global_quote, ticker, session, "AlphaVantage"),
+                last_resort=lambda: self._try(self.av.global_quote, ticker, session, "AlphaVantage"),
             )
             if result:
                 return result
             # 정규장도 전 소스 실패 시 EOD 종가로 폴백 (기존 None 반환 → 차트 공백 버그 수정)
             logger.info(f"[Fetcher] {ticker}: 정규장 실시간 없음 — 최근 종가 fallback")
             eod = self._first(
-                self._try(self.yf.get_price, ticker, MarketSession.CLOSED, "yfinance"),
-                self._try(self.tiingo.get_price, ticker, MarketSession.CLOSED, "Tiingo EOD"),
-                self._try(self.av.daily_close, ticker, session, "AlphaVantage Daily"),
+                lambda: self._try(self.yf.get_price, ticker, MarketSession.CLOSED, "yfinance"),
+                lambda: self._try(self.tiingo.get_price, ticker, MarketSession.CLOSED, "Tiingo EOD"),
+                last_resort=lambda: self._try(self.av.daily_close, ticker, session, "AlphaVantage Daily"),
             )
             if eod:
                 eod.notes = (eod.notes + " — 정규장 실시간 부재, 최근 종가" if eod.notes
@@ -2068,29 +2276,29 @@ class USStockPriceFetcher:
         elif session == MarketSession.AFTER_HOURS:
             result = self._first(
                 # ① 네이버 증권: overMarketPriceInfo.overPrice (AFTER_MARKET 세션 검증)
-                self._try(
+                lambda: self._try(
                     self.naver.get_price, ticker, session, "Naver 증권",
                     "overMarketPriceInfo.overPrice — 네이버 모바일 증권 애프터마켓",
                 ),
                 # ② YFDirect: crumb 인증 후 marketState="POST" 명시 검증
-                self._try_yfd(
+                lambda: self._try_yfd(
                     self.yfd.get_postmarket_price, ticker, session,
                     "Yahoo Finance Direct",
                     "postMarketPrice — marketState=POST 검증",
                 ),
                 # ③ yfinance info: postMarketPrice
-                self._try(
+                lambda: self._try(
                     self.yf.get_price, ticker, session, "yfinance",
                     "postMarketPrice — Yahoo Finance/Cboe 실시간",
                 ),
                 # ④ yfinance history(prepost=True): 마지막 캔들 Close 가격
-                self._try(
+                lambda: self._try(
                     lambda t, _s: self.yf.get_price_via_history(t),
                     ticker, session, "yfinance(history)",
                     "history prepost=True — 최신 After-hours 캔들",
                 ),
                 # ⑤ Tiingo tngoLast (17:00 ET 이후 신뢰도 저하)
-                self._try(
+                lambda: self._try(
                     self.tiingo.get_price, ticker, session, "Tiingo IEX",
                     "tngoLast — IEX 집계 (17:00 ET 이후 신뢰도 낮음)",
                 ),
@@ -2099,9 +2307,9 @@ class USStockPriceFetcher:
                 return result
             # 애프터마켓 데이터 없으면 당일 정규장 종가
             eod = self._first(
-                self._try(self.yf.get_price, ticker, MarketSession.CLOSED, "yfinance"),
-                self._try(self.tiingo.get_price, ticker, MarketSession.CLOSED, "Tiingo EOD"),
-                self._try(self.av.global_quote, ticker, session, "AlphaVantage"),
+                lambda: self._try(self.yf.get_price, ticker, MarketSession.CLOSED, "yfinance"),
+                lambda: self._try(self.tiingo.get_price, ticker, MarketSession.CLOSED, "Tiingo EOD"),
+                last_resort=lambda: self._try(self.av.global_quote, ticker, session, "AlphaVantage"),
             )
             if eod:
                 eod.notes      = "애프터마켓 데이터 없음 — 당일 정규장 종가 표시"
@@ -2113,22 +2321,22 @@ class USStockPriceFetcher:
             # CLOSED 로 감지돼도 Yahoo 가 실제 시간외 세션(overnight/pre/post)을
             # 보고하는 경우가 있어 먼저 한 번 더 확인합니다.
             extended = self._first(
-                self._try_yfd(
+                lambda: self._try_yfd(
                     self.yfd.get_overnight_price, ticker, MarketSession.OVERNIGHT,
                     "Yahoo Finance Direct",
                     "overnightMarketPrice/postMarketPrice — 장마감 재확인",
                 ),
-                self._try_yfd(
+                lambda: self._try_yfd(
                     self.yfd.get_premarket_price, ticker, MarketSession.PRE_MARKET,
                     "Yahoo Finance Direct",
                     "preMarketPrice — 장마감 재확인",
                 ),
-                self._try_yfd(
+                lambda: self._try_yfd(
                     self.yfd.get_postmarket_price, ticker, MarketSession.AFTER_HOURS,
                     "Yahoo Finance Direct",
                     "postMarketPrice — 장마감 재확인",
                 ),
-                self._try_yf_market_state_extended(
+                lambda: self._try_yf_market_state_extended(
                     ticker,
                     notes="marketState 기반 시간외 가격 — 장마감 재확인",
                 ),
@@ -2138,20 +2346,20 @@ class USStockPriceFetcher:
 
             result = self._first(
                 # ① 네이버 증권: closePrice (마지막 정규장 종가)
-                self._try(
+                lambda: self._try(
                     self.naver.get_price, ticker, session, "Naver 증권",
                     "closePrice — 네이버 모바일 증권 마지막 정규장 종가",
                 ),
-                self._try(
+                lambda: self._try(
                     self.yf.get_price, ticker, session, "yfinance",
                     "previousClose — 마지막 정규장 종가",
                 ),
-                self._try(
+                lambda: self._try(
                     self.finnhub.get_price, ticker, session, "Finnhub",
                     "pc — 전일 정규장 종가",
                 ),
-                self._try(self.tiingo.get_price, ticker, session, "Tiingo EOD"),
-                self._try(self.av.daily_close,   ticker, session, "AlphaVantage Daily"),
+                lambda: self._try(self.tiingo.get_price, ticker, session, "Tiingo EOD"),
+                last_resort=lambda: self._try(self.av.daily_close, ticker, session, "AlphaVantage Daily"),
             )
             if result:
                 result.notes = result.notes or "장마감 (주말/공휴일) — 가장 최근 정규장 종가"
