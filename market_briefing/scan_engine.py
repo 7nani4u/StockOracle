@@ -503,7 +503,7 @@ class ScanResult:
     passed_risk:    int = 0
     passed_anti_chase: int = 0
     scan_mode:      str = "FULL"
-    generated_at:   str = field(default_factory=lambda: datetime.now().isoformat())
+    generated_at:   str = field(default_factory=lambda: datetime.now().astimezone().isoformat())
     # 계산 중 예외가 나거나 값이 유한하지 않아 건너뛴 종목 — 조용히 사라지지 않게 호출측이 보고한다.
     skipped:        List[str] = field(default_factory=list)
 

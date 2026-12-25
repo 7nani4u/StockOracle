@@ -24,7 +24,8 @@ def test_pattern_list_keeps_only_first_item_per_pattern_type():
 
 def test_candle_pattern_section_uses_visible_gray_divider():
     assert ".step-patterns{" in HTML
-    assert "padding-top:12px;border-top:1px solid #30363d" in HTML
+    assert "padding-top:12px;border-top:1px solid var(--line)" in HTML
+    assert "--line:" in HTML                  # 다크·라이트 모두 토큰에서 정의
 
 
 def test_incomplete_charm_data_keeps_smart_score_status_and_existing_diagnosis():

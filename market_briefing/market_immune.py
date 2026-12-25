@@ -128,7 +128,7 @@ class MarketImmuneResult:
     kill_switch:     Dict[str, bool] = field(default_factory=dict)
     crisis_matches:  List[CrisisMatch] = field(default_factory=list)
     top_crisis:      Optional[CrisisMatch] = None
-    generated_at:    str = field(default_factory=lambda: datetime.now().isoformat())
+    generated_at:    str = field(default_factory=lambda: datetime.now().astimezone().isoformat())
 
     def to_dict(self) -> Dict[str, Any]:
         return {

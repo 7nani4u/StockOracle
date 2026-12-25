@@ -268,8 +268,8 @@ def test_price_columns_show_no_percent_text_and_no_red_helper_lines():
     for column in (5, 6, 7, 8, 9):                   # 1차·2차·3차 목표·손절 기준·재진입 후보
         assert "%" not in row[column] and "현재가" not in row[column], row[column]
     # 손절 가격 자체의 빨강은 그대로 — 지워지는 것은 현재가 대비 보조 줄뿐이다
-    assert 'color:#f85149">$9.20' in table
-    assert "color:#3fb950\">$10.50" in table and "color:#58a6ff\">$9.40 ~ $9.70" in table
+    assert 'color:var(--red)">$9.20' in table
+    assert "color:var(--green)\">$10.50" in table and "color:var(--link)\">$9.40 ~ $9.70" in table
 
 
 def test_missing_period_or_probability_is_stated_not_invented():

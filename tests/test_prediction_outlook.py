@@ -876,7 +876,8 @@ def test_us_balanced_tp2_uses_color_highlight_without_extra_copy():
     assert "display_label" not in tp2
     assert "action_guide" not in tp2
     assert "lv.highlight_primary_exit" in HTML
-    assert "linear-gradient(90deg,#162a46,#111b2c)" in HTML
+    assert "linear-gradient(90deg,var(--tint-blue-4),var(--tint-blue-5))" in HTML
+    assert "--tint-blue-4:" in HTML and "--tint-blue-5:" in HTML
 
 
 def test_forecast_renders_dynamic_rsi_purchase_timing_and_conditions():

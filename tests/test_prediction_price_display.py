@@ -85,10 +85,11 @@ def test_price_ranges_render_on_one_line_with_single_unit():
     assert "function fmtRange(lo, hi, isKrx)" in HTML
     assert HTML.count("fmtRange(") >= 8
     # 매수 단계 가격 셀: 데스크톱 줄바꿈 금지 + 모바일에서는 줄바꿈 허용(잘림 방지)
-    assert ".buy-stage-price{font-size:10px;font-weight:900;color:#e6edf3;white-space:nowrap;text-align:right;line-height:1.25;overflow-wrap:anywhere}" in HTML
-    assert ".buy-stage-price{font-size:9px;white-space:normal;overflow-wrap:anywhere;word-break:break-all" in HTML
+    assert ".buy-stage-price{font-size:11px;font-weight:900;color:var(--text);white-space:nowrap;text-align:right;line-height:1.25;overflow-wrap:anywhere}" in HTML
+    assert ".buy-stage-price{font-size:10.5px;white-space:normal;overflow-wrap:anywhere;word-break:break-all" in HTML
     # 목표가 셀·청산 범위 줄바꿈 금지
-    assert ".risk-tgt{color:#f85149;font-weight:700;white-space:nowrap}" in HTML
+    assert ".risk-tgt{color:var(--red);font-weight:700;white-space:nowrap}" in HTML
+    assert "--red:" in HTML and "--text:" in HTML
     # 가격 열 확장 (좁은 열이 '원' 고아 단어를 만든다)
     assert "minmax(132px,1.55fr)" in HTML
     assert "minmax(106px,1.35fr)" in HTML
