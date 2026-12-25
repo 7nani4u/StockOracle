@@ -339,20 +339,13 @@ def test_deeper_steps_are_less_likely_and_slower_than_shallower_ones():
     assert steps[0]["days_max"] <= steps[-1]["days_max"]
 
 
-def test_forecast_band_ui_uses_aligned_five_column_stage_rows():
-    for label in ("단계", "매수 가격 범위", "하락률", "도달 확률", "예상 기간"):
-        assert f'role="columnheader">{label}</span>' in HTML
-    assert "buy-stage-row" in HTML
-    assert "buy-stage-price" in HTML
-    assert "밴드 전체 매수 가격" in HTML
-    assert "s.price_range" in HTML
-    assert "분석 데이터 부족" in HTML
-    assert "기간 산정 불가" in HTML
-    assert "b.range_order_basis" not in HTML        # 2026-12-12: 밴드 설명·근거 문구는 화면에 내지 않는다(응답에는 유지)
-    assert "TP1" not in HTML.split("const renderBandCard", 1)[1].split(
-        "const recBandsHtml", 1
-    )[0]
+def test_forecast_entry_ui_lists_each_step_with_weight_reach_and_period():
+    # 2026-12-25: 밴드 카드 대신 단일 매매 계획의 분할 가격 표를 쓴다.
+    for label in ("분할 가격", "비중", "10일 내 도달", "예상"):
+        assert f"<th>{label}</th>" in HTML
     assert "1차 탐색 구간 · 소액 테스트" in HTML
+    renderer = HTML.split("function renderForecast", 1)[1].split("function renderShortEntryCard", 1)[0]
+    assert "aggressive_bands" not in renderer and "recommended_bands" not in renderer   # 화면은 밴드로 가격을 만들지 않는다
 
 
 # ── 어떤 종목이든 1차·2차 구간이 항상 유효하게 나오는지 확인하는 형태별 회귀 검증 ──────────────
@@ -509,18 +502,12 @@ def test_evidence_levels_reflect_how_many_independent_price_sources_overlap():
             assert min(probabilities) <= band["reach_probability_mid_pct"] <= max(probabilities)
 
 
-def test_entry_sections_keep_titles_and_withhold_unsubstantiated_box_prices():
+def test_entry_sections_keep_titles_and_withhold_unsubstantiated_prices():
     assert "⚡ 1차 탐색 구간 · 소액 테스트" in HTML
     assert "📍 2차 매수 구간 · 본 진입" in HTML
-    # 제목은 신규상장(관찰 전용)에서도 바뀌지 않고, 칩으로만 구분한다
     assert "⚡ 관찰 가격 구간 · 흐름 확인" not in HTML
-    assert "관찰 전용</span>" in HTML
-    # 무조건 표시 계약: 두 구간 제목은 밴드가 비어도 항상 렌더링된다.
-    assert "recBandsInner" in HTML and "aggBandsInner" in HTML
-    assert "참고 범위 확인 중" in HTML
-    assert "else if (d.box_range && !d.box_range.legacy_buy_display && !bp.box_stage_display)" in HTML
-    # 근거 등급 배지와 단계별 확률 설명은 남고, 밴드 아래 근거 문장은 화면에 내지 않는다(2026-12-12 사용자 요청)
-    assert "b.evidence_label" in HTML
+    # 자료가 부족하면 제목은 남기고 가격 대신 '산출 불가'를 쓴다(화면 검증은 test_trade_plan_ui_20261225.py).
+    assert '<div class="tp-big">산출 불가</div>' in HTML
+    # 밴드 근거 문장과 단계 확률 범위는 화면에 내지 않는다(2026-12-12 사용자 요청)
     assert "b.nearest_reference" not in HTML
     assert "b.reach_probability_range_pct" not in HTML
-    assert "probability_note" in HTML

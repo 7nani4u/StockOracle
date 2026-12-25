@@ -622,10 +622,15 @@ console.log(JSON.stringify({html: elements['buy-price-section'].innerHTML}));
 
 
 def page_data(block):
+    # 2026-12-25: 대체 진입 카드는 단일 매매 계획의 1차 카드 안에 접어 둔다. 손절이 낮은 계획을 써서 카드가 보이게 한다.
+    from tests.test_trade_plan_ui_20261225 import page
+    data = page()
+    data["trade_plan"]["probe"]["stop"] = 1.0
     band = {"band": "A", "range": [94.0, 95.0], "steps": [], "allocation_pct": 10}
-    return {"market": "US", "short_entry": block, "risk_scenarios": None, "prediction_outlook": {},
-            "buy_price": {"box_stage_display": True, "strategy_rec": {"priority_band": "A"},
-                          "aggressive_bands": [band], "recommended_bands": [band], "current": 100.0}}
+    data.update({"short_entry": block,
+                 "buy_price": {"box_stage_display": True, "strategy_rec": {"priority_band": "A"},
+                               "aggressive_bands": [band], "recommended_bands": [band], "current": 100.0}})
+    return data
 
 
 # 2026-12-13: 표시 이유·예상 기간·도달/반등 가능성은 화면에서 빼고 응답에만 남긴다(renderShortEntryCard 주석).
@@ -634,45 +639,42 @@ SHOWN_FIELDS = ('매수 가격 범위', '중심 매수 참고 가격', '가격 �
 RESPONSE_ONLY_FIELDS = ('표시 이유', '예상 기간', '가격 도달 가능성', '반등 가능성')
 
 
-def test_card_follows_first_buy_zone_and_replaces_the_second():
-    """2026-12-13: 대체 진입 카드가 있으면 2차 구간 자리를 그 카드가 대신한다(카드가 없으면 2차 구간을 표시)."""
+def test_card_sits_inside_the_first_zone_and_keeps_the_second():
+    """2026-12-25: 2차 본 진입은 항상 보이고, 대체 진입 카드는 1차 카드 안의 접힘 항목이다."""
     block = run()
     html = render(page_data(block))
     first = html.index('⚡ 1차 탐색 구간 · 소액 테스트')
     card = html.index('🎯 단기 최적 매수 구간 · 대체 진입 전략')
-    assert first < card and '📍 2차 매수 구간 · 본 진입' not in html
+    second = html.index('📍 2차 매수 구간 · 본 진입')
+    assert first < card < second
+    assert '1차 구간이 멀 때의 단기 대체 진입' in html[first:card]
     without = render(page_data(None))
     assert without.index('⚡ 1차 탐색 구간 · 소액 테스트') < without.index('📍 2차 매수 구간 · 본 진입')
+    card_html = html[card:second]
     for label in SHOWN_FIELDS:
-        assert label in html[card:], label
+        assert label in card_html, label
     assert block['evidence'] and block['conditions'] and block['cancel']      # 계산값은 응답에 남는다
     for removed in ('대기 사유', '핵심 판단 근거', '진입 조건</div>', '취소 조건', '조건부 시나리오 대조', '>주의<',
                     '미확보·미반영', '판단 보조용', block['conditions'][0]):
-        assert removed not in html[card:], removed
+        assert removed not in card_html, removed
     for hidden in RESPONSE_ONLY_FIELDS:
-        assert hidden not in html[card:], hidden
+        assert hidden not in card_html, hidden
     assert block['expected_days']                                             # 화면에서 뺀 값도 응답에는 남아 있다
     assert f"${block['range'][0]:.2f}~<wbr>${block['range'][1]:.2f}" in html   # 숫자 중간에서 줄바꿈하지 않는다
     assert 'undefined' not in html and 'NaN' not in html
 
 
-@pytest.mark.parametrize("provisional", [False, True])
-def test_buy_zones_show_prices_without_explanation_text(provisional):
+def test_old_buy_bands_and_their_explanations_are_not_drawn():
     band = {"band": "A", "range": [94.0, 95.0], "steps": [], "allocation_pct": 10,
             "range_order_basis": "설명-범위", "evidence_label": "차트 구조 근거", "evidence_note": "설명-근거",
             "reach_probability_range_pct": [75, 99], "strategy_desc": "설명-전략", "atr_basis": "설명-ATR",
             "hold_note": "설명-유지"}
     data = page_data(None)
     data["buy_price"].update(aggressive_bands=[band], recommended_bands=[band])
-    data["risk_scenarios"] = {"provisional": True} if provisional else None
     html = render(data)
-    first, second = html.split('📍 2차 매수 구간 · 본 진입')
-    assert '⚡ 1차 탐색 구간 · 소액 테스트' in first
-    for zone in (first, second):
-        assert '$94.00~$95.00' in zone and '예상 기간' in zone and '차트 구조 근거' in zone   # 가격 표와 근거 배지
-        assert ('신규상장 관찰:' in zone) is provisional                                     # 관찰 경고는 남긴다
-    for removed in ('소액 탐색:', '매수 가격 범위=', '설명-범위', '• 가격 근거(', '설명-근거', '단계별 도달 확률',
-                    '설명-전략', '설명-ATR', '설명-유지'):
+    assert '⚡ 1차 탐색 구간 · 소액 테스트' in html and '📍 2차 매수 구간 · 본 진입' in html
+    for removed in ('$94.00~$95.00', '소액 탐색:', '매수 가격 범위=', '설명-범위', '• 가격 근거(', '설명-근거',
+                    '단계별 도달 확률', '설명-전략', '설명-ATR', '설명-유지'):
         assert removed not in html, removed
 
 

@@ -1,7 +1,6 @@
 """🧭 박스 실행 플랜 — box sequence detector, decision scenarios, ticks, API attachment, rendering."""
 import json
 import math
-import subprocess
 
 import pytest
 
@@ -435,105 +434,46 @@ def test_apply_box_prediction_attaches_serialisable_plan():
     json.dumps(out["box_range"], allow_nan=False)
 
 
-def _render(data):
-    from api.index import HTML
-    source = 'function renderPredictionSections' + HTML.split('function renderPredictionSections', 1)[1].split('function renderTechnicalSignals', 1)[0]
-    script = r'''
-const vm = require('vm');
-const elements = {};
-const context = {
- document: {getElementById(id) {return elements[id] ||= {innerHTML:'',textContent:'',hidden:false};}},
- _isFiniteNumber(v) {return v != null && v !== '' && Number.isFinite(Number(v));},
- _escPrediction(v) {return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;');}, _predictionTone() {return '#aaa';},
- fmt(v) {return Number(v).toLocaleString('en-US') + '원';}, fmtRange(a,b) {return `${Number(a).toLocaleString('en-US')}~${Number(b).toLocaleString('en-US')}원`;}
-};
-vm.createContext(context); vm.runInContext(SOURCE, context);
-context.renderForecast(DATA, true);
-console.log(JSON.stringify({plan: elements['box-execution-section'].innerHTML, hidden: elements['box-execution-section'].hidden}));
-'''.replace('SOURCE', json.dumps(source)).replace('DATA', json.dumps(data))
-    result = subprocess.run(['node', '-'], input=script, text=True, encoding='utf-8',
-                            capture_output=True, check=True, timeout=20)
-    return json.loads(result.stdout)
+# 2026-12-25: 「🧭 박스 실행 플랜」 카드는 예측 탭의 단일 매매 계획으로 합쳐졌다(화면 검증은
+# tests/test_trade_plan_ui_20261225.py). 카드에 보이던 값과 판정은 응답 데이터로 계속 검증한다.
 
-
-def test_decision_card_shows_conclusion_without_repeats_or_detail_fold():
-    seq = make_seq(last_close=51000, prev_close=51100)
-    plan = plan_for(seq, current=51000)
-    data = {'prediction_outlook': {'decision': {'key': 'watch'}},
-            'box_range': {'execution_plan': plan, 'box_sequence': {'boxes': [seq['reference']]},
-                          'tactics': {'regime': {'key': 'range_wait', 'label': '대기', 'why': ['x']},
-                                      'plan': {'status': 'none'}, 'summary': '레거시'}},
-            'buy_price': {'box_stage_display': True}, 'risk_scenarios': None}
-    rendered = _render(data)
-    html = rendered['plan']
-    assert rendered['hidden'] is False
-    assert html.count('🧭 박스 실행 플랜') == 1
-    assert '조건부 매수' in html and '가격 도달 대기' in html
-    for label in ('현재가', '박스 하단', '박스 상단', '1차 매수 후보', '매수 조건', '대기 기준',
-                  '예상 대기 기간', '손절 기준', '1차 목표 · 박스 중간', '2차 목표 · 박스 상단', '예상 손익비', '매수 취소 조건',
-                  '💡 지금 무엇을 해야 하나?', '⏳ 언제 매수할 수 있나?', '⚠️ 언제 계획을 취소하나?'):
-        assert label in html, label
-    assert '48,000~48,500원' in html and '47,650원' in html
-    # 2026-12-11: 판단·단계 문구는 제목 줄과 본문에서 한 번씩만, 「계산 근거·세부 분석 보기」 접힘 영역은 삭제.
-    verdict, stage = plan['verdict'], plan['stage']['label']
-    assert f"{verdict['label']} — " not in html
-    assert f'<span class="bxp-chip">{stage}</span>' not in html
-    for gone in ('<details', '계산 근거·세부 분석 보기', '영상에서 확인한 원칙', 'bxp-details', 'bxp-boxes',
-                 '참고: 중간선 자석', '매매 국면', '중간선 자석', '압력(프록시)', '분할 청산',
-                 '수평 박스도, 유효한 추세 재시험도 없음', '일봉 OHLCV 프록시', '영상 기준: 방향 없는 구간은 매매 제외'):
-        assert gone not in html, gone
-    # 접힘 영역에만 쓰던 값은 화면에서 빠져도 응답에는 남는다.
+def test_waiting_plan_states_the_conclusion_with_entry_stop_and_evidence():
+    plan = plan_for(make_seq(last_close=51000, prev_close=51100), current=51000)
+    assert plan['verdict']['label'] == '조건부 매수' and plan['stage']['label'] == '가격 도달 대기'
+    assert (plan['prices']['entry']['low'], plan['prices']['entry']['high']) == (48000, 48500)
+    assert plan['prices']['stop']['price'] == 47650
+    assert plan['action'] and plan['when'] and plan['cancel']
     assert plan['evidence'] and plan['sources']['video']
 
 
-def test_response_without_execution_plan_renders_nothing():
-    # An old/partial deployment sends only `tactics`. The midline-magnet/pressure/speed card is gone:
-    # the section stays hidden instead of falling back to it.
-    tactics = {'regime': {'key': 'no_trade', 'label': '매매 제외 구간', 'why': ['수평 박스도, 유효한 추세 재시험도 없음']},
-               'midline': {'available': False, 'strength_label': '확인 불가', 'state': 'unknown'},
-               'speed': {'available': True, 'label': '느림', 'ratio': 0.08, 'state': 'slow'},
-               'pressure': {'support': {'label': '확인 불가', 'verdict': 'unknown'},
-                            'resistance': {'label': '확인 불가', 'verdict': 'unknown'}},
-               'volume': {'ratio': 1.61, 'label': '증가'}, 'plan': {'status': 'none'}, 'summary': '레거시'}
-    rendered = _render({'prediction_outlook': {}, 'box_range': {'tactics': tactics},
-                        'buy_price': {'box_stage_display': True}, 'risk_scenarios': None})
-    assert rendered['plan'].strip() == '' and rendered['hidden'] is True
-
-
-def test_decision_card_shows_conditional_reentry_price_after_breakdown():
+def test_breakdown_keeps_a_conditional_reentry_price_and_the_holder_stop():
     plan = plan_for(make_seq(exit="down", last_close=46500, prev_close=47000, forming=FORMING_AFTER_BREAKDOWN), current=46500)
-    data = {'prediction_outlook': {}, 'box_range': {'execution_plan': plan}, 'buy_price': {'box_stage_display': True},
-            'risk_scenarios': None}
-    html = _render(data)['plan']
-    assert '매수 제외' in html and 'bxp-cond">조건부<' in html
-    assert '46,000~46,400원' in html and '재진입 후보(조건부)' in html
-    assert '45,650원' in html and '이미 보유 중이라면' in html and '47,650원' in html
-    assert '산출 불가' not in html and '조건 미충족' not in html
+    entry = plan['prices']['entry']
+    assert plan['verdict']['label'] == '매수 제외'
+    assert entry['conditional'] is True and '재진입 후보(조건부)' in entry['label']
+    assert (entry['low'], entry['high']) == (46000, 46400)
+    assert plan['prices']['stop']['price'] == 45650 and plan['prices']['holder_stop']['price'] == 47650
+    assert '이미 보유 중이라면' in plan['cancel']
 
 
-def test_decision_card_tags_every_non_buy_price_zone_as_conditional():
+def test_non_buy_price_zone_is_labelled_conditional():
     watch = plan_for(make_seq(relation="down", last_close=52000, prev_close=51800), current=52000)
     buy = plan_for(make_seq(last_close=48400, prev_close=48100,
                             last_bar={"open": 48100, "high": 48600, "low": 47900, "close": 48400, "volume": 1}), current=48400)
     assert watch["verdict"]["key"] == "watch" and buy["verdict"]["key"] == "buy"
-    base = {'prediction_outlook': {}, 'buy_price': {'box_stage_display': True}, 'risk_scenarios': None}
-    assert 'bxp-cond">조건부<' in _render({**base, 'box_range': {'execution_plan': watch}})['plan']
-    assert 'bxp-cond">조건부<' not in _render({**base, 'box_range': {'execution_plan': buy}})['plan']
+    assert '조건부' in watch['prices']['entry']['label'] and '조건부' not in buy['prices']['entry']['label']
 
 
-def test_decision_card_names_the_data_problem_when_data_is_unusable():
+def test_unusable_data_names_the_problem():
     plan = plan_for(make_seq(last_date="2026-10-01"), current=52000)
-    html = _render({'prediction_outlook': {}, 'box_range': {'execution_plan': plan}, 'buy_price': {'box_stage_display': True},
-                    'risk_scenarios': None})['plan']
-    assert '산출 불가' in html and '지연' in html and '조건 미충족' not in html
+    assert plan['verdict']['label'] == '산출 불가' and '지연' in plan['verdict']['headline']
+    assert '조건 미충족' not in json.dumps(plan['verdict'], ensure_ascii=False)
 
 
-def test_no_scenario_renders_the_bare_unconditional_message():
+def test_no_scenario_carries_the_bare_unconditional_message():
     for kwargs, current in [({"exit": "down", "last_close": 46500, "prev_close": 47000}, 46500),
                             ({"status": "no_box"}, 52000), ({"top": 50000, "bottom": 48000, "last_close": 48300, "prev_close": 48100}, 48300),
                             ({"exit": "up", "last_close": 54000, "prev_close": 55800,
                               "post_exit": {"closes": [55800, 54000], "lows": [55100, 53800], "highs": [56000, 55900], "bars": 2}}, 54000)]:
-        plan = plan_for(make_seq(**kwargs), current=current)
-        html = _render({'prediction_outlook': {}, 'box_range': {'execution_plan': plan}, 'buy_price': {'box_stage_display': True},
-                        'risk_scenarios': None})['plan']
-        assert '산출 불가 — 조건 미충족' not in html and '매수 가격 산출 안 함' not in html
+        text = json.dumps(plan_for(make_seq(**kwargs), current=current), ensure_ascii=False)
+        assert '산출 불가 — 조건 미충족' not in text and '매수 가격 산출 안 함' not in text

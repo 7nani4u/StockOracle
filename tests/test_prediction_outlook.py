@@ -471,7 +471,7 @@ def test_scalp_period_ui_keeps_period_recommendation_without_forecast_gate():
     assert "detailsWasOpen" in HTML
     assert "scalp-rec-chip" in HTML
     assert "읽는 순서:" not in forecast_html
-    assert "진입 원칙:" in forecast_html
+    assert "가격 도달만으로는 주문하지 않음" in HTML            # 진입 원칙은 1차 카드의 확인 조건 제목에 있다
     assert "실행 순서:" not in forecast_html
 
 
@@ -640,14 +640,13 @@ def test_target_probabilities_use_completed_stop_first_paths_and_distinct_card_r
 
 def test_removed_risk_card_sections_are_not_rendered():
     assert "분할 비중" not in HTML
-    assert "최대 허용 손실" not in HTML
     assert "이 시나리오가 실패할 수 있는 조건" not in HTML
-    assert "목표가 레벨별 도달 가능성" in HTML
-    assert "전체 목표 청산 범위" in HTML
     assert "1년 주간 구조 분석" not in HTML
     assert "예측 목표 가격 범위" not in HTML
-    for column in ("목표 가격 범위", "수익률", "도달 가능성", "예상 거래일"):
-        assert f'role="columnheader">{column}</span>' in HTML
+    # 2026-12-25: 3가지 성향별 카드 대신 목표 3단계 표 하나를 쓴다.
+    for column in ("단계 · 근거", "가격", "수익률", "손익비", "20일 내 도달", "매도"):
+        assert f"<th>{column}</th>" in HTML
+    assert "목표가 레벨별 도달 가능성" not in HTML
 
 
 def test_prediction_outlook_builds_three_conditional_scenarios():
@@ -787,9 +786,9 @@ def test_us_prediction_reuses_macro_sector_and_earnings_context():
 
 def test_forecast_tab_keeps_only_actionable_sections_in_required_order():
     forecast_html = HTML.split('<div id="tab-forecast"', 1)[1].split('<!-- 뉴스 탭 -->', 1)[0]
-    overview_pos = forecast_html.index("🔮 핵심 판단과 현재 상태")
-    buy_pos = forecast_html.index('id="buy-price-section"')
+    overview_pos = forecast_html.index("🔮 핵심 판단")
     scenario_pos = forecast_html.index('id="prediction-scenarios-section"')
+    buy_pos = forecast_html.index('id="buy-price-section"')
     risk_pos = forecast_html.index('id="risk-grid"')
     ai_pos = forecast_html.index('id="prediction-ai-context-section"')
 
@@ -804,13 +803,14 @@ def test_forecast_tab_keeps_only_actionable_sections_in_required_order():
     assert 'class="prediction-context-inline"' not in forecast_html
     assert 'id="prediction-context-section"' not in forecast_html
     assert 'id="prediction-market-context-section"' not in forecast_html
-    assert 'id="prediction-ai-context-section"' in forecast_html
     assert 'id="forecast-entry-title"' in forecast_html
     assert 'id="forecast-risk-title"' in forecast_html
     assert "시장·AI 판단 근거 상세 보기" not in forecast_html
-    assert "<details" not in forecast_html
+    # 2026-12-25 사용자 요청: 상세 보조 정보는 접기·펼치기. 접는 영역은 근거·보조 진단 하나다.
+    assert forecast_html.count("<details") == 1
+    assert forecast_html.index("<details") < ai_pos
     assert "시장·업종·수급" not in HTML
-    assert "AI·패턴 보조 진단" in HTML
+    assert "AI·패턴 보조 진단" in forecast_html
     assert '<div class="card forecast-scenario-group">' in forecast_html
 
 
@@ -842,7 +842,7 @@ def test_forecast_removes_current_condition_decision_card_and_risk_warnings():
     assert "추가 하락 위험:" not in forecast_renderer
     assert "bandDistanceHtml" not in forecast_renderer
     assert "downsideRiskHtml" not in forecast_renderer
-    assert "buyRiskNotesEl.innerHTML = eventRiskHtml" in forecast_renderer
+    assert HTML.count("t.list(x.events)") == 1                    # 실적·공시 위험은 리스크 영역 한 곳에 둔다
     assert "p.data_scope" not in overview_renderer
     assert ".prediction-context-inline{" not in HTML
     assert "현재 앱에서 확보 가능한 가격·거래량·기술지표·수급·시장 데이터 기준" not in HTML
@@ -860,7 +860,7 @@ def test_forecast_removes_current_condition_decision_card_and_risk_warnings():
         assert f'class="{class_name}"' not in overview_renderer
 
 
-def test_us_balanced_tp2_uses_color_highlight_without_extra_copy():
+def test_us_balanced_tp2_keeps_its_primary_exit_flag_without_extra_copy():
     dd = _sample_dd()
     result = calc_risk(
         price=dd["Close"][-1],
@@ -871,13 +871,11 @@ def test_us_balanced_tp2_uses_color_highlight_without_extra_copy():
     )
     tp2 = result["balanced"]["tp_levels"][1]
 
+    # 응답 값은 그대로다. 화면은 2026-12-25부터 단일 매매 계획의 목표 표를 쓴다.
     assert tp2["highlight_primary_exit"] is True
     assert result["balanced"]["tp_levels"][0]["highlight_primary_exit"] is False
     assert "display_label" not in tp2
     assert "action_guide" not in tp2
-    assert "lv.highlight_primary_exit" in HTML
-    assert "linear-gradient(90deg,var(--tint-blue-4),var(--tint-blue-5))" in HTML
-    assert "--tint-blue-4:" in HTML and "--tint-blue-5:" in HTML
 
 
 def test_forecast_renders_dynamic_rsi_purchase_timing_and_conditions():
@@ -889,7 +887,7 @@ def test_forecast_renders_dynamic_rsi_purchase_timing_and_conditions():
     assert 'id="dynamic-rsi-purchase-timing"' in renderer
     assert "동적 RSI 구매 타이밍" in renderer
     assert "dynamic-rsi-condition-grid" in renderer
-    assert "3단계 완료 · 1차 매수 기준가" in renderer
+    assert "3단계 완료 · 동적 RSI 신호 참고가" in renderer
     assert "entryPlan.reference_price" in renderer
     assert "entryPlan.max_price" in renderer
     assert "추격 금지 상한" in renderer
@@ -905,35 +903,31 @@ def test_forecast_renders_dynamic_rsi_purchase_timing_and_conditions():
     assert "127봉 전 신호" not in renderer
 
 
-def test_forecast_wait_state_keeps_all_entry_bands_and_detailed_risk_forecasts():
-    renderer = HTML.split("function renderForecast", 1)[1].split(
-        "function renderTechnicalSignals", 1
-    )[0]
+def test_forecast_wait_state_keeps_both_entry_zones_and_every_target():
+    from tests.test_trade_plan_ui_20261225 import money, page, render
 
-    # 2026-12-13: 1차 구간은 항상 표시하고, 단기 대체 진입 카드가 있을 때만 2차 구간 자리를 그 카드가 대신한다.
-    assert "const shortEntryHtml = renderShortEntryCard(d, isKrx);" in renderer
-    assert "const entryBandsHtml = `${aggBandsHtml}${shortEntryHtml || recBandsHtml}`;" in renderer
-    assert "closestWaitBand" not in renderer
-    assert "daysToEarnings >= 0 && daysToEarnings <= 5" in renderer
-    assert "현재가 대비 ${_stopPct}%" in renderer
-    assert "const riskEntries = ['conservative', 'balanced', 'aggressive']" in renderer
-    assert "${riskEntries.map(sc => {" in renderer
-    assert "목표 청산 범위는 진입 조건이 확인된 뒤에만 표시합니다." not in renderer
+    data = page(cautions=("주의·매수 보류",))
+    plan = data["trade_plan"]
+    assert plan["verdict"]["decision_key"] == "caution"
+    out = render(data)
+    entry, exits = out["buy-price-section"], out["risk-grid"]
+    assert "1차 탐색 구간" in entry and "2차 매수 구간" in entry and "진입 보류 사유" in entry
+    assert money(plan["exits"]["stop"]["price"]) in exits
+    assert all(money(target["price"]) in exits for target in plan["exits"]["targets"])
 
 
-def test_forecast_uses_observation_labels_for_provisional_new_listings():
-    renderer = HTML.split("function renderForecast", 1)[1].split(
-        "function renderTechnicalSignals", 1
-    )[0]
+def test_forecast_withholds_prices_for_new_listings_with_short_history():
+    from market_briefing.trade_plan import build_trade_plan
+    from tests.test_trade_plan_20261225 import series
+    from tests.test_trade_plan_ui_20261225 import render
 
-    assert "const isProvisional = Boolean(risk && risk.provisional);" in renderer
-    assert "신규상장 관찰 모드" in renderer
-    assert "관찰 전용 · 비중 미산정" in renderer
-    assert "관찰 가격 구간" in renderer
-    assert "주문·진입 판단에는 사용하지 마세요" in renderer
-    assert "관찰용 추정" in renderer
-    assert 'id="forecast-entry-guide"' in HTML
-    assert "<b>관찰 원칙:</b>" in renderer
+    dd = series(12, 1, 100.0)
+    plan = build_trade_plan(dd, market="US", price=dd["Close"][-1])
+    assert plan["available"] is False and "20개" in plan["reason"]
+    out = render({"market": "US", "trade_plan": plan, "prediction_outlook": {}, "buy_price": {},
+                  "risk_scenarios": {"provisional": True}})
+    assert "판단 불가" in out["prediction-overview-section"] and "20개" in out["prediction-overview-section"]
+    assert not any("$" in part for part in out.values())
 
 
 def test_prediction_outlook_marks_short_history_as_new_listing_observation():
@@ -949,13 +943,11 @@ def test_prediction_outlook_marks_short_history_as_new_listing_observation():
     assert "최소 20개 일봉" in result["decision"]["summary"]
 
 
-def test_prediction_scenarios_render_a_visible_fallback_when_api_has_no_scenarios():
-    renderer = HTML.split("function renderPredictionSections", 1)[1].split(
-        "function renderForecast", 1
-    )[0]
+def test_prediction_scenarios_render_a_visible_fallback_without_a_plan():
+    from tests.test_trade_plan_ui_20261225 import render
 
-    assert "const scenarios = Array.isArray(p.scenarios)" in renderer
-    assert "조건부 시나리오를 만들 데이터가 부족합니다" in renderer
+    out = render({"market": "US", "prediction_outlook": {}, "buy_price": {}})
+    assert "가격을 만들지 않았습니다" in out["prediction-scenarios-section"]
 
 
 def test_analysis_loader_has_timeout_cancellation_and_retry_path():

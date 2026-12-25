@@ -132,12 +132,12 @@ def test_chart_marker_texts_do_not_collide_and_zoom_brings_them_back():
 
 def test_forecast_tab_holds_the_merged_sections_and_chart_tab_only_the_toggle():
     forecast = HTML.split('<div id="tab-forecast"', 1)[1].split('<!-- 뉴스 탭 -->', 1)[0]
-    ids = ["fx-verdict-section", "prediction-overview-section", "prediction-scenarios-section",
+    ids = ["prediction-overview-section", "prediction-scenarios-section",
            "buy-price-section", "risk-grid", "fx-entry-section"]
     positions = [forecast.index(f'id="{key}"') for key in ids]
     assert positions == sorted(positions)
     # 삭제한 영역(통합 가격 지도·매도·손절 점검·돌파 매수 점검·시나리오 하단 세 갈래)은 구조 자체에 없다.
-    for removed in ("fx-scenarios-section", "fx-map-section", "fx-map-card", "fx-exit-section"):
+    for removed in ("fx-verdict-section", "fx-scenarios-section", "fx-map-section", "fx-map-card", "fx-exit-section"):
         assert removed not in forecast
     for title in ("통합 가격 지도", "매도·손절 점검", "돌파 매수 점검"):
         assert title not in forecast
@@ -168,19 +168,19 @@ console.log(JSON.stringify(out));
     return json.loads(result.stdout)
 
 
-def test_renderer_fills_only_the_verdict_and_the_breakout_block():
+def test_renderer_fills_only_the_breakout_block():
     item = block("SELL", "sell")
     response = response_for()
     item["merged"] = fm.merge(response, item)
     out = _render({"trade_signal": item, "company": "<b>x</b>", "symbol": "X"})
-    assert "종합 · 조건이 확인될 때까지 대기" in out["fx-verdict-section"]["html"]
-    assert "참고만(판단 미반영)" in out["fx-verdict-section"]["html"]
     entry = out["fx-entry-section"]["html"]
     assert "돌파·이탈 분석" in entry
     for label in ("돌파 유형", "실제 돌파(Breakout) 감지", "가짜 돌파(Fake Breakout) 감지", "하방 이탈(Breakdown) 감지"):
         assert entry.count(label) == 1
     # 삭제한 영역은 어떤 요소로도 그려지지 않는다(같은 분석을 두 곳 이상에 중복 출력하지 않는다).
-    assert set(out) <= {"fx-verdict-section", "fx-entry-section", "ts-overlay-toggle", "ts-overlay-check"}
+    # 2026-12-25: 종합 판정은 예측 탭 상단의 매매 계획 하나로 합쳤다(응답의 merged 판정은 그대로 남는다).
+    assert set(out) <= {"fx-entry-section", "ts-overlay-toggle", "ts-overlay-check"}
+    assert item["merged"]["views"]
     for removed in ("돌파 매수 점검", "매도·손절 점검", "통합 가격 지도", "같은 세 갈래", "보유 단가", "ts-entry-price"):
         assert not any(removed in part["html"] for part in out.values())
     for part in out.values():

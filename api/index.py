@@ -18257,8 +18257,18 @@ def _attach_short_entry(response: Dict, daily: Dict, symbol: str, in_progress: b
         # 공식 휴장 달력은 앱의 캐시된 값을 쓴다(조기 폐장 시각 포함).
         early_close = ((_build_market_calendar_year("US", today.year).get("early_closes") or {})
                        .get(today.isoformat()) or {}).get("close") or ""
+        source = response
+        probe = (response.get("trade_plan") or {}).get("probe") or {}
+        if probe.get("steps"):
+            # 단기 대체 구간의 발동 조건은 화면에 보이는 1차 탐색 구간(매매 계획) 기준으로 판정한다.
+            days = probe["steps"][0].get("days") or [None, None]
+            source = {**response, "buy_price": {**(response.get("buy_price") or {}), "strategy_rec": {
+                **((response.get("buy_price") or {}).get("strategy_rec") or {}), "priority_band": "A"},
+                "aggressive_bands": [{"band": "A", "steps": [{
+                    "label": "1차", "price": probe["steps"][0]["price"], "price_range": probe.get("zone"),
+                    "days_min": days[0], "days_max": days[1]}]}]}}
         block = build_for_response(
-            response, daily, yf_module=yf, sigma_fn=helpers["blended_daily_sigma"],
+            source, daily, yf_module=yf, sigma_fn=helpers["blended_daily_sigma"],
             is_trading_day=lambda day: _is_scheduled_session("US", day), early_close=early_close,
             in_progress=in_progress, execution_quality=execution_quality, now=local)
         if block is not None:
@@ -18295,6 +18305,54 @@ def _attach_trade_signal(response: Dict, daily: Dict, symbol: str, company: str,
             block["merged"] = merge(response, block)
     except Exception as exc:
         _log_route_issue(symbol, "trade_signal", exc)
+
+
+def _attach_trade_plan(response: Dict, daily: Dict, indicators: Dict, symbol: str, market: str,
+                       quote: float, in_progress: bool, regime: str, days_to_earnings) -> None:
+    """🔮 예측 탭의 단일 매매 계획(market_briefing/trade_plan.py)을 응답에 붙인다.
+
+    ``daily`` 는 실시간 보정 전 일봉, ``indicators`` 는 화면에 쓰는 지표 배열이다. 앞서 낸 위험 판정은
+    계획을 낮추는 쪽으로만 반영하고, 계획이 '보류'면 종합 판단도 주의로 내려 다른 탭과 어긋나지 않게 한다.
+    어떤 실패도 기존 분석 응답에 영향을 주지 않는다. 끄려면 STOCKORACLE_TRADE_PLAN=0.
+    """
+    if os.environ.get("STOCKORACLE_TRADE_PLAN", "1") == "0":
+        return
+    try:
+        from market_briefing.trade_plan import build_trade_plan
+
+        outlook = response.get("prediction_outlook") or {}
+        decision = outlook.get("decision") or {}
+        cautions = []
+        if decision.get("key") == "caution":
+            label = str(decision.get("label") or "주의")
+            headline = str((((response.get("box_range") or {}).get("execution_plan") or {}).get("verdict") or {})
+                           .get("headline") or "").split(" — ", 1)[-1]
+            cautions.append(f"{label}({headline})" if outlook.get("pre_box_decision") and headline else label)
+        views = (((response.get("trade_signal") or {}).get("merged") or {}).get("views")) or []
+        references = [{"name": v.get("name"), "label": v.get("label"), "detail": v.get("detail"),
+                       "stance": v.get("stance"), "applied": bool(v.get("applied"))}
+                      for v in views if v.get("key") in ("box", "breakout") and v.get("label")]
+        for view in views:
+            if view.get("key") == "breakout" and view.get("applied") and view.get("stance") == "risk":
+                cautions.append(f"돌파·이탈 분석 '{view.get('label')}'")
+        event_risk = dict(response.get("event_risk") or {})
+        if event_risk.get("days_to_earnings") is None and days_to_earnings is not None:
+            event_risk["days_to_earnings"] = days_to_earnings
+        source = {**daily, **{key: indicators.get(key) for key in
+                              ("ATR", "RSI", "MACD", "Signal_Line", "MA20", "MA60", "MA120")}}
+        dates = list(daily.get("Date") or [])
+        bar_date = dates[-2 if in_progress and len(dates) > 1 else -1] if dates else None
+        valid_until = _project_trading_date(market, bar_date, 10).get("date") if bar_date else None
+        plan = build_trade_plan(source, market=market, price=quote, in_progress=in_progress, regime=regime,
+                                event_risk=event_risk, cautions=cautions, valid_until=valid_until,
+                                references=references)
+        response["trade_plan"] = plan
+        verdict = plan.get("verdict") or {}
+        if verdict.get("decision_key") == "caution" and decision and decision.get("key") != "caution":
+            outlook["pre_plan_decision"] = dict(decision)
+            decision.update(key="caution", label=verdict.get("label"), summary=verdict.get("text"), tone="negative")
+    except Exception as exc:
+        _log_route_issue(symbol, "trade_plan", exc)
 
 
 def _trade_signal_request(params: Dict) -> Dict:
@@ -19496,7 +19554,10 @@ def route(path: str, params: Dict) -> Dict:
                 from market_briefing.pattern_engine import resolve_timeframe as _resolve_tf
                 if _resolve_tf(period) == "1D":
                     from market_briefing.sr_zones import payload as _zones_payload
-                    sr_zones_payload = _zones_payload(dd, last, market)
+                    # 🔮 예측 탭의 매매 계획과 같은 구간이 나오도록 완료 봉만 쓴다(진행 중 봉 제외).
+                    _zone_dd = ({k: list(v)[:-1] if hasattr(v, "__len__") and not isinstance(v, (str, dict)) else v
+                                 for k, v in dd.items()} if _volume_in_progress else dd)
+                    sr_zones_payload = _zones_payload(_zone_dd, last, market)
             except Exception as _zone_exc:
                 _log_route_issue(sym, "sr_zones", _zone_exc)
                 sr_zones_payload = {}
@@ -19715,12 +19776,13 @@ def route(path: str, params: Dict) -> Dict:
         from market_briefing.box_prediction import apply_box_prediction
         response = apply_box_prediction(response, _box_source_dd, in_progress=_volume_in_progress)
         response = apply_prediction_price_contract(response, _price_anchor)
+        _attach_trade_signal(response, _box_source_dd, sym, company or sym, market, last,
+                             _volume_in_progress, regime, earnings_days)
+        _attach_trade_plan(response, _box_source_dd, dd, sym, market, last, _volume_in_progress, regime, earnings_days)
         # 🎯 단기 대체 진입 구간(미국): 1차 탐색 구간이 4거래일 안에 쓰기 어려울 때만 산출한다. 기존 값은 바꾸지 않고
         # 'short_entry' 블록만 덧붙인다. 끄려면 STOCKORACLE_SHORT_ENTRY=0.
         if market == "US":
             _attach_short_entry(response, _box_source_dd, sym, _volume_in_progress, execution_quality)
-        _attach_trade_signal(response, _box_source_dd, sym, company or sym, market, last,
-                             _volume_in_progress, regime, earnings_days)
         if str(params.get("lite") or "").lower() in {"1", "true", "yes"}:
             response = _compact_stock_response(response)
         else:
@@ -21588,12 +21650,80 @@ input::placeholder{color:var(--fainter)}
 /* 🚦 돌파·이탈 분석(예측 탭 통합) — 색과 함께 글자·기호를 항상 같이 쓴다 */
 .fx{font-size:12px;line-height:1.7;word-break:keep-all;overflow-wrap:anywhere;color:var(--text-3)}
 .fx:empty{display:none}
-#fx-verdict-section{margin-bottom:12px}
+/* 🔮 예측 탭 — 단일 매매 계획 */
+.tp{min-width:0}
+.tp-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tp-verdict{font-size:20px;font-weight:800;line-height:1.3;word-break:keep-all}
+.tp-buy{color:var(--green)}.tp-sell{color:var(--red)}.tp-wait{color:var(--amber)}.tp-none{color:var(--muted)}.tp-plain{color:var(--text)}
+.tp-badge{display:inline-flex;align-items:center;padding:2px 10px;border-radius:999px;border:1px solid currentColor;font-size:11px;font-weight:700;white-space:nowrap}
+.tp-text{font-size:14px;line-height:1.6;color:var(--text-2);margin:8px 0 2px;word-break:keep-all}
+.tp-muted{font-size:11px;color:var(--muted);line-height:1.6;margin-top:6px;word-break:keep-all;overflow-wrap:anywhere}
+.tp-sub{display:block;font-size:11px;font-weight:700;color:var(--muted);margin:12px 0 4px}
+.tp-overview{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.tp-ladder{list-style:none;margin:0;padding:0;display:grid;gap:4px;align-content:start}
+.tp-rung{display:grid;grid-template-columns:minmax(0,1fr) auto 52px;gap:8px;align-items:baseline;padding:6px 10px;border-radius:8px;background:var(--bg);border-left:3px solid var(--line);font-size:12px}
+.tp-rung span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-rung b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tp-rung i{font-style:normal;font-size:11px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.tp-rung-target{border-left-color:var(--green)}.tp-rung-trigger,.tp-rung-main{border-left-color:var(--link)}
+.tp-rung-entry{border-left-color:var(--amber)}.tp-rung-stop{border-left-color:var(--red)}
+.tp-rung-now{border-left-color:var(--text);background:var(--surface-3)}
+.tp-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-content:start}
+.tp-chip{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+.tp-chip span{display:block;font-size:10.5px;color:var(--muted)}
+.tp-chip b{display:block;font-size:13px}
+.tp-chip small{display:block;font-size:10.5px;color:var(--muted);overflow-wrap:anywhere}
+.tp-fold{margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+.tp-fold>summary{cursor:pointer;font-size:12px;color:var(--link);padding:4px 0}
+.tp-list{margin:4px 0 0;padding-left:16px;font-size:12px;color:var(--text-2);line-height:1.6;word-break:keep-all}
+.tp-list .tp-active{color:var(--red);font-weight:700}
+.tp-checks{list-style:none;margin:4px 0 0;padding:0;font-size:12px;line-height:1.5}
+.tp-checks li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:4px;padding:2px 0;color:var(--text-2)}
+.tp-checks li>span:first-child{font-weight:800}
+.tp-check-ok>span:first-child{color:var(--green)}.tp-check-no>span:first-child{color:var(--red)}.tp-check-na>span:first-child{color:var(--muted)}
+.tp-scen-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.tp-scen{border:1px solid var(--line);border-top:3px solid var(--amber);border-radius:10px;padding:10px 12px;background:var(--bg);min-width:0}
+.tp-scen-up{border-top-color:var(--green)}.tp-scen-down{border-top-color:var(--red)}
+.tp-scen header{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:14px}
+.tp-scen-up header b{color:var(--green)}.tp-scen-down header b{color:var(--red)}.tp-scen-neutral header b{color:var(--amber)}
+.tp-prob{font-size:11px;color:var(--muted)}
+.tp-scen-range{font-size:15px;font-weight:800;margin:6px 0;font-variant-numeric:tabular-nums}
+.tp-scen-range small{display:block;font-size:11px;color:var(--muted);font-weight:500}
+.tp-row{display:grid;grid-template-columns:60px minmax(0,1fr);gap:6px;font-size:12px;line-height:1.5;margin-top:4px;color:var(--text-2);word-break:keep-all}
+.tp-row>span:first-child{color:var(--muted)}
+.tp-invalid>span:last-child{color:var(--red)}
+.tp-entries{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.tp-entry{min-width:0}
+.tp-entry-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.tp-entry-head .buy-label{margin:0;font-size:12px}
+.tp-big{font-size:19px;font-weight:800;margin:8px 0 2px;font-variant-numeric:tabular-nums}
+.tp-kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:10px 0 0}
+.tp-kv div{background:var(--bg);border-radius:8px;padding:6px 8px;min-width:0}
+.tp-kv dt{font-size:10.5px;color:var(--muted)}
+.tp-kv dd{margin:0;font-size:12.5px;font-weight:700;overflow-wrap:anywhere}
+.tp-hold{margin-top:8px;padding:8px 10px;border-left:3px solid var(--red);background:color-mix(in srgb,var(--red) 8%,transparent);border-radius:0 8px 8px 0;font-size:12px}
+.tp-path-name{font-size:12px;font-weight:700;margin-top:10px;color:var(--link)}
+.tp-table-wrap{overflow-x:auto}
+.tp-table{width:100%;border-collapse:collapse;font-size:11.5px;margin-top:8px;font-variant-numeric:tabular-nums}
+.tp-table th{text-align:right;color:var(--muted);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tp-table th:first-child,.tp-table td:first-child{text-align:left}
+.tp-table td{text-align:right;padding:5px 6px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+.tp-table small{display:block;font-size:10.5px;color:var(--muted);font-weight:400}
+.tp-targets td:first-child{min-width:110px}
+.tp-stop{border:1px solid var(--red);border-radius:10px;padding:10px 12px;background:var(--bg)}
+.tp-stop b{font-size:19px;margin-left:8px}
+.tp-stop .tp-sub{display:inline}
+.tp-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tp-calc-inputs{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+.tp-calc-inputs label{display:grid;gap:3px;font-size:11px;color:var(--muted)}
+.tp-calc-inputs input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px 10px;font-size:14px;width:180px;max-width:100%}
+.tp-calc output{display:block;font-size:12.5px;color:var(--text-2);line-height:1.6}
+.tp-evidence>summary{cursor:pointer;margin:0}
+.tp-evidence[open]>summary{margin-bottom:12px}
+@media(max-width:900px){.tp-scen-grid,.tp-entries{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.tp-overview,.tp-two{grid-template-columns:minmax(0,1fr)}.tp-verdict{font-size:18px}.tp-table{font-size:11px}.tp-table th,.tp-table td{padding:4px 3px}}
 .fx-block{margin-top:12px}
-.fx-reference{border-style:dashed}
-.ts-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
-@media(max-width:760px){.ts-grid3{grid-template-columns:minmax(0,1fr)}}
-.ts-box h4 .ts-badge{font-size:12px;padding:2px 9px;margin-left:6px}
+
 .ts-target{color:var(--link)}.ts-now{color:var(--text);font-weight:700}
 .iv-bar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-bottom:10px}
 .iv-seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
@@ -21640,8 +21770,7 @@ input::placeholder{color:var(--fainter)}
 .zone-role i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
 .ts-toggle{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer}
 .ts-toggle input{width:auto;margin:0}
-.ts-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
-.ts-badge{display:inline-flex;gap:6px;align-items:center;padding:5px 12px;border-radius:999px;font-weight:700;font-size:15px;border:1px solid currentColor}
+
 .ts-buy{color:var(--green)}.ts-sell{color:var(--red)}.ts-wait{color:var(--amber)}.ts-none{color:var(--muted)}
 .ts-note{font-size:11px;color:var(--muted);margin-top:6px}
 .ts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
@@ -21650,7 +21779,7 @@ input::placeholder{color:var(--fainter)}
 .ts-box h4{margin:0 0 6px;font-size:13px;color:var(--text)}
 .ts-rows{display:grid;grid-template-columns:minmax(78px,max-content) minmax(0,1fr);gap:2px 10px;margin:0}
 .ts-rows dt{color:var(--muted)}.ts-rows dd{margin:0;color:var(--text-3)}
-.ts-list{margin:2px 0 0;padding-left:18px}
+
 .ts-table-wrap{overflow-x:auto}
 .ts-table{width:100%;border-collapse:collapse;font-size:11px}
 .ts-table th,.ts-table td{padding:4px 6px;border-bottom:1px solid var(--line-soft);text-align:left;vertical-align:top}
@@ -21680,24 +21809,9 @@ input::placeholder{color:var(--fainter)}
 #main{min-width:0}
 .metric-price-row{flex-wrap:wrap;gap:8px 16px}
 
-/* 리스크 카드 */
-.risk-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.risk-card{box-sizing:border-box;min-width:0;border-radius:12px;padding:16px;border:1px solid transparent}
-.risk-card.conservative{background:var(--tint-green-2);border-color:var(--line-green)}
-.risk-card.balanced{background:var(--tint-amber-4);border-color:var(--line-orange)}
-.risk-card.aggressive{background:var(--tint-red);border-color:var(--line-red)}
-.risk-icon{font-size:22px;margin-bottom:6px}
-.risk-name{font-size:14px;font-weight:600;margin-bottom:4px}
-.risk-desc{font-size:11px;color:var(--muted);margin-bottom:12px}
-.risk-row{display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px}
-.risk-lbl{color:var(--muted)}
-.risk-tgt{color:var(--red);font-weight:700;white-space:nowrap}
 .risk-stp{color:var(--blue);font-weight:700}
 .risk-ratio{text-align:right;font-size:11px;color:var(--fainter);margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
-.risk-tp-level{display:grid;grid-template-columns:30px minmax(106px,1.35fr) minmax(46px,.65fr) minmax(84px,.95fr) minmax(64px,.8fr);gap:5px;align-items:center}
-.risk-tp-head{background:transparent;border-bottom:1px solid var(--line);padding:3px 7px 5px;margin-bottom:4px;color:var(--faint)}
-.risk-tp-head span{font-size:10.5px;font-weight:600;line-height:1.25;white-space:nowrap}
-.risk-tp-head span:last-child{text-align:right}
+
 /* 뉴스 */
 .news-tab-stack{display:flex;flex-direction:column;gap:12px}
 .news-filter{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
@@ -21747,7 +21861,6 @@ input::placeholder{color:var(--fainter)}
 .ovs-sell{color:var(--red);font-weight:700}
 .ovs-watch{color:var(--amber);font-weight:700}
 
-/* 피봇 포인트 테이블 */
 /* 기업 정보 탭 */
 .co-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:12px}
 .co-stat{background:var(--bg);border:1px solid var(--line-soft);border-radius:10px;padding:10px;text-align:center}
@@ -21772,15 +21885,11 @@ input::placeholder{color:var(--fainter)}
 .pivot-label-col{color:var(--muted);text-align:left!important;font-weight:500;white-space:nowrap}
 
 /* 매수 적정가 카드 */
-.buy-price-grid{display:flex;flex-direction:column;gap:16px;margin-bottom:16px}
-.forecast-guide{font-size:11px;color:var(--muted);line-height:1.55;margin:0 0 12px;padding:9px 11px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
-.forecast-guide:empty{display:none}
-.forecast-guide b{color:var(--text-2)}
+
 .buy-card{border-radius:12px;padding:12px 14px;border:1px solid transparent}
 .buy-card.aggressive{background:var(--tint-amber-4);border-color:var(--line-orange)}
 .buy-card.recommended{background:var(--tint-green);border-color:var(--line-green)}
-.buy-card.conservative{background:var(--tint-blue-2);border-color:var(--line-blue)}
-.buy-bands-row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:8px}
+
 /* 🎯 단기 최적 매수 구간 · 대체 진입 전략 */
 .buy-card.se-card{background:var(--tint-blue-2);border-color:var(--line-blue);min-width:0}
 .se-status{font-size:11px;font-weight:900;border:1px solid;border-radius:999px;padding:2px 10px;white-space:nowrap}
@@ -21793,96 +21902,16 @@ input::placeholder{color:var(--fainter)}
 .se-none{font-size:12px;color:var(--text-2);line-height:1.6;margin:8px 0;word-break:keep-all}
 @media(max-width:900px){.se-price{grid-template-columns:repeat(2,minmax(0,1fr))}.se-price>div:first-child{grid-column:1/-1}.se-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.se-grid{grid-template-columns:1fr}}
-@media(max-width:900px){.buy-bands-row{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:600px){.buy-bands-row{grid-template-columns:1fr}}
-.buy-band-card{background:var(--bg);border-radius:8px;padding:10px 12px;box-sizing:border-box;min-width:0;overflow:hidden}
-.buy-band-head{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px}
-.buy-band-title{font-size:12px;font-weight:700;display:flex;align-items:center;min-width:0}
-.buy-band-badges{display:flex;gap:5px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
-.buy-stage-table{display:flex;flex-direction:column;gap:4px;margin-bottom:8px;overflow-x:auto;-webkit-overflow-scrolling:touch}
-.buy-stage-row{display:grid;grid-template-columns:36px minmax(132px,1.55fr) 50px minmax(86px,1fr) 44px;gap:3px;align-items:center;min-width:0;padding:5px 4px;background:var(--surface-deep-2);border:1px solid var(--line-slate);border-radius:5px}
-.buy-stage-row>span{min-width:0;overflow-wrap:anywhere}
-.buy-stage-header{background:transparent;border:0;border-bottom:1px solid var(--line-soft);border-radius:0;padding:0 6px 4px;color:var(--faint);font-size:10.5px;line-height:1.2;text-align:right}
-.buy-stage-header span:first-child{text-align:left}
-.buy-stage-name{font-size:10.5px;font-weight:800;white-space:nowrap}
-.buy-stage-price{font-size:11px;font-weight:900;color:var(--text);white-space:nowrap;text-align:right;line-height:1.25;overflow-wrap:anywhere}
-.buy-stage-drop{font-size:10.5px;font-weight:700;color:var(--red);white-space:nowrap;text-align:right}
-.buy-stage-prob{font-size:10.5px;font-weight:700;white-space:nowrap;text-align:right}
-.buy-stage-days{font-size:10.5px;color:var(--muted);white-space:nowrap;text-align:right}
-.buy-stage-unavailable{color:var(--faint);font-weight:500}
+
 .buy-band-meta{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:5px}
-.buy-band-detail{font-size:11px;color:var(--muted);line-height:1.45;margin-top:2px;word-break:keep-all;overflow-wrap:anywhere}
-.buy-band-detail.positive{color:var(--green)}.buy-band-detail.warning{color:var(--amber)}.buy-band-detail.negative{color:var(--orange)}
-@media(max-width:480px){
-  .buy-band-card{padding:9px 8px;overflow:hidden}
-  .buy-stage-table{overflow-x:auto;padding-bottom:2px}
-  .buy-stage-row{grid-template-columns:30px minmax(0,1.55fr) minmax(0,0.72fr) minmax(0,1.02fr) minmax(0,0.82fr);gap:4px;padding:5px 4px}
-  .buy-stage-header{padding:0 4px 4px;font-size:10.5px}
-  .buy-stage-header span{white-space:normal;overflow-wrap:anywhere;word-break:keep-all;line-height:1.3}
-  .buy-stage-name,.buy-stage-drop,.buy-stage-prob,.buy-stage-days{font-size:10.5px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all}
-  .buy-stage-price{font-size:10.5px;white-space:normal;overflow-wrap:anywhere;word-break:break-all;text-align:right;line-height:1.35}
-}
+
 .buy-label{font-size:11px;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.05em}
 .buy-price-val{font-size:18px;font-weight:800;margin-bottom:4px;word-break:break-all}
 .buy-basis-box{font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
 
-/* 박스 실행 플랜 — 영상 규칙: 중간선 자석·압력·속도·50:50 청산 */
-.box-tactics{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 12px}
-.box-tactics-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.box-tactics-title{font-size:13px;font-weight:800;color:var(--text);display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
-.box-tactics-badge{font-size:11px;font-weight:800;border-radius:999px;padding:2px 8px;white-space:normal;word-break:keep-all;line-height:1.4}
-.box-tactics-summary{font-size:11px;color:var(--muted);line-height:1.5;margin-top:5px;width:100%}
-.box-tactics-chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:6px;margin-top:9px}
-.box-tactics-chip{background:var(--surface);border:1px solid var(--line-soft);border-radius:7px;padding:6px 8px;min-width:0}
-.box-tactics-chip .bt-k{font-size:10.5px;color:var(--muted);display:block;margin-bottom:2px}
-.box-tactics-chip .bt-v{font-size:11px;font-weight:800;overflow-wrap:anywhere;word-break:keep-all;line-height:1.35}
-.box-tactics-plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin-top:9px}
-.box-tactics-row{background:var(--surface);border:1px solid var(--line-soft);border-radius:7px;padding:7px 9px;min-width:0}
-.box-tactics-row .bt-k{font-size:10.5px;color:var(--muted);display:block;margin-bottom:2px}
-.box-tactics-row .bt-v{font-size:11px;font-weight:700;color:var(--text);line-height:1.4;overflow-wrap:anywhere}
-.box-tactics-list{font-size:11px;color:var(--muted);line-height:1.5;margin:8px 0 0;padding-left:15px}
-.box-tactics-list li{margin-bottom:2px}
-.box-tactics-foot{font-size:10.5px;color:var(--faint);line-height:1.5;margin-top:8px;padding-top:7px;border-top:1px solid var(--line-soft)}
-.box-midline-note{font-size:11px;color:var(--link);background:color-mix(in srgb, var(--link) 7%, transparent);border:1px solid color-mix(in srgb, var(--link) 27%, transparent);border-radius:5px;padding:5px 7px;margin:0 0 8px;line-height:1.45}
-/* 🧭 박스 실행 플랜 — 결론 우선 레이아웃(box_range.execution_plan) */
-.bxp-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.bxp-verdict{font-size:13px;font-weight:900;border:1px solid;border-radius:999px;padding:3px 11px;white-space:nowrap}
-.bxp-chip{font-size:11px;color:var(--text-2);background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:nowrap}
-.bxp-headline{font-size:14px;font-weight:800;color:var(--text);margin:9px 0 4px;padding-left:8px;line-height:1.45;word-break:keep-all}
-.bxp-table{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;margin-top:10px}
-.bxp-col{min-width:0}
-.bxp-row{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;padding:6px 0;border-bottom:1px solid var(--line-soft);align-items:baseline}
-.bxp-k{font-size:11px;color:var(--muted);line-height:1.4}
-.bxp-v{font-size:12px;color:var(--text);font-weight:700;overflow-wrap:anywhere;line-height:1.4}
-.bxp-sub{display:block;font-size:10.5px;color:var(--muted);font-weight:400;margin-top:2px;line-height:1.45;word-break:keep-all}
-.bxp-na{color:var(--muted);font-weight:600}
-.bxp-cond{font-size:10.5px;font-weight:800;color:var(--amber);border:1px solid color-mix(in srgb, var(--amber) 40%, transparent);border-radius:4px;padding:0 5px;margin-left:6px;vertical-align:middle;white-space:nowrap}
-.bxp-checks{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
-.bxp-check{font-size:11px;font-weight:700;border-radius:6px;padding:4px 8px;border:1px solid var(--line);background:var(--surface);color:var(--text-2)}
-.bxp-check.ok{border-color:color-mix(in srgb, var(--green) 40%, transparent);color:var(--green)}
-.bxp-check.no{border-color:color-mix(in srgb, var(--orange-2) 40%, transparent);color:var(--orange-2)}
-.bxp-check small{color:var(--muted);font-weight:400;margin-left:5px}
-.bxp-qa-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
-.bxp-qa{background:var(--surface);border:1px solid var(--line-soft);border-radius:8px;padding:9px 10px;min-width:0}
-.bxp-q{font-size:11px;font-weight:800;color:var(--text);margin-bottom:4px}
-.bxp-a{font-size:11px;color:var(--text-2);line-height:1.6;word-break:keep-all;overflow-wrap:anywhere}
-.bxp-warn{font-size:11px;color:var(--amber);margin-top:8px;line-height:1.55}
-@media(max-width:900px){.bxp-table{grid-template-columns:1fr}.bxp-qa-grid{grid-template-columns:1fr}}
-@media(max-width:480px){.bxp-row{grid-template-columns:88px minmax(0,1fr)}.bxp-headline{font-size:13px}}
-@media(max-width:480px){
-  .box-tactics{padding:10px 10px}
-  .box-tactics-chips{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .box-tactics-plan{grid-template-columns:1fr}
-}
-
-.forecast-prob-bar{height:6px;background:var(--surface-3);border-radius:999px;overflow:hidden;margin-top:8px}
-.forecast-prob-fill{height:100%;border-radius:999px;transition:width .4s ease}
-
 /* 예측 탭 — 핵심 판단·현재 상태·조건부 시나리오 */
 .forecast-scenario-group{background:var(--surface);border-color:var(--line);margin-top:0}
-.forecast-scenario-title{font-size:13px;margin-bottom:9px;color:var(--text-2)}
-.prediction-scenario-action{font-size:11px;line-height:1.55;color:var(--text);background:var(--bg);border-radius:7px;padding:7px 8px;margin-top:8px}
-.prediction-stack{display:flex;flex-direction:column;gap:14px}
+
 #prediction-timing-section,#prediction-ai-context-section{margin-top:12px}
 #prediction-timing-section:empty{display:none}
 .dynamic-rsi-timing{background:linear-gradient(135deg,var(--tint-blue-5),var(--surface));border:1px solid color-mix(in srgb, var(--blue) 33%, transparent);border-radius:12px;padding:14px;min-width:0}
@@ -21907,28 +21936,15 @@ input::placeholder{color:var(--fainter)}
 .dynamic-rsi-execution>div{background:var(--bg);border-radius:7px;padding:7px 8px;min-width:0}
 .dynamic-rsi-execution-label{font-size:10.5px;color:var(--muted);margin-bottom:2px}.dynamic-rsi-execution-value{font-size:11px;font-weight:800;color:var(--text);overflow-wrap:anywhere}
 .dynamic-rsi-footnote{font-size:10.5px;color:var(--faint);line-height:1.5;margin-top:8px}
-.prediction-status-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+
 .prediction-status-card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:11px;min-width:0}
 .prediction-status-label{font-size:11px;color:var(--muted);margin-bottom:4px;display:flex;gap:4px;align-items:center}
-.prediction-help{cursor:help;color:var(--fainter);font-weight:700}
+
 .prediction-status-value{font-size:13px;font-weight:800;line-height:1.35;margin-bottom:5px}
 .prediction-status-detail{font-size:11px;color:var(--muted);line-height:1.5;word-break:keep-all;overflow-wrap:anywhere}
-.prediction-scenario-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.prediction-scenario{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--surface);min-width:0}
-.prediction-scenario.positive{border-color:color-mix(in srgb, var(--green) 33%, transparent);background:color-mix(in srgb, var(--tint-green) 40%, transparent)}
-.prediction-scenario.neutral{border-color:color-mix(in srgb, var(--amber) 33%, transparent);background:color-mix(in srgb, var(--tint-amber) 40%, transparent)}
-.prediction-scenario.negative{border-color:color-mix(in srgb, var(--red) 33%, transparent);background:color-mix(in srgb, var(--tint-red-2) 40%, transparent)}
-.prediction-scenario-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
-.prediction-scenario-title{font-size:14px;font-weight:900}
-.prediction-prob{font-size:11px;font-weight:800;border-radius:999px;padding:2px 7px;background:var(--bg);border:1px solid var(--line);white-space:nowrap}
-.prediction-price-range{font-size:17px;font-weight:900;color:var(--text);line-height:1.35;margin-bottom:7px;white-space:nowrap}
-.prediction-condition-list{border-top:1px solid var(--line);margin-top:9px;padding-top:8px}
-.prediction-condition{display:flex;align-items:flex-start;gap:5px;font-size:11px;color:var(--muted);line-height:1.5;margin-bottom:3px}
-.prediction-checks{display:flex;flex-direction:column;gap:4px;margin-top:8px}
-.prediction-check{display:flex;justify-content:space-between;gap:8px;background:var(--bg);border-radius:6px;padding:5px 7px;font-size:11px}
-.prediction-check-label{color:var(--muted);white-space:nowrap}.prediction-check-value{color:var(--text-2);text-align:right;font-weight:700}
+
 .prediction-context-card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:13px;min-width:0}
-.prediction-context-title{font-size:12px;font-weight:800;color:var(--text-2);margin-bottom:9px}
+
 .prediction-pattern-alert{font-size:11px;line-height:1.55;border-left:3px solid var(--amber);background:color-mix(in srgb, var(--tint-amber) 33%, transparent);border-radius:0 7px 7px 0;padding:8px 10px;margin-bottom:8px}
 .prediction-mini-list{font-size:11px;color:var(--muted);line-height:1.55}
 
@@ -21965,7 +21981,7 @@ input::placeholder{color:var(--fainter)}
   .ai-bottom-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   /* 1100px 이하: 7열 → 4열 */
   .sector-cards{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .prediction-status-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+
 }
 
 /* ── 태블릿 (≤ 900px) ── */
@@ -21973,13 +21989,12 @@ input::placeholder{color:var(--fainter)}
   .metrics-grid{grid-template-columns:repeat(2,1fr)}
   /* 900px: 2열 그리드 — 토스 카드 전체 너비 (텍스트 공간 확보) */
   .metric-toss-card{grid-column:span 2}
-  .risk-grid{grid-template-columns:1fr}
+
   .fund-grid{grid-template-columns:repeat(2,1fr)}
   .ai-top-grid,.ai-bottom-grid{grid-template-columns:1fr}
   .flow-detail-grid{grid-template-columns:1fr}
-  .prediction-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .prediction-scenario-grid{grid-template-columns:1fr}
-  .dynamic-rsi-condition-grid,.dynamic-rsi-execution{grid-template-columns:1fr}
+
+.dynamic-rsi-condition-grid,.dynamic-rsi-execution{grid-template-columns:1fr}
   /* 900px 이하: 3열 */
   .sector-cards{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
@@ -22013,7 +22028,7 @@ input::placeholder{color:var(--fainter)}
   .metric-atr-card{grid-column:span 1}
   .metric-toss-card{grid-column:span 4}
   .metric-price-row{gap:14px}
-  .risk-grid{grid-template-columns:1fr}
+
   .fund-grid{grid-template-columns:repeat(2,1fr)}
   .ai-top-grid,.ai-bottom-grid{grid-template-columns:1fr}
   .flow-detail-grid{grid-template-columns:1fr}
@@ -22059,13 +22074,8 @@ input::placeholder{color:var(--fainter)}
   .step-result{font-size:12px}
   .pattern-item{font-size:12px;padding:12px}
   .flow-range-meta{flex-direction:column;align-items:flex-start}
-  .prediction-status-grid{grid-template-columns:1fr}
-  .prediction-price-range{font-size:15px;white-space:normal}
-  .risk-card{padding:12px}
-  .risk-tp-level{grid-template-columns:30px minmax(80px,1fr) auto!important;row-gap:2px}
-  .risk-tp-level span:nth-child(4){grid-column:2}
-  .risk-tp-level span:nth-child(5){grid-column:3}
-  .buy-card{padding:12px}
+
+.buy-card{padding:12px}
   .fund-grid{grid-template-columns:1fr 1fr}
   #result-tabs{gap:5px}
   #result-tabs .tab-btn{font-size:11px;padding:7px 9px}
@@ -22784,7 +22794,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 .nav-subbtn{min-height:36px;border-left-color:var(--line)}
 
 /* 카드·탭·표의 공통 마감 */
-.card,.metric-card,.core-index-card,.sector-card,.prediction-scenario{border-radius:14px}
+.card,.metric-card,.core-index-card,.sector-card{border-radius:14px}
 :root[data-theme="light"] .card,:root[data-theme="light"] .metric-card,:root[data-theme="light"] .core-index-card,
 :root[data-theme="light"] .sector-card{box-shadow:0 1px 2px rgba(20,26,46,.06),0 4px 14px rgba(20,26,46,.04)}
 .tabs{position:sticky;top:64px;z-index:110;background:var(--bg);padding:6px 0;gap:4px;border-bottom-color:var(--line);overflow-x:auto;scrollbar-width:none}
@@ -22794,10 +22804,6 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 .section-nav button{border:1px solid var(--line);background:var(--surface);color:var(--text-3);border-radius:999px;padding:0 12px;min-height:30px;font-size:12px;cursor:pointer}
 .section-nav button:hover{border-color:var(--primary);color:var(--text)}
 .card[data-anchor]{scroll-margin-top:118px}
-
-/* 예측 탭: 긴 가격 문구가 카드 밖으로 넘치지 않게 한다 */
-.prediction-price-range{white-space:normal;overflow-wrap:anywhere}
-.prediction-price-range span{display:block;margin-top:2px;font-weight:600;line-height:1.45}
 
 /* 스캔 표 — 검색·정렬·고정 머리글 */
 .table-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
@@ -22823,10 +22829,6 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 /* 등락률을 받지 못한 업종 카드는 빈 '—' 두 줄 없이 이름만 보여 준다(상태 문구는 위에 표시) */
 .sector-card.no-data .sector-card-pct,.sector-card.no-data .sector-card-mood{display:none}
 .sector-card.no-data .sector-card-head{margin-bottom:0}
-.buy-stage-row{grid-template-columns:28px minmax(118px,1.55fr) minmax(0,.85fr) minmax(0,.9fr) minmax(0,.6fr);gap:3px}
-.buy-stage-drop,.buy-stage-prob,.buy-stage-days{white-space:normal;overflow-wrap:anywhere;word-break:keep-all}
-@media(min-width:769px) and (max-width:1380px){.buy-bands-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:768px){.buy-stage-row{grid-template-columns:28px minmax(0,1.55fr) minmax(0,.8fr) minmax(0,.95fr) minmax(0,.7fr)}}
 
 /* 모바일 하단 탭바 */
 .tabbar{display:none}
@@ -23157,36 +23159,31 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 
       <!-- 예측 탭 -->
       <div id="tab-forecast" style="display:none">
-        <!-- 화면 순서: ① 결론 → ② 전망 → ③ 살 가격 → ④ 손절·목표 → ⑤ 지금 할 일 → ⑥ 판단 근거 -->
+        <!-- 화면 순서: ① 핵심 판단 → ② 시나리오·무효화 → ③ 1차·2차 진입 → ④ 손절·목표 → ⑤ 근거(접힘) -->
         <div class="card">
-          <div class="card-title">🔮 핵심 판단과 현재 상태</div>
-          <div id="fx-verdict-section" class="fx"></div>
-          <div id="prediction-overview-section"></div>
+          <div class="card-title">🔮 핵심 판단</div>
+          <div id="prediction-overview-section" class="tp"></div>
         </div>
         <div class="card forecast-scenario-group">
           <div class="card-title">🧭 조건부 시나리오와 무효화 조건</div>
-          <div id="prediction-scenarios-section"></div>
+          <div id="prediction-scenarios-section" class="tp"></div>
         </div>
-        <!-- 매수 전략 카드: 현재가 분석 → 가격 구간 → 분할 매수 흐름 통합 -->
         <div class="card forecast-entry-group">
-          <div class="card-title" id="forecast-entry-title">🎯 진입 전략</div>
-          <div class="forecast-guide" id="forecast-entry-guide"><b>진입 원칙:</b> 1차는 가볍게 반등을 확인하는 소액 구간, 2차는 버티는 힘이 재확인되면 비중을 늘리는 본격 구간입니다. 두 구간 모두 ‘하루 마감가가 가격을 지키고 + 거래량이 다시 늘 때’만 단계적으로 접근하세요.</div>
-          <div id="buy-price-section"></div>
+          <div class="card-title" id="forecast-entry-title">🎯 진입 전략 · 1차 탐색 → 2차 본 진입</div>
+          <div id="buy-price-section" class="tp"></div>
         </div>
-        <!-- 리스크 관리와 목표 청산 -->
         <div class="card">
           <div class="card-title" id="forecast-risk-title">🛡️ 리스크 관리와 목표 청산</div>
-          <div id="risk-event-banner"></div>
-          <div class="risk-grid" id="risk-grid"></div>
+          <div id="risk-grid" class="tp"></div>
         </div>
-        <div id="box-execution-section" hidden></div>
-        <!-- 판단 근거: 돌파·이탈 → 동적 RSI → AI·패턴 -->
-        <div class="card">
-          <div class="card-title">🧠 AI·패턴 보조 진단</div>
-          <div id="fx-entry-section" class="fx"></div>
+        <details class="card tp-evidence">
+          <summary class="card-title">📚 근거·보조 진단</summary>
+          <div id="prediction-levels-section" class="tp"></div>
           <div id="prediction-timing-section"></div>
+          <div id="fx-entry-section" class="fx"></div>
+          <div class="tp-sub">🧠 AI·패턴 보조 진단</div>
           <div id="prediction-ai-context-section"></div>
-        </div>
+        </details>
       </div>
       <!-- 뉴스 탭 -->
       <div id="tab-news" style="display:none">
@@ -23744,33 +23741,16 @@ function shareToTelegram() {
   const pctTxt = (typeof d.pct_change === 'number')
                    ? ` (${d.pct_change >= 0 ? '+' : ''}${d.pct_change.toFixed(2)}%)` : '';
 
-  // ── 매수 구간: ⚡ 1차 매수 구간(ATR 기반) = bp.aggressive_bands ──
-  //   KRX  → 밴드 A 고정
-  //   해외 → strategy_rec.priority_band("권장" 표시) 밴드를 동적 선택 (없으면 A)
-  let buyBand = null;
-  const aggBands = bp.aggressive_bands || [];
-  if (aggBands.length) {
-    const targetBand = isKrx ? 'A'
-                             : ((bp.strategy_rec && bp.strategy_rec.priority_band) || 'A');
-    let picked = aggBands.find(b => b && b.band === targetBand)
-              || aggBands.find(b => b && b.band === 'A')
-              || aggBands[0];
-    if (picked && picked.range && picked.range.length === 2) {
-      buyBand = nf(picked.range[0]) + ' ~ ' + nf(picked.range[1]) + unit;
-    }
-  }
-  const stopLoss = fmtP(pa.stop_loss);
-
-  // ── 목표가: 🛡️ 리스크 관리(ATR 기반) 시나리오의 최종 목표 구간 참조 ──
-  const risk = d.risk_scenarios || {};
-  const tpFromEnd = (scen, offset = 1) => {
-    const s = risk[scen];
-    const levels = s && Array.isArray(s.tp_levels) ? s.tp_levels : [];
-    const level = levels[Math.max(0, levels.length - offset)];
-    return level && typeof level.price === 'number' ? level.price : null;
-  };
-  const tp1 = fmtP(tpFromEnd('conservative'));  // 보수적 목표 상단
-  const tp2 = fmtP(tpFromEnd('balanced', 2));   // 중립적 목표 구간 진입
+  // ── 매매 전략 값: 🔮 예측 탭과 같은 단일 매매 계획(d.trade_plan) ──
+  const plan = d.trade_plan && d.trade_plan.available ? d.trade_plan : null;
+  const zoneText = (z) => Array.isArray(z) && z.length === 2 && z[0] > 0 ? nf(z[0]) + ' ~ ' + nf(z[1]) + unit : null;
+  const mainPath = plan ? ((plan.main || {}).paths || [])[0] : null;
+  const planTargets = plan ? (plan.exits || {}).targets || [] : [];
+  const buyBand  = plan ? zoneText(plan.probe.zone) : null;
+  const mainBand = mainPath ? zoneText(mainPath.zone) : null;
+  const stopLoss = plan ? fmtP(plan.exits.stop.price) : null;
+  const tp1 = fmtP((planTargets[0] || {}).price);
+  const tp2 = fmtP((planTargets[1] || {}).price);
 
   // ── 현재 시간 — 텔레그램 전송 버튼을 누른 시점 (24시간제 HH:MM) ──
   const _sentAt  = new Date();
@@ -23800,9 +23780,10 @@ function shareToTelegram() {
   const bulls = [];
   const warns = [];
   ((bp.strategy_rec && bp.strategy_rec.rationale) || [])
-    .filter(r => r && r !== '밴드 B 진입 후 저항선 도달 시 차익 실현 전략')
+    .filter(r => r && !/밴드|참고 구간|참고 가격|보완 조건/.test(String(r)))   // 가격 구간 안내·방법 설명은 매매 계획과 어긋난다
     .map(r => _norm(String(r).replace(/^⚠️\s*/, '')))
     .forEach(r => pushUniq(NEG_RE.test(r) ? warns : bulls, r));
+  if (plan && ['high', 'very_high'].includes(plan.risk.key)) plan.risk.reasons.forEach(r => pushUniq(warns, r));
   (tpd.failure_factors || [])
     .filter(f => f && f.indexOf('없음') === -1)
     .forEach(f => pushUniq(warns, f));
@@ -23918,7 +23899,9 @@ function shareToTelegram() {
     L.push('');
   }
   L.push('🎯 매매 전략');
-  L.push('✓ 매수 구간: ' + (buyBand || '현재 산출 불가'));
+  if (plan) L.push('✓ 판단: ' + plan.verdict.label);
+  L.push('✓ 1차 탐색 구간: ' + (buyBand || '현재 산출 불가'));
+  L.push('✓ 2차 본 진입: ' + (mainBand ? mainBand + ' (' + mainPath.label + ')' : '현재 산출 불가'));
   L.push('✓ 손절가: '   + (stopLoss || '현재 산출 불가'));
   L.push('✓ 1차 목표가: ' + (tp1 || NA));
   L.push('✓ 2차 목표가: ' + (tp2 || NA));
@@ -26197,35 +26180,15 @@ function _predictionTone(tone) {
 
 function renderPredictionSections(d, isKrx) {
   const p = d.prediction_outlook || null;
-  const overviewEl = document.getElementById('prediction-overview-section');
-  const scenariosEl = document.getElementById('prediction-scenarios-section');
   const aiContextEl = document.getElementById('prediction-ai-context-section');
   const timingEl = document.getElementById('prediction-timing-section');
-  if (!overviewEl || !scenariosEl || !aiContextEl || !timingEl) return;
+  if (!aiContextEl || !timingEl) return;
   if (!p || !p.decision) {
-    const fallback = '<p style="color:var(--muted);font-size:12px">현재 앱에서 확보한 데이터가 부족해 상세 조건부 시나리오를 만들 수 없습니다.</p>';
-    overviewEl.innerHTML = fallback; scenariosEl.innerHTML = fallback;
-    aiContextEl.innerHTML = fallback; timingEl.innerHTML = '';
+    aiContextEl.innerHTML = '<p style="color:var(--muted);font-size:12px">보조 진단에 필요한 데이터가 부족합니다.</p>';
+    timingEl.innerHTML = '';
     return;
   }
-
-  // ── ① 현재 최종 판단 (가장 먼저) ──
   const decision = p.decision || {};
-  const decisionColor = _predictionTone(decision.tone || 'neutral');
-  const decisionLabel = _escPrediction(decision.label || '관망');
-  const decisionDir = _escPrediction(decision.direction || '');
-  const decisionSummary = _escPrediction(decision.summary || '');
-  const decisionConf = _isFiniteNumber(decision.confidence) ? Number(decision.confidence).toFixed(1) + '%' : null;
-  const decisionConfNote = _escPrediction(decision.confidence_note || '');
-  const decisionHtml = `<div style="background:var(--bg);border:1px solid color-mix(in srgb, ${decisionColor} 33%, transparent);border-radius:10px;padding:14px;margin-bottom:12px">
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-      <span style="background:${decisionColor};color:var(--on-bright);font-size:11px;font-weight:900;padding:3px 8px;border-radius:999px">${decisionLabel}</span>
-      ${decisionDir ? `<span style="color:${decisionColor};font-size:12px;font-weight:700">${decisionDir}</span>` : ''}
-      ${decisionConf ? `<span style="margin-left:auto;font-size:11px;color:var(--muted)">참고 신뢰도 ${decisionConf}</span>` : ''}
-    </div>
-    <div style="font-size:13px;color:var(--text-2);line-height:1.6">${decisionSummary}</div>
-    ${decisionConfNote ? `<div style="font-size:11px;color:var(--faint);margin-top:6px">${decisionConfNote} · 방향 신뢰도와 목표가 신뢰도는 분리 산정</div>` : ''}
-  </div>`;
 
   // ── ② 현재 진행 단계: 3단계 상태 머신 (완료/대기/미충족 명확) ──
   const dynamicRsi = p.dynamic_rsi || d.dynamic_rsi || {};
@@ -26283,7 +26246,7 @@ function renderPredictionSections(d, isKrx) {
     const entryPlanHtml = allConditionsMet && entryReferenceText ? `
       <div class="dynamic-rsi-buy-plan ${entryPlanPassed ? 'passed' : ''}" data-entry-status="${_escPrediction(entryPlan.status || '')}">
         <div style="min-width:0">
-          <div class="dynamic-rsi-buy-plan-title">${entryPlanPassed ? '✓ 3단계 완료 · 신호 당시 매수 기준가' : '✓ 3단계 완료 · 1차 매수 기준가'}</div>
+          <div class="dynamic-rsi-buy-plan-title">${entryPlanPassed ? '✓ 3단계 완료 · 동적 RSI 신호 당시 참고가' : '✓ 3단계 완료 · 동적 RSI 신호 참고가'}</div>
           <div class="dynamic-rsi-buy-plan-detail">${_escPrediction(entryPlan.price_basis || '')}${entryMaxText ? ` · 추격 금지 상한 ${entryMaxText}` : ''}<br>${_escPrediction(entryPlan.instruction || '')}</div>
         </div>
         <div style="text-align:right;flex-shrink:0"><div class="dynamic-rsi-buy-plan-price">${entryReferenceText}</div><div style="font-size:10.5px;color:${entryPlanPassed ? 'var(--muted)' : 'var(--green)'}">${_escPrediction(entryPlan.execution_time || '')}</div></div>
@@ -26312,47 +26275,7 @@ function renderPredictionSections(d, isKrx) {
     </section>`;
   }
 
-  // 가격 앵커·시세 출처·데이터 품질·경고·파동 분석(wave_analysis)은 API 응답과 예측 계산에는 유지하되,
-  // 예측 탭에는 노출하지 않는다. 사용자가 보는 화면은 판단과 조건부 예측만 제공한다.
-  overviewEl.innerHTML = `<div class="prediction-stack">${decisionHtml}</div>`;
-  timingEl.innerHTML = stagesHtml;   // 지표 용어가 많아 결론 옆이 아니라 아래 판단 근거 영역에 둔다
-
-  // ── ③/④ 조건부 시나리오: 시간축 명확화 + 중복 제거 ──
-  const horizonNote = _escPrediction(p.scenario_note || '');
-  const scenarios = Array.isArray(p.scenarios) ? p.scenarios.filter(sc => sc && sc.label) : [];
-  const isObservation = decision.key === 'observation';
-  const scenariosHtml = scenarios.map(sc => {
-    const color = _predictionTone(sc.tone);
-    const range = sc.price_range || [];
-    const rangeText = range.length === 2 ? fmtRange(range[0], range[1], isKrx) : '가격 범위 확인 필요';
-    // 조건은 2개만, 시간축은 별도 라벨로 분리
-    const conditions = (sc.conditions || []).slice(0, 2).map(x => `<div class="prediction-condition"><span style="color:${color}">•</span><span>${_escPrediction(x)}</span></div>`).join('');
-    const priceChecks = (sc.checks || []).filter(x => /가격|지지|저항|상단|하단|주의|손실|손절|거래량/.test(String(x.label || ''))).slice(0, 2);
-    const checks = priceChecks.map(x => {
-      const value = x.value != null ? `${_escPrediction(x.note || '')} ${fmt(x.value, isKrx)}`.trim() : _escPrediction(x.text || x.note || '');
-      return `<div class="prediction-check"><span class="prediction-check-label">${_escPrediction(x.label)}</span><span class="prediction-check-value">${value}</span></div>`;
-    }).join('');
-    // 시간축: expected_days를 명확히 라벨링
-    const days = sc.expected_days || [];
-    const touchText = _isFiniteNumber(sc.touch_probability)
-      ? ` · 변동성상 터치 가능성 ${Number(sc.touch_probability).toFixed(0)}%` : '';
-    const daysText = days.length===2 ? `${isObservation ? '관찰용 ' : ''}${days[0] === days[1] ? days[0] : days[0] + '~' + days[1]}거래일 내${touchText}` : '';
-    const response = sc.key === 'upside'
-      ? '대응: 저항 종가 돌파 + 거래량 1.2배 확인 시 분할 접근, 그 전 추격 보류.'
-      : sc.key === 'downside'
-        ? '대응: 지지 종가 이탈 시 매수 무효화, 손절·현금 비중 우선.'
-        : '대응: 박스권 내에서는 지지 확인 후 소액, 저항 접근 시 관망.';
-    return `<div class="prediction-scenario ${_escPrediction(sc.tone || 'neutral')}">
-      <div class="prediction-scenario-head"><div class="prediction-scenario-title" style="color:${color}">${_escPrediction(sc.label)}</div><div class="prediction-prob" style="color:${color};border-color:color-mix(in srgb, ${color} 33%, transparent)">${isObservation ? '관찰용 상대 비중' : '상대 비중'} ${_isFiniteNumber(sc.probability) ? Number(sc.probability).toFixed(0) + '%' : '미산정'}</div></div>
-      <div class="prediction-price-range">${rangeText} ${daysText ? `<span style="font-size:11px;color:var(--muted)">· ${daysText}</span>` : ''}</div>
-      <div class="prediction-condition-list">${conditions}</div>
-      <div class="prediction-checks">${checks}</div>
-      <div class="prediction-scenario-action" style="border-left:3px solid ${color}">${response}</div>
-    </div>`;
-  }).join('');
-  scenariosEl.innerHTML = scenariosHtml
-    ? `<div class="prediction-scenario-grid">${scenariosHtml}</div>${horizonNote ? `<div style="font-size:11px;color:var(--faint);margin-top:8px">${horizonNote}</div>` : ''}`
-    : `<div class="prediction-mini-list" style="padding:10px;border:1px solid var(--line);border-radius:8px">조건부 시나리오를 만들 데이터가 부족합니다. 일봉과 거래량이 누적되면 상승·횡보·하락 조건을 표시합니다.</div>`;
+  timingEl.innerHTML = stagesHtml;
 
   // ── ⑥ 패턴/AI 보조 진단: 논리 순서 재구성 + 세력 표현 완화 ──
   const pattern = p.pattern_context || {};
@@ -26364,7 +26287,8 @@ function renderPredictionSections(d, isKrx) {
   const patternEvidence = (pattern.items || []).map(x => `<div style="margin-bottom:6px"><b style="color:${patternColor}">${_escPrediction(x.pattern || '패턴')}</b> <span style="font-size:11px;color:var(--muted)">· 유사 패턴</span><br><span style="font-size:11px;color:var(--muted)">${_escPrediction(x.desc || '')}</span><br><span style="font-size:11px;color:var(--text-2)">확인: ${_escPrediction(x.action || '지지 유지 여부 확인')}</span></div>`).join('');
   const wickHtml = pattern.wick_note ? `<div style="margin-bottom:6px;font-size:11px"><b style="color:${patternColor}">캔들 근거</b> · ${_escPrediction(pattern.wick_note)}</div>` : '';
   // SELL 등 최종 판단과 충돌하지 않도록 단기 신호로 명확화
-  const aiEvidenceFiltered = (p.ai_evidence || []).slice(0,4).map(x => {
+  // 옛 AI 요약의 매수·매도 '타이밍' 가격은 위 매매 계획과 다른 기준이라 화면에서 뺀다.
+  const aiEvidenceFiltered = (p.ai_evidence || []).filter(x => !/타이밍|핵심 요약/.test(String(x))).slice(0,4).map(x => {
     const txt = String(x);
     // SELL이 최종 매도가 아닌 단기 위험 신호임을 명시
     if (/\bSELL\b/i.test(txt) && decision.tone !== 'negative') {
@@ -26384,716 +26308,198 @@ function renderPredictionSections(d, isKrx) {
   </div>`;
 }
 
+// ── 🔮 예측 탭: 단일 매매 계획(d.trade_plan, market_briefing/trade_plan.py) ────────────────
+// 시나리오·1차·2차·손절·목표는 모두 서버가 같은 지지·저항에서 만든 값이다. 화면은 계산하지 않고 보여주기만 한다.
+function _tpTools(isKrx) {
+  const E = _escPrediction;
+  const num = x => _isFiniteNumber(x) ? Number(x) : null;
+  const price = x => num(x) == null ? '—' : fmt(num(x), isKrx);
+  const range = r => Array.isArray(r) && r.length === 2 ? fmtRange(r[0], r[1], isKrx) : '—';
+  const pct = (x, digits = 1) => num(x) == null ? '—' : `${num(x) > 0 ? '+' : ''}${num(x).toFixed(digits)}%`;
+  const days = d => !Array.isArray(d) ? '—' : d[0] === d[1] ? (d[0] === 0 ? '현재' : `${E(d[0])}일`) : `${E(d[0])}~${E(d[1])}일`;
+  const TONES = {ready: 'buy', blocked: 'sell', invalid: 'sell', missed: 'wait', poor_rr: 'wait', overheated: 'wait', checking: 'wait'};
+  const badge = (text, tone) => `<span class="tp-badge tp-${E(tone || 'none')}">${E(text)}</span>`;
+  const state = (status, text) => badge(text, TONES[status]);
+  const checks = items => `<ul class="tp-checks">${(items || []).map(c => {
+    const kind = c.met === true ? ['ok', '✓', '충족'] : c.met === false ? ['no', '✗', '미충족'] : ['na', '?', '확인 불가'];
+    return `<li class="tp-check-${kind[0]}"><span aria-label="${kind[2]}">${kind[1]}</span><span><b>${E(c.label)}</b> ${E(c.detail || '')}</span></li>`;
+  }).join('')}</ul>`;
+  const rr = r => !r || num(r.first) == null ? '산출 불가'
+    : `1차 목표 ${num(r.first).toFixed(2)}` + (num(r.second) != null ? ` · 2차 ${num(r.second).toFixed(2)}` : '');
+  const kv = rows => `<dl class="tp-kv">${rows.filter(Boolean).map(([k, v, cls]) => `<div><dt>${k}</dt><dd${cls ? ` class="${cls}"` : ''}>${v}</dd></div>`).join('')}</dl>`;
+  const list = items => `<ul class="tp-list">${(items || []).map(x => `<li>${E(x)}</li>`).join('')}</ul>`;
+  const steps = rows => !rows || !rows.length ? '' : `<table class="tp-table"><thead><tr><th>분할 가격</th><th>비중</th><th>10일 내 도달</th><th>예상</th></tr></thead><tbody>${rows.map(s =>
+    `<tr><td>${price(s.price)}</td><td>${num(s.weight_pct) == null ? '—' : num(s.weight_pct) + '%'}</td><td>${num(s.reach_pct) == null ? '—' : num(s.reach_pct).toFixed(0) + '%'}</td><td>${days(s.days)}</td></tr>`).join('')}</tbody></table>`;
+  const fold = (title, body, cls) => body ? `<details class="tp-fold${cls ? ' ' + cls : ''}"><summary>${title}</summary><div>${body}</div></details>` : '';
+  return {E, num, price, range, pct, days, badge, state, checks, rr, kv, list, steps, fold};
+}
+
+function _tpSummaryHtml(plan, t) {
+  const {E} = t;
+  const v = plan.verdict || {}, risk = plan.risk || {}, asOf = plan.as_of || {};
+  const riskTone = {low: 'buy', medium: 'wait', high: 'sell', very_high: 'sell'}[risk.key];
+  const now = Number(asOf.price);
+  const up = (plan.scenarios || []).find(s => s.key === 'up') || {trigger: {}};
+  const main = ((plan.main || {}).paths || [])[0];
+  const rows = [
+    ...((plan.exits || {}).targets || []).map(x => [x.label, x.price, x.price, 'target']),
+    main ? [`2차 진입(${main.label})`, main.zone[0], main.zone[1], 'main'] : null,
+    ['상승 확인가', up.trigger.price, up.trigger.price, 'trigger'],
+    ['현재가', now, now, 'now'],
+    ['1차 탐색 구간', plan.probe.zone[0], plan.probe.zone[1], 'entry'],
+    ['손절', plan.exits.stop.price, plan.exits.stop.price, 'stop'],
+  ].filter(r => r && t.num(r[1]) != null).sort((a, b) => (Number(b[1]) + Number(b[2])) - (Number(a[1]) + Number(a[2])));
+  const ladder = rows.map(([label, lo, hi, kind]) => `<li class="tp-rung tp-rung-${kind}"><span>${E(label)}</span><b>${lo === hi ? t.price(lo) : t.range([lo, hi])}</b><i>${kind === 'now' || !(now > 0) ? '' : t.pct(((Number(lo) + Number(hi)) / 2 / now - 1) * 100)}</i></li>`).join('');
+  const chips = (plan.state || []).map(s => `<div class="tp-chip"><span>${E(s.label)}</span><b class="tp-${{positive: 'buy', negative: 'sell'}[s.tone] || 'plain'}">${E(s.value)}</b><small>${E(s.detail || '')}</small></div>`).join('');
+  const refs = (v.references || []).map(r => `${E(r.name)} ‘${E(r.label)}’${r.applied === false ? '(판단 미반영)' : ''}`).join(' · ');
+  return `<div class="tp-head"><span class="tp-verdict tp-${E(v.tone || 'none')}">${E(v.label || '—')}</span>${t.badge(`위험 ${risk.label || '—'}`, riskTone)}</div>`
+    + `<p class="tp-text">${E(v.text || '')}</p>`
+    + `<div class="tp-muted">기준 봉 ${E(asOf.bar_date || '—')}${asOf.in_progress ? ' (진행 중 봉 제외)' : ''} · 계획 유효 ${E(asOf.valid_until || '—')}까지(${E(asOf.valid_sessions || 10)}거래일)</div>`
+    + `<div class="tp-overview"><ol class="tp-ladder" aria-label="가격 사다리">${ladder}</ol><div class="tp-chips">${chips}</div></div>`
+    + t.fold(`위험 판단 근거 ${(risk.reasons || []).length}개`, t.list(risk.reasons))
+    + (refs ? `<div class="tp-muted">참고 신호: ${refs} — 다른 신호는 판단을 낮추는 데만 쓰고 올리지는 않습니다.</div>` : '')
+    + (plan.validation_note ? `<div class="tp-muted tp-validation">${E(plan.validation_note)}</div>` : '');
+}
+
+function _tpScenariosHtml(plan, t) {
+  const {E} = t;
+  const sessions = (plan.as_of || {}).valid_sessions || 10;
+  const cards = (plan.scenarios || []).map(s => `<article class="tp-scen tp-scen-${E(s.key)}">`
+    + `<header><b>${E(s.label)}</b>${t.num(s.probability_pct) != null ? `<span class="tp-prob">${E(sessions)}거래일 ${t.num(s.probability_pct)}%</span>` : ''}</header>`
+    + `<div class="tp-scen-range">${t.range(s.range)}<small>${t.pct((s.move_pct || [])[0])} ~ ${t.pct((s.move_pct || [])[1])}</small></div>`
+    + `<div class="tp-row"><span>발생 조건</span><span>${E((s.trigger || {}).text || '')}</span></div>`
+    + t.checks(s.conditions)
+    + `<div class="tp-row"><span>추세 전환</span><span>${E(s.turn || '')}</span></div>`
+    + `<div class="tp-row tp-invalid"><span>무효화</span><span>${E((s.invalidation || {}).text || '')}</span></div>`
+    + `<div class="tp-row"><span>무효 뒤</span><span>${E(s.next || '')}</span></div></article>`).join('');
+  return `<div class="tp-scen-grid">${cards}</div><div class="tp-muted">${E(plan.probability_note || '')}</div>`
+    + t.fold('계획을 다시 산출해야 하는 경우', t.list(plan.reevaluate));
+}
+
+function _tpProbeHtml(plan, t, extra) {
+  const {E} = t;
+  const p = plan.probe;
+  return `<div class="buy-card aggressive tp-entry"><div class="tp-entry-head"><div class="buy-label">⚡ 1차 탐색 구간 · 소액 테스트</div>${t.state(p.status, p.status_label)}</div>`
+    + `<div class="tp-big">${t.range(p.zone)}</div>`
+    + `<div class="tp-muted">지지가 실제로 지켜지는지 계획 수량의 ${E(p.share_pct)}%로 시험합니다 · 지지 근거 ${E((p.basis || []).join(' · '))}${p.basis_type === 'volatility' ? ' (차트 구조 근거 없음)' : ''}</div>`
+    + t.kv([['손절', t.price(p.stop), 'tp-sell'], ['손익비(비용 반영)', t.rr(p.rr)]])
+    + ((p.hold_reasons || []).length ? `<div class="tp-hold"><b>진입 보류 사유</b>${t.list(p.hold_reasons)}</div>` : '')
+    + `<div class="tp-sub">진입 확인 조건 — 가격 도달만으로는 주문하지 않음</div>${t.checks(p.conditions)}`
+    + t.steps(p.steps)
+    + `<div class="tp-muted">${E(p.invalidation || '')}<br>${E(p.next || '')}</div>${extra || ''}</div>`;
+}
+
+function _tpPathHtml(path, t) {
+  const {E} = t;
+  return `<div class="tp-path"><div class="tp-path-name">${E(path.label)}</div><div class="tp-big">${t.range(path.zone)}</div>`
+    + `<div class="tp-muted">${E(path.how || '')}</div>`
+    + t.kv([['손절(2차 후)', t.price(path.stop), 'tp-sell'], ['예상 평균 매수가', t.price(path.avg_with_probe)],
+      ['손익비(평균가·비용 반영)', t.rr(path.rr)], ['추격 한도', t.price(path.chase_limit)]])
+    + `<div class="tp-sub">진입 확정 조건</div>${t.checks(path.conditions)}${t.steps(path.steps)}</div>`;
+}
+
+function _tpMainHtml(plan, t) {
+  const {E} = t;
+  const main = plan.main || {}, [first, ...rest] = main.paths || [];
+  if (!first) return '';
+  return `<div class="buy-card recommended tp-entry"><div class="tp-entry-head"><div class="buy-label">📍 2차 매수 구간 · 본 진입</div>${t.state(first.status, first.status_label)}</div>`
+    + `<div class="tp-muted">추세·돌파가 확인된 뒤 나머지 ${E(main.share_pct)}%를 채웁니다.</div>`
+    + _tpPathHtml(first, t)
+    + rest.map(path => t.fold(`다른 경로 · ${E(path.label)} ${t.range(path.zone)} · ${E(path.status_label)}`, _tpPathHtml(path, t))).join('')
+    + `<div class="tp-sub">추가 매수 제한</div>${t.list(main.limits)}<div class="tp-muted">${E(main.invalidation || '')}</div></div>`;
+}
+
+// 사용자가 직접 넣은 자금·허용 손실로만 수량을 낸다. 값이 없으면 계산하지 않는다.
+function _tpSize(sizing, capital, riskPct) {
+  const loss = Number((sizing || {}).loss_per_share), cost = Number((sizing || {}).entry_with_cost);
+  if (!(capital > 0) || !(riskPct > 0) || !(riskPct <= 100) || !(loss > 0) || !(cost > 0)) return null;
+  const byRisk = Math.floor(capital * riskPct / 100 / loss + 1e-9), byCash = Math.floor(capital / cost + 1e-9);
+  const shares = Math.min(byRisk, byCash), probe = Math.floor(shares * Number(sizing.probe_share || 0.3));
+  return {shares, probe, main: shares - probe, amount: shares * cost, loss: shares * loss, capped: byCash < byRisk};
+}
+
+function _tpExitHtml(plan, t) {
+  const {E} = t;
+  const x = plan.exits || {}, stop = x.stop || {}, avg = (plan.sizing || {}).avg_entry, cost = plan.costs || {};
+  const targets = (x.targets || []).map(tg => {
+    const reach = t.num(tg.reach_pct);
+    return `<tr><td><b>${E(tg.label)}</b><small>${E(tg.basis || '')}</small></td><td>${t.price(tg.price)}</td>`
+      + `<td class="tp-buy">${t.pct(tg.return_pct)}<small>비용 후 ${t.pct(tg.net_return_pct)}</small></td>`
+      + `<td>${t.num(tg.rr) == null ? '—' : t.num(tg.rr).toFixed(2)}</td>`
+      + `<td>${reach == null ? '—' : reach.toFixed(0) + '%'}<small>${reach != null && reach < 10 ? '도달 어려움' : t.days(tg.days)}</small></td>`
+      + `<td>${E(tg.sell_pct)}%</td></tr>`;
+  }).join('');
+  const early = (x.early || []).map(e => `<li${e.active ? ' class="tp-active"' : ''}>${e.active ? '⚠️ 지금 해당 · ' : ''}${E(e.text)}</li>`).join('');
+  return `<div class="tp-stop"><div><span class="tp-sub">손절가</span><b class="tp-sell">${t.price(stop.price)}</b></div>`
+    + `<div class="tp-muted">현재가 ${t.pct(stop.pct_from_price)} · 1차 매수가 ${t.pct(stop.pct_from_probe)}(ATR ${t.num(stop.atr_multiple) == null ? '—' : t.num(stop.atr_multiple).toFixed(1)}배) · ${E(stop.basis || '')}<br>${E(stop.rule || '')}${t.num(stop.raised) != null ? `<br>2차 매수가 체결되면 손절가를 ${t.price(stop.raised)}(평균 매수가 ${t.pct(stop.raised_pct_from_avg)})로 올립니다.` : ''}</div></div>`
+    + `<div class="tp-table-wrap"><table class="tp-table tp-targets"><thead><tr><th>단계 · 근거</th><th>가격</th><th>수익률</th><th>손익비</th><th>20일 내 도달</th><th>매도</th></tr></thead><tbody>${targets}</tbody></table></div>`
+    + `<div class="tp-muted">수익률·손익비는 예상 평균 매수가 ${t.price(avg)}·손절 ${t.price(stop.target_basis_stop)} 기준, 도달 가능성은 현재가에서 방향 예측 없이 변동성만으로 계산한 값입니다.</div>`
+    + `<div class="tp-two"><div><div class="tp-sub">분할 익절 · 추적 손절</div>${t.list(x.trailing)}</div><div><div class="tp-sub">추세 약화 · 조기 청산</div><ul class="tp-list">${early}</ul></div></div>`
+    + t.fold('급락·갭 하락 대응', t.list(x.gap))
+    + t.fold('실적·공시·경제지표 위험', t.list(x.events) + `<div class="tp-muted">${E(x.events_note || '')}</div>`)
+    + t.fold('예측이 틀렸을 때', t.list(x.failure))
+    + `<details class="tp-fold tp-calc"><summary>🧮 내 조건으로 수량 계산</summary><div>`
+    + `<div class="tp-calc-inputs"><label>투자 자금<input type="number" id="tp-capital" min="0" inputmode="decimal" autocomplete="off"></label>`
+    + `<label>1회 허용 손실(%)<input type="number" id="tp-risk-pct" min="0" max="100" step="0.1" inputmode="decimal" autocomplete="off"></label></div>`
+    + `<output id="tp-calc-out" aria-live="polite">두 값을 입력하면 계산합니다. 입력값은 저장하거나 보내지 않습니다.</output></div></details>`
+    + `<div class="tp-muted">비용 가정: 매수·매도 수수료 ${E(cost.buy_fee)}%·${E(cost.sell_fee)}%, 거래세 ${E(cost.sell_tax)}%, 슬리피지 편도 ${E(cost.slippage)}% (왕복 ${E(cost.round_trip_pct)}%). 계좌 조건에 따라 다릅니다.</div>`;
+}
+
+function _tpBindSizing(plan, t) {
+  const capital = document.getElementById('tp-capital'), risk = document.getElementById('tp-risk-pct');
+  const out = document.getElementById('tp-calc-out');
+  if (!capital || !risk || !out || !capital.addEventListener) return;
+  const update = () => {
+    const r = _tpSize(plan.sizing, Number(capital.value), Number(risk.value));
+    out.textContent = !r ? '두 값을 입력하면 계산합니다. 입력값은 저장하거나 보내지 않습니다.'
+      : r.shares < 1 ? `이 조건에서는 1주도 살 수 없습니다(1주 손절 손실 ${t.price(plan.sizing.loss_per_share)}).`
+      : `최대 ${r.shares.toLocaleString()}주 (1차 ${r.probe.toLocaleString()} · 2차 ${r.main.toLocaleString()}) · 매수 금액 약 ${t.price(r.amount)} · 손절 시 손실 약 ${t.price(r.loss)}${r.capped ? ' · 자금 한도에 맞춤' : ''}`;
+  };
+  capital.addEventListener('input', update);
+  risk.addEventListener('input', update);
+}
+
+function _tpEvidenceHtml(d, plan, t) {
+  const {E} = t;
+  const levels = plan.levels || {};
+  const row = (kind, z) => `<tr><td class="${kind === '저항' ? 'tp-sell' : 'tp-buy'}">${kind}</td><td>${t.range([z.low, z.high])}</td><td>${t.pct(z.distance_pct)}</td>`
+    + `<td>${E((z.sources || []).slice(0, 4).join(' · '))}</td><td>${z.basis === 'volatility' ? '—' : `${E(z.tests)}·${E(z.bounces)}·${E(z.breaks)}`}</td></tr>`;
+  const body = [...(levels.resistances || [])].reverse().map(z => row('저항', z)).join('') + (levels.supports || []).map(z => row('지지', z)).join('');
+  const arty = ((d.buy_price || {}).arty_smma_fractal) || null;
+  return `<div class="tp-muted">판단 근거와 보조 신호입니다. 매수·손절·목표 가격은 위의 매매 계획을 따릅니다.</div><div class="tp-sub">지지·저항 근거 (완료 일봉)</div><div class="tp-table-wrap"><table class="tp-table"><thead><tr><th>구분</th><th>구간</th><th>거리</th><th>근거</th><th>접촉·반등·돌파</th></tr></thead><tbody>${body}</tbody></table></div>`
+    + (arty && arty.status ? `<div class="tp-muted">SMMA·프랙탈 조건(참고): ${E(arty.status)}${(arty.backtest_validation || {}).verdict_label ? ` · 검증 ${E(arty.backtest_validation.verdict_label)}` : ''} — 매매 가격에는 쓰지 않습니다.</div>` : '');
+}
+
 function renderForecast(d, isKrx) {
-  const risk = d.risk_scenarios;
-  const bp   = d.buy_price;
-  const isProvisional = Boolean(risk && risk.provisional);
-  const entryTitleEl = document.getElementById('forecast-entry-title');
-  const entryGuideEl = document.getElementById('forecast-entry-guide');
-  const riskTitleEl = document.getElementById('forecast-risk-title');
-
-  if (entryGuideEl) entryGuideEl.innerHTML = isProvisional
-    ? '<b>관찰 원칙:</b> 일봉 20개가 쌓일 때까지 이 가격대는 추세와 거래량을 확인하는 참고 범위입니다. 주문·비중·목표 수익 판단에는 사용하지 마세요.'
-    : '<b>진입 원칙:</b> 1차는 가볍게 반등을 확인하는 소액 구간, 2차는 버티는 힘이 재확인되면 비중을 늘리는 본격 구간입니다. 두 구간 모두 ‘하루 마감가가 가격을 지키고 + 거래량이 다시 늘 때’만 단계적으로 접근하세요.';
-
-  const executionEl = document.getElementById('box-execution-section');
-  if (executionEl) {
-    executionEl.innerHTML = renderBoxExecutionPlan(d, isKrx);
-    executionEl.hidden = !executionEl.innerHTML.trim();
-  }
   renderPredictionSections(d, isKrx);
-  // ── 매수 전략 섹션 ──
-  const bpEl = document.getElementById('buy-price-section');
-  const buyRiskNotesEl = document.getElementById('risk-event-banner'); // migrated from buy-risk-notes-section
-  if (bpEl) {
-    if (!bp) {
-      bpEl.innerHTML = '<p style="color:var(--fainter);font-size:13px">데이터 부족</p>';
-      if (entryTitleEl) entryTitleEl.textContent = '🎯 진입 전략: 데이터 확인 필요';
-      if (buyRiskNotesEl) buyRiskNotesEl.innerHTML = '';
-    } else if (d.box_range && !d.box_range.legacy_buy_display && !bp.box_stage_display) {
-      const box = d.box_range;
-      const trend = box.trend_boxes || {};
-      const directions = {ascending:'상승', descending:'하락', flat:'횡보'};
-      const states = {upward_reversal:'상승 전환', downward_reversal:'하락 전환', failed_upward_reversal:'상승 전환 실패', continuation:'방향 유지', unconfirmed:'전환 확인 대기', insufficient:'자료 부족'};
-      const horizontalStates = {range:'박스 유지', support_rebound:'지지 반등', resistance_rejection:'저항 재하락', breakout_pending:'상단 돌파 확인 대기', breakout_confirmed:'상단 돌파 확인', breakdown_pending:'하단 이탈 확인 대기', breakdown_confirmed:'하단 이탈 확인', false_breakout:'상단 돌파 실패', no_box:'수평 박스 미형성', insufficient_data:'자료 부족'};
-      const trendSummary = ['short','long'].map(key => {
-        const scale = (trend.scales || {})[key] || {};
-        const channel = scale.current || {};
-        const change = scale.transition || {};
-        return `${key === 'short' ? '작은' : '큰'} 박스: ${directions[channel.direction] || '자료 부족'} · ${states[change.state] || '확인 대기'}`;
-      }).join(' / ');
-      const card = (plan, title, cls, fallback) => {
-        const hasBox = plan && plan.low != null && plan.high != null;
-        const fb = Array.isArray(fallback) && fallback.length === 2 ? fmtRange(fallback[0], fallback[1], isKrx) : null;
-        const priceHtml = hasBox ? fmtRange(plan.low, plan.high, isKrx) : (fb ? `${fb} <span style="font-size:10.5px;color:var(--muted)">· 참고 범위</span>` : '참고 범위 확인 중');
-        return `<div class="buy-card ${cls}" style="padding:12px 14px"><div class="buy-label">${title}</div><div style="font-weight:800;margin:8px 0">${priceHtml}</div><div class="prediction-mini-list">${_escPrediction((plan && plan.reason) || '')}</div><div style="font-size:11px;color:${plan && plan.eligible ? 'var(--green)' : 'var(--amber)'}">${plan && plan.eligible ? '진입 조건 충족' : '진입 대기 / 부적합'}</div></div>`;
-      };
-      const _fbAgg = bp.aggressive && Array.isArray(bp.aggressive.range) ? bp.aggressive.range : (bp.aggressive_bands && bp.aggressive_bands[0] && bp.aggressive_bands[0].range);
-      const _fbRec = bp.recommended && Array.isArray(bp.recommended.range) ? bp.recommended.range : (bp.recommended_bands && bp.recommended_bands[0] && bp.recommended_bands[0].range);
-      const boxShortEntry = renderShortEntryCard(d, isKrx);
-      bpEl.innerHTML = `<div class="prediction-mini-list">박스권 상태:${_escPrediction(horizontalStates[box.state] || box.state)} · 품질 점수 ${(box.confidence * 100).toFixed(0)}점 (승률 아님)<br>${_escPrediction(trendSummary)}${trend.scale_conflict ? ' · 큰 하락 박스와 충돌: 본 진입 대기' : ''}<br>${(box.evidence || []).map(_escPrediction).join(' · ')}</div><div class="buy-price-grid">${card(box.entries.exploration, '⚡ 1차 탐색 구간 · 소액 테스트', 'aggressive', _fbAgg)}${boxShortEntry || card(box.entries.main, '📍 2차 매수 구간 · 본 진입', 'recommended', _fbRec)}</div>`;
-      if (entryGuideEl) entryGuideEl.innerHTML = boxShortEntry
-        ? '<b>진입 원칙:</b> 1차는 지지 영역 소액 탐색입니다. 현재 시세 이격과 종합 위험 판단을 함께 확인합니다.'
-        : '<b>진입 원칙:</b> 1차는 지지 영역 소액 탐색, 2차는 확정 일봉의 지지 반등 또는 박스 상승 전환 후 재시험 확인을 통한 본 진입입니다. 현재 시세 이격과 종합 위험 판단을 함께 확인합니다.';
-      if (buyRiskNotesEl) buyRiskNotesEl.innerHTML = '';
-    } else {
-      const sr = bp.strategy_rec || {};
-      if (d.box_range && entryGuideEl) entryGuideEl.innerHTML = d.box_range.legacy_buy_display ? '' : '<b>가격 기준:</b> 밴드 A·B·C의 기존 1~5단계 가격을 유지하고 박스 진입 구간과 겹치는 단계에 함께 표시합니다. 지지·반등 확인 후 검토합니다.';
-      else if (entryGuideEl && !isProvisional && renderShortEntryCard(d, isKrx)) entryGuideEl.innerHTML = '<b>진입 원칙:</b> 1차는 가볍게 반등을 확인하는 소액 구간입니다. 1차와 대체 진입 구간 모두 ‘하루 마감가가 가격을 지키고 + 거래량이 다시 늘 때’만 단계적으로 접근하세요.';
-      const cur = bp.current;
-      const fmtPct = p => (p >= 0 ? `<span style="color:var(--green)">+${p}%</span>` : `<span style="color:var(--red)">${p}%</span>`);
-
-      // ── 전략 추천 배너 ──
-      const ctxColorMap = {
-        overbought:     ['var(--red)','var(--tint-red-2)'], strong_uptrend: ['var(--green)','var(--tint-green)'],
-        uptrend:        ['var(--green)','var(--tint-green)'], recovery:       ['var(--amber)','var(--tint-amber)'],
-        downtrend:      ['var(--red)','var(--tint-red-2)'], breakdown:      ['var(--red)','var(--tint-red-2)'],
-        sideways:       ['var(--link)','var(--tint-blue)'],
-      };
-      const [bannerC, bannerBg] = ctxColorMap[sr.context] || ['var(--amber)','var(--tint-amber)'];
-      const confColor = (sr.confidence_pct || 50) >= 70 ? 'var(--green)' : (sr.confidence_pct || 50) >= 50 ? 'var(--amber)' : 'var(--red)';
-      const ratHtml   = (sr.rationale || []).map(r => `<div style="display:flex;align-items:flex-start;gap:6px;margin-bottom:3px"><span style="color:${bannerC};flex-shrink:0">•</span><span>${r}</span></div>`).join('');
-      const currentContext = bp.current_context || {};
-      const currentContextHtml = ['price_position','volume','market','entry_rule']
-        .filter(k => currentContext[k])
-        .map(k => `<div style="display:flex;align-items:flex-start;gap:6px;margin-bottom:3px"><span style="color:var(--link);flex-shrink:0">✓</span><span>${currentContext[k]}</span></div>`).join('');
-      const stratBanner = isProvisional ? `
-        <div style="background:var(--tint-amber);border:1px solid color-mix(in srgb, var(--amber) 33%, transparent);border-radius:10px;padding:14px;margin-bottom:14px">
-          <div style="font-size:15px;font-weight:800;color:var(--amber);margin-bottom:7px">신규상장 관찰 모드</div>
-          <div style="font-size:12px;color:var(--text-2);line-height:1.6">${_escPrediction(risk.provisional_reason || '가격 범위만 제공하며, 충분한 일봉이 쌓이기 전에는 주문·비중·도달 가능성을 산정하지 않습니다.')}</div>
-        </div>` : sr.action ? `
-        <div style="background:${bannerBg};border:1px solid color-mix(in srgb, ${bannerC} 33%, transparent);border-radius:10px;padding:14px;margin-bottom:14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <div style="font-size:15px;font-weight:800;color:${bannerC}">${sr.action}</div>
-            <div style="text-align:right">
-              <div style="font-size:11px;color:var(--muted)">신뢰도</div>
-              <div style="font-size:18px;font-weight:800;color:${confColor}">${sr.confidence_pct}%</div>
-            </div>
-          </div>
-          <div style="font-size:12px;color:var(--text-2);line-height:1.6">${ratHtml}</div>
-          ${currentContextHtml ? `<div style="font-size:11px;color:var(--muted);line-height:1.55;margin-top:9px;padding-top:9px;border-top:1px solid var(--line)">${currentContextHtml}</div>` : ''}
-          ${sr.chase_zone && sr.chase_zone.reason ? `
-          <div style="margin-top:10px;padding:8px 10px;background:var(--tint-red);border-left:3px solid var(--red);border-radius:0 6px 6px 0;font-size:11px;color:var(--red)">
-            ⛔ 추격 매수 위험: ${sr.chase_zone.reason}
-          </div>` : ''}
-        </div>` : '';
-
-      const arty = bp.arty_smma_fractal || null;
-      const artyToneMap = {
-        confirmed: ['var(--green)','var(--tint-green)'], wait_retest: ['var(--amber)','var(--tint-amber-5)'],
-        overextended: ['var(--orange)','var(--tint-orange)'], bearish: ['var(--red)','var(--tint-red-2)'],
-        sideways: ['var(--amber)','var(--tint-amber-5)'],
-        entry_pending: ['var(--amber)','var(--tint-amber-5)'], technical_only: ['var(--orange)','var(--tint-orange)'],
-        benchmark_only: ['var(--muted)','var(--surface)'], missed_entry: ['var(--muted)','var(--surface)'],
-        mixed: ['var(--link)','var(--tint-blue)'], insufficient: ['var(--muted)','var(--surface)'],
-        provider_error: ['var(--orange)','var(--tint-orange)'], invalid: ['var(--red)','var(--tint-red-2)'],
-      };
-      const artyPrice = value => _isFiniteNumber(value) ? fmt(Number(value), isKrx) : '—';
-      const artyHtml = arty ? (() => {
-        const [tone, bg] = artyToneMap[arty.status_key] || ['var(--muted)','var(--surface)'];
-        const smma = arty.smma || {};
-        const fractals = arty.fractals || {};
-        const support = fractals.support || null;
-        const resistance = fractals.resistance || null;
-        const validation = arty.backtest_validation || {};
-        const selected = validation.selected || {};
-        const train = validation.train || {};
-        const test = validation.test || {};
-        const retests = arty.retests || {};
-        const volumeConfirmation = arty.volume_confirmation || {};
-        const sidewaysFilter = arty.sideways_filter || {};
-        const corporateAudit = arty.corporate_action_audit || {};
-        const walkForward = validation.walk_forward || {};
-        const walkAggregate = walkForward.aggregate || {};
-        const extended = validation.extended_diagnostics || {};
-        const regimes = extended.market_regime || {};
-        const liquidity = extended.liquidity_by_20d_turnover_tercile || {};
-        const earningsAudit = extended.earnings_proximity || {};
-        const costAudit = extended.cost_sensitivity || {};
-        const dataQuality = validation.data_quality || {};
-        const downloadQuality = dataQuality.download || {};
-        const providerChecks = dataQuality.cross_provider_checks || [];
-        const historyCompletion = Number(arty.history_completion_pct || 0);
-        const partialSmma = arty.partial_smma || {};
-        const partialFractals = arty.partial_fractals || {};
-        const missingBars = Number(arty.missing_bars || 0);
-        const sessionProjection = arty.session_projection || {};
-        const scheduledHolidays = sessionProjection.scheduled_holidays_excluded || [];
-        const ipoRisk = arty.ipo_risk || null;
-        const historyMetricLabel = arty.available
-          ? '조건 충족도'
-          : '일봉 확보';
-        const historyMetricValue = arty.available
-          ? `${Number(arty.condition_score_pct || 0)}%`
-          : `${Number(arty.observed_bars || 0)}/${Number(arty.required_bars || 220)}봉`;
-        const validationTone = ['rejected','stale'].includes(validation.verdict)
-          ? _cssColor('var(--red)')
-          : validation.verdict === 'accepted' ? _cssColor('var(--green)')
-          : validation.verdict === 'unavailable' ? _cssColor('var(--muted)') : _cssColor('var(--amber)');
-        const pctSigned = value => _isFiniteNumber(value)
-          ? `${Number(value) >= 0 ? '+' : ''}${Number(value).toFixed(2)}%`
-          : '—';
-        const factorMetric = (table, key) => {
-          const row = (table || {})[String(key)] || {};
-          const trades = Number(row.trades || 0);
-          if (trades < 10) {
-            return `표본 부족(${trades}건${row.avg_return_pct != null ? `·참고 ${pctSigned(row.avg_return_pct)}` : ''})`;
-          }
-          return `${pctSigned(row.avg_return_pct)}(${trades}건)`;
-        };
-        const entryLabel = Number(selected.entry_delay) === 0
-          ? '확정 봉 종가(비실행 비교)'
-          : `확정 후 ${Number(selected.entry_delay)}봉 시가`;
-        const auditChecks = [
-          `① 종가/다음 시가: 종가는 비실행 비교값 ${factorMetric(validation.entry_test, 0)} vs 1봉 시가 ${factorMetric(validation.entry_test, 1)} · 시가 갭 ${pctSigned(((validation.entry_test || {})['1'] || {}).avg_open_gap_vs_confirm_close_pct)}`,
-          `② 재시험 분리: 21선 ${factorMetric(validation.retest_test, 21)} / 50선 ${factorMetric(validation.retest_test, 50)} · 현재 ${retests['21'] && retests['21'].confirmed ? '21선 접촉' : retests['50'] && retests['50'].confirmed ? '50선 접촉' : '미접촉'}`,
-          `③ 프랙탈 지연: 0봉 ${factorMetric(validation.entry_test, 0)} / 1봉 ${factorMetric(validation.entry_test, 1)} / 3봉 ${factorMetric(validation.entry_test, 3)} / 5봉 ${factorMetric(validation.entry_test, 5)} · 자동 주문 없음`,
-          `④ ATR 허용폭: 0.15 ${factorMetric(validation.atr_test, 0.15)} / 0.25 ${factorMetric(validation.atr_test, 0.25)} / 0.35 ${factorMetric(validation.atr_test, 0.35)} / 0.50 ${factorMetric(validation.atr_test, 0.50)} · 현재 ${Number((arty.retest || {}).atr_tolerance || 0).toFixed(2)}`,
-          `⑤ 거래량: 눌림 ${volumeConfirmation.pullback_ratio != null ? Number(volumeConfirmation.pullback_ratio).toFixed(2) + '배' : '데이터 없음'} / 반등 ${volumeConfirmation.rebound_ratio != null ? Number(volumeConfirmation.rebound_ratio).toFixed(2) + '배' : '데이터 없음'} · ${validation.volume_conclusion || '진단 전용'}`,
-          `⑥ 횡보장: SMMA200 20봉 ${Number(((arty.slope_pct_20bars || {})['200']) || 0).toFixed(3)}% ${sidewaysFilter.filtered ? '→ 차단' : '→ 통과'} · ${validation.slope_conclusion || ''}`,
-          `⑦ 기업행위: 조정 OHLC · 배당 ${Number(corporateAudit.dividend_events || 0).toLocaleString()}건 / 분할 ${Number(corporateAudit.split_events || 0).toLocaleString()}건 · ${corporateAudit.continuity_verdict || '연속성 결과 확인 필요'}`,
-          `⑧ 분기 워크포워드: ${Number((walkForward.folds || []).length)}개 독립 재최적화 · 합산 ${factorMetric({'all': walkAggregate}, 'all')} · 양(+) R 폴드 ${Number(walkForward.positive_avg_r_folds || 0)}개`,
-          `⑨ 시장체제: 상승장 ${factorMetric(regimes, 'BULL')} / 횡보장 ${factorMetric(regimes, 'SIDEWAYS')} / 하락장 ${factorMetric(regimes, 'BEAR')}`,
-          `⑩ 민감도: 거래대금 하위 ${factorMetric(liquidity, 'low')} / 상위 ${factorMetric(liquidity, 'high')} · 실적 ±5봉 ${factorMetric(earningsAudit, 'within_5_bars')} · 추가비용 0.50% ${factorMetric(costAudit, '0.50')}`,
-          `⑪ 데이터 품질: ${Number(downloadQuality.success || 0)}/${Number(downloadQuality.requested || 0)}종목 · 교차검증 ${providerChecks.filter(row => row.status === 'passed').length}/${providerChecks.length} 통과 · ${dataQuality.passed ? '운영 판정 가능' : '운영 차단'}`,
-        ];
-        const backtestHtml = validation.verdict ? `
-          <div id="arty-backtest-validation" style="margin-top:10px;padding:10px;background:var(--bg);border:1px solid color-mix(in srgb, ${validationTone} 33%, transparent);border-radius:8px">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <div style="font-size:11px;font-weight:800;color:${validationTone}">1년 홀드아웃·롤링 워크포워드: ${_escPrediction(validation.verdict_label || '미검증')}</div>
-              <div style="font-size:10.5px;color:var(--muted)">${_escPrediction(validation.universe || '')} · ${Number(validation.grid_size || 0).toLocaleString()}개 조합</div>
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px">
-              <div style="background:var(--surface);border-radius:6px;padding:7px"><div style="font-size:10.5px;color:var(--muted)">학습 168일</div><div style="font-size:11px;color:var(--text-2)">평균 ${pctSigned(train.avg_return_pct)} · PF ${Number(train.profit_factor || 0).toFixed(2)} · ${Number(train.trades || 0)}건</div></div>
-              <div style="background:var(--surface);border-radius:6px;padding:7px"><div style="font-size:10.5px;color:var(--muted)">검증 84일</div><div style="font-size:11px;color:${validationTone}">평균 ${pctSigned(test.avg_return_pct)} · 중앙 ${pctSigned(test.median_return_pct)} · PF ${Number(test.profit_factor || 0).toFixed(2)} · ${Number(test.trades || 0)}건</div></div>
-            </div>
-            <div style="font-size:11px;color:var(--muted);line-height:1.55;margin-top:8px">
-              ${auditChecks.map(item => `<div>${_escPrediction(item)}</div>`).join('')}
-            </div>
-            <div style="font-size:11px;color:${validationTone};line-height:1.45;margin-top:7px">${_escPrediction(validation.note || '')}</div>
-          </div>` : '';
-        const tradePlan = arty.entry != null && arty.stop != null && arty.target != null
-          ? `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:10px">
-               <div style="background:var(--bg);border-radius:6px;padding:7px;text-align:center"><div style="font-size:10.5px;color:var(--muted)">진입 기준</div><div style="font-size:12px;font-weight:800;color:var(--link)">${artyPrice(arty.entry)}</div></div>
-               <div style="background:var(--bg);border-radius:6px;padding:7px;text-align:center"><div style="font-size:10.5px;color:var(--muted)">프랙탈 손절</div><div style="font-size:12px;font-weight:800;color:var(--red)">${artyPrice(arty.stop)}</div></div>
-               <div style="background:var(--bg);border-radius:6px;padding:7px;text-align:center"><div style="font-size:10.5px;color:var(--muted)">1:2 목표</div><div style="font-size:12px;font-weight:800;color:var(--green)">${artyPrice(arty.target)}</div></div>
-             </div>`
-          : '';
-        const filingLink = (url, label = 'SEC 원문') => url
-          ? `<a href="${_escPrediction(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--link);text-decoration:none">${_escPrediction(label)} ↗</a>`
-          : '';
-        const ipoRiskTone = ipoRisk && ipoRisk.risk_level === 'high' ? 'var(--red)'
-          : ipoRisk && ipoRisk.risk_level === 'medium' ? 'var(--amber)' : 'var(--green)';
-        const ipoRiskHtml = ipoRisk && ipoRisk.available ? `
-          <div id="ipo-supply-dilution-risk" style="margin-top:10px;padding:10px;background:var(--bg);border:1px solid color-mix(in srgb, ${ipoRiskTone} 40%, transparent);border-radius:8px">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
-              <div>
-                <div style="font-size:11px;font-weight:800;color:${ipoRiskTone}">IPO 수급·희석 위험: ${_escPrediction(ipoRisk.risk_label || '확인 필요')}</div>
-                <div style="font-size:10.5px;color:var(--muted);margin-top:2px">${_escPrediction(ipoRisk.ticker || '')} · 공시 기준일 ${_escPrediction(ipoRisk.as_of || '')}</div>
-              </div>
-              <div style="font-size:13px;font-weight:800;color:${ipoRiskTone};background:color-mix(in srgb, ${ipoRiskTone} 12%, transparent);border-radius:4px;padding:2px 8px">${Number(ipoRisk.risk_score || 0)}점</div>
-            </div>
-            <div style="font-size:10.5px;color:var(--faint);margin-top:4px">${_escPrediction(ipoRisk.risk_score_method || '')} · 상승·하락 확률이 아닙니다.</div>
-            <div style="margin-top:9px">
-              <div style="font-size:11px;font-weight:800;color:var(--text-2);margin-bottom:4px">락업 해제 예상일</div>
-              ${(ipoRisk.lockups || []).map(row => `
-                <div style="font-size:11px;color:var(--muted);line-height:1.5">
-                  • ${Number(row.days || 0)}일 · ${_escPrediction(row.holders || '')}: <strong style="color:${row.status === 'upcoming' ? 'var(--amber)' : 'var(--muted)'}">${_escPrediction(row.expiry_date || '')}${row.status === 'upcoming' ? ` (D-${Number(row.days_remaining || 0)})` : ' (경과)'}</strong> · ${filingLink(row.source_url)}
-                </div>`).join('')}
-              <div style="font-size:10.5px;color:var(--faint);margin-top:3px">기산일 ${_escPrediction(ipoRisk.lockup_start_date || ipoRisk.ipo_date || '')}; 주관사 서면 동의 및 공시상 예외로 조기 해제될 수 있습니다.</div>
-            </div>
-            ${(ipoRisk.registrations || []).map(row => `
-              <div style="margin-top:9px;padding-top:8px;border-top:1px solid var(--line-soft)">
-                <div style="font-size:11px;font-weight:800;color:var(--text-2)">추가등록·재판매 물량</div>
-                <div style="font-size:11px;color:var(--muted);line-height:1.5;margin-top:3px">
-                  • ${_escPrediction(row.form || '')}: ${Number(row.registered_existing_shares || 0).toLocaleString()}주 · 기준주식수 대비 ${Number(row.supply_overhang_pct || 0).toFixed(1)}%<br>
-                  • 신고 ${_escPrediction(row.filed_date || '')} · 효력 ${_escPrediction(row.effective_date || '')} · ${filingLink(row.source_url, 'S-1')} · ${filingLink(row.effect_source_url, 'EFFECT')}<br>
-                  <strong style="color:var(--amber)">기존주식 재판매이므로 그 자체는 신주 희석이 아니며, 유통·매도 가능 물량 증가 위험입니다.</strong>
-                </div>
-              </div>`).join('')}
-            <div style="margin-top:9px;padding-top:8px;border-top:1px solid var(--line-soft)">
-              <div style="font-size:11px;font-weight:800;color:var(--text-2)">확인된 워런트 상한 시나리오</div>
-              <div style="font-size:11px;color:var(--muted);line-height:1.5;margin-top:3px">
-                • 보통주 잠재 신주 ${Number(ipoRisk.potential_warrant_shares || 0).toLocaleString()}주 · ${_escPrediction(ipoRisk.shares_reference_label || '기준주식수')} 대비 ${Number(ipoRisk.potential_warrant_dilution_pct || 0).toFixed(1)}%
-                ${(ipoRisk.warrants || []).map(row => `<div style="padding-left:7px">↳ ${_escPrediction(row.label || '')} ${Number(row.shares || 0).toLocaleString()}주 · 행사가 $${Number(row.exercise_price || 0).toFixed(2)} · <span style="color:${row.in_the_money ? 'var(--red)' : 'var(--green)'}">${row.in_the_money ? 'ITM' : 'OTM'}</span>${row.dilution_counted === false ? ' · 보통주 희석 합계 제외' : ''} · ${filingLink(row.source_url)}${row.source_note ? `<div style="padding-left:10px;color:var(--faint)">※ ${_escPrediction(row.source_note)}</div>` : ''}</div>`).join('')}
-              </div>
-              <div style="font-size:10.5px;color:var(--faint);margin-top:4px">모든 워런트가 행사된다는 단순 상한이며, 행사가·현금 없는 행사·보유 한도·만기·조정 조항에 따라 실제 희석은 달라집니다.</div>
-            </div>
-          </div>` : ipoRisk ? `
-          <div id="ipo-supply-dilution-risk-unverified" style="margin-top:10px;padding:10px;background:var(--tint-amber-5);border:1px solid color-mix(in srgb, var(--amber) 33%, transparent);border-radius:8px">
-            <div style="font-size:11px;font-weight:800;color:var(--amber)">IPO 공시 위험: 수치 표시 보류</div>
-            <div style="font-size:11px;color:var(--muted);line-height:1.5;margin-top:4px">${_escPrediction(ipoRisk.ticker || '')} · ${_escPrediction(ipoRisk.status || '')}<br>${_escPrediction(ipoRisk.warning || '')}</div>
-          </div>` : '';
-        return `
-          <div id="arty-smma-fractal-strategy" style="background:${bg};border:1px solid color-mix(in srgb, ${tone} 40%, transparent);border-radius:10px;padding:13px 14px;margin-bottom:14px">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
-              <div>
-                <div style="font-size:13px;font-weight:800;color:${tone}">SMMA·프랙탈 기술 조건: ${_escPrediction(arty.status || '계산 불가')}</div>
-                <div style="font-size:11px;color:var(--muted);margin-top:3px">일봉 SMMA 21·50·200 · 확정 Williams Fractal(2봉 지연)</div>
-              </div>
-              <div style="text-align:right">
-                <div style="font-size:10.5px;color:var(--muted)">${historyMetricLabel}</div>
-                <div style="font-size:17px;font-weight:800;color:${tone}">${historyMetricValue}</div>
-              </div>
-            </div>
-            ${arty.available ? `
-              <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:10px">
-                <div style="background:var(--bg);border-radius:6px;padding:7px;text-align:center"><div style="font-size:10.5px;color:var(--muted)">SMMA21</div><div style="font-size:12px;font-weight:800;color:var(--link)">${artyPrice(smma['21'])}</div></div>
-                <div style="background:var(--bg);border-radius:6px;padding:7px;text-align:center"><div style="font-size:10.5px;color:var(--muted)">SMMA50</div><div style="font-size:12px;font-weight:800;color:var(--amber)">${artyPrice(smma['50'])}</div></div>
-                <div style="background:var(--bg);border-radius:6px;padding:7px;text-align:center"><div style="font-size:10.5px;color:var(--muted)">SMMA200</div><div style="font-size:12px;font-weight:800;color:var(--red)">${artyPrice(smma['200'])}</div></div>
-              </div>
-              <div style="font-size:11px;color:var(--text-2);line-height:1.55;margin-top:9px">
-                <div>정렬: <strong style="color:${tone}">${_escPrediction(arty.alignment || '—')}</strong> · 선 간격 ${arty.fan_expanding ? '확대' : '축소'} · 재시험 ${arty.retest && arty.retest.confirmed ? _escPrediction(arty.retest.line || '확인') : '대기'}</div>
-                <div>확정 지지 프랙탈: ${support ? `${artyPrice(support.price)}${support.pivot_date ? ` (${_escPrediction(support.pivot_date)})` : ''}` : '없음'} · 저항 프랙탈: ${resistance ? artyPrice(resistance.price) : '없음'}</div>
-                <div>진입 상태: ${_escPrediction(((arty.entry_timing || {}).execution_model) || '—')} · ${_escPrediction(((arty.entry_timing || {}).state) || '—')}${(arty.entry_timing || {}).eligible_date ? ` · 기준일 ${_escPrediction(arty.entry_timing.eligible_date)}` : ''}</div>
-              </div>
-              <div style="font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px">
-                ${(arty.reasons || []).slice(0, 5).map(reason => `<div>• ${_escPrediction(reason)}</div>`).join('')}
-              </div>
-              ${tradePlan}
-              ${backtestHtml}
-            ` : `
-              <div style="margin-top:10px">
-                <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);margin-bottom:5px">
-                  <span>SMMA200·20봉 기울기 계산 준비</span>
-                  <span>${historyCompletion}% · ${missingBars}봉 남음</span>
-                </div>
-                <div style="height:6px;background:var(--surface-3);border-radius:999px;overflow:hidden">
-                  <div style="height:100%;width:${Math.max(0, Math.min(100, historyCompletion))}%;background:${tone}"></div>
-                </div>
-                <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:10px">
-                  <div style="background:var(--bg);border-radius:6px;padding:7px;text-align:center"><div style="font-size:10.5px;color:var(--muted)">SMMA21 · 관찰용</div><div style="font-size:12px;font-weight:800;color:var(--link)">${partialSmma['21'] != null ? artyPrice(partialSmma['21']) : `${Math.max(0, 21 - Number(arty.observed_bars || 0))}봉 남음`}</div></div>
-                  <div style="background:var(--bg);border-radius:6px;padding:7px;text-align:center"><div style="font-size:10.5px;color:var(--muted)">SMMA50 · 관찰용</div><div style="font-size:12px;font-weight:800;color:var(--amber)">${partialSmma['50'] != null ? artyPrice(partialSmma['50']) : `${Math.max(0, 50 - Number(arty.observed_bars || 0))}봉 남음`}</div></div>
-                  <div style="background:var(--bg);border-radius:6px;padding:7px;text-align:center"><div style="font-size:10.5px;color:var(--muted)">SMMA200 · 필수</div><div style="font-size:12px;font-weight:800;color:var(--red)">${partialSmma['200'] != null ? artyPrice(partialSmma['200']) : `${Math.max(0, 200 - Number(arty.observed_bars || 0))}봉 남음`}</div></div>
-                </div>
-                <div style="font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px">
-                  <div>확정 지지 프랙탈: ${partialFractals.support ? `${artyPrice(partialFractals.support.price)}${partialFractals.support.pivot_date ? ` (${_escPrediction(partialFractals.support.pivot_date)})` : ''}` : '없음'} · 저항 프랙탈: ${partialFractals.resistance ? artyPrice(partialFractals.resistance.price) : '없음'}</div>
-                  ${(arty.reasons || []).map(reason => `<div>• ${_escPrediction(reason)}</div>`).join('')}
-                  ${arty.estimated_ready_date ? `<div>• ${sessionProjection.date ? '나스닥 예정 전일 휴장 반영' : '평일 기준'} 예상 충족일: ${_escPrediction(arty.estimated_ready_date)}</div>` : ''}
-                  ${scheduledHolidays.length ? `<div>• 계산에서 제외한 휴장 ${scheduledHolidays.length}일: ${scheduledHolidays.map(row => `${_escPrediction(row.date)} ${_escPrediction(row.name)}`).join(' · ')}</div>` : ''}
-                  ${sessionProjection.source_url ? `<div>• ${filingLink(sessionProjection.source_url, 'Nasdaq 거래 달력')}${sessionProjection.rules_source_url ? ` · ${filingLink(sessionProjection.rules_source_url, 'Nasdaq 휴장 규칙')}` : ''}</div>` : ''}
-                  ${sessionProjection.special_closure_warning ? '<div>• 국가 애도일·재난 임시 휴장, 종목 거래정지 및 데이터 지연은 사전 달력에 없어 실제 충족일이 달라질 수 있습니다.</div>' : ''}
-                </div>
-                ${ipoRiskHtml}
-              </div>`}
-            <div style="font-size:11px;color:var(--muted);line-height:1.45;margin-top:9px;padding-top:8px;border-top:1px solid var(--line)">${_escPrediction(arty.warning || '')}</div>
-          </div>`;
-      })() : '';
-
-      const dr = bp.downside_risk || null;
-      const _buyEr = d.event_risk || (dr && dr.event_risk) || null;
-      // buy-price에서는 이벤트 배너를 별도로 렌더링하지 않음 — 리스크 그리드 헤더에서 통합 렌더링
-      const eventRiskHtml = _buyEr && _buyEr.score > 0 ? `
-        <div style="background:var(--tint-red-2);border:1px solid color-mix(in srgb, var(--red) 40%, transparent);border-radius:10px;padding:12px 14px;margin-bottom:14px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:7px">
-            <div style="font-size:13px;font-weight:800;color:var(--red)">이벤트 캘린더 위험 반영</div>
-            <div style="font-size:12px;font-weight:800;color:var(--red);background:color-mix(in srgb, var(--red) 12%, transparent);border-radius:4px;padding:2px 8px">+${_buyEr.score}점</div>
-          </div>
-          <div style="font-size:11px;color:var(--text-2);line-height:1.5">
-            ${(_buyEr.reasons || []).slice(0, 4).map(r => `<div style="display:flex;gap:6px;align-items:flex-start;margin-bottom:2px"><span style="color:var(--red);flex-shrink:0">•</span><span>${r}</span></div>`).join('')}
-          </div>
-        </div>` : '';
-
-      // 대체 진입 카드(1차 구간에 예상 기간 1일·2일이 없는 종목)가 나오면 2차 매수 구간 자리를 대신한다.
-      const shortEntryHtml = renderShortEntryCard(d, isKrx);
-
-      // ── 추천 밴드 (active_bands 기준으로 필터링) ──
-      const activeBands = sr.active_bands || ['A','B','C'];
-      const bandColor   = ['var(--orange)','var(--amber)','var(--green)'];
-      const isWaitMode = ['wait', 'wait_support', 'wait_breakdown'].includes(sr.action_key);
-      if (entryTitleEl) entryTitleEl.textContent = isProvisional
-        ? '🎯 진입 전략: 신규상장 관찰'
-        : isWaitMode
-        ? '🎯 진입 전략: 현재는 대기'
-        : shortEntryHtml ? '🎯 진입 전략' : '🎯 진입 전략: 탐색 후 주 진입';
-
-      // ── "🔗 연계 밴드"(피보나치 연동) · 핵심 구간(저항대/방어) · 분할 매수 단계(1~4차)
-      //    설명은 모두 매수 구간 카드에서 폐지됨 → 카드에는 밴드 가격대/근거만 표시한다.
-
-      const renderBandCard = (b, i, isRec) => {
-        const bc = bandColor[i] || 'var(--link)';
-        const isActive = activeBands.includes(b.band);
-        const isPriority = b.band === sr.priority_band;
-        const dimStyle = isActive ? '' : 'opacity:0.72;';
-        // 가격 범위가 있으면 항상 표시한다(구조 근거가 약해도 근거 등급과 도달 확률로 신뢰 수준을 밝힌다).
-        // 범위 자체가 없는 비정상 응답에서만 대체 카드를 쓴다.
-        if (!(Array.isArray(b.range) && b.range.length === 2)) {
-          return `<div class="buy-band-card" style="${dimStyle}border:1px solid var(--line);background:var(--surface)">
-            <div class="buy-band-head"><div class="buy-band-title" style="color:${bc}">${b.strategy_label || `밴드 ${b.band}`}</div><span style="font-size:10.5px;color:var(--muted)">가격 계산 불가</span></div>
-            <div class="buy-band-detail warning">현재가 또는 변동성 데이터가 없어 이 밴드의 가격 범위를 계산하지 못했습니다.</div>
-          </div>`;
-        }
-        const allocationTag = isProvisional
-          ? `<span style="font-size:10.5px;color:var(--amber);background:color-mix(in srgb, var(--amber) 12%, transparent);border-radius:3px;padding:1px 5px">관찰 전용 · 비중 미산정</span>`
-          : isActive
-          ? `<span style="font-size:10.5px;color:var(--amber);background:color-mix(in srgb, var(--amber) 12%, transparent);border-radius:3px;padding:1px 5px">권장 ${b.allocation_pct || 0}%</span>`
-          : `<span style="font-size:10.5px;color:var(--muted);background:var(--surface-3);border-radius:3px;padding:1px 5px">대기</span>`;
-        const priTag   = isPriority ? `<span style="font-size:10.5px;background:color-mix(in srgb, ${bc} 20%, transparent);color:${bc};border:1px solid ${bc};border-radius:3px;padding:1px 5px;margin-left:4px">우선 확인</span>` : '';
-        const steps = Array.isArray(b.steps) ? b.steps : [];
-        const bandRangeText = Array.isArray(b.range) && b.range.length === 2
-          ? fmtRange(b.range[0], b.range[1], isKrx) : '분석 데이터 부족';
-        const stepRows = steps.map(s => {
-          const hasProbability = s.probability_low_pct != null && s.probability_high_pct != null;
-          const probabilityMid = s.reach_probability_pct != null ? Number(s.reach_probability_pct) : null;
-          const probabilityText = hasProbability
-            ? `${Number(s.probability_low_pct).toFixed(1)}~${Number(s.probability_high_pct).toFixed(1)}%`
-            : (s.probability_label || '분석 데이터 부족');
-          const probabilityColor = probabilityMid == null
-            ? _cssColor('var(--faint)')
-            : probabilityMid >= 60 ? _cssColor('var(--green)') : probabilityMid >= 40 ? _cssColor('var(--amber)') : _cssColor('var(--orange)');
-          const periodText = s.days_min != null && s.days_max != null
-            ? `${s.days_min}~${s.days_max}일`
-            : (s.period_label || '기간 산정 불가');
-          const priceRange = Array.isArray(s.price_range) && s.price_range.length === 2
-            ? s.price_range : [s.price, s.price];
-          const priceText = fmtRange(priceRange[0], priceRange[1], isKrx);
-          const boxStepHtml = Array.isArray(s.box_entry_overlap) && s.box_entry_overlap.length === 2
-            ? `<small style="display:block;color:var(--link);font-size:10.5px;white-space:normal" title="${_escPrediction(s.box_entry_note || '')}">${_escPrediction(s.box_entry_label || '박스 진입')} ${fmtRange(s.box_entry_overlap[0], s.box_entry_overlap[1], isKrx)}</small>` : '';
-          const declineRange = Array.isArray(s.decline_pct_range) && s.decline_pct_range.length === 2
-            ? s.decline_pct_range.map(Number) : [Number(s.decline_pct), Number(s.decline_pct)];
-          const declineText = declineRange.every(Number.isFinite)
-            ? `${declineRange[0].toFixed(1)}~${declineRange[1].toFixed(1)}%` : '-';
-          const periodBasis = s.period_note
-            ? ` · 예상 기간: ${s.period_note}`
-            : '';
-          const stepBasis = s.basis || 'ATR·기술 지표';
-          const stepTitle = `${stepBasis} · ${s.price_range_basis || '단계별 주문 허용 범위'}${periodBasis} · 단계 배분 ${s.allocation_pct || 0}%`;
-          return `<div class="buy-stage-row" role="row" title="${stepTitle}" aria-label="${s.label}, 매수 가격 범위 ${priceText}, 현재가 대비 ${declineText}, 도달 확률 ${probabilityText}, 예상 ${periodText}, 단계 배분 ${s.allocation_pct || 0}%">
-            <span class="buy-stage-name" role="cell" style="color:${bc}">${s.label}</span>
-            <span class="buy-stage-price" role="cell" style="color:${bc}">${priceText}${boxStepHtml}</span>
-            <span class="buy-stage-drop" role="cell">${declineText}</span>
-            <span class="buy-stage-prob ${hasProbability ? '' : 'buy-stage-unavailable'}" role="cell" style="color:${probabilityColor}" title="${_escPrediction(s.probability_note || '')}">${probabilityText}</span>
-            <span class="buy-stage-days ${s.days_min == null ? 'buy-stage-unavailable' : ''}" role="cell">${periodText}</span>
-          </div>`;
-        }).join('');
-        const stageTable = `<div class="buy-stage-table" role="table" aria-label="${b.strategy_label || `밴드 ${b.band}`} 구조 기반 매수 가격 단계">
-          <div class="buy-stage-row buy-stage-header" role="row">
-            <span role="columnheader">단계</span>
-            <span role="columnheader">매수 가격 범위</span>
-            <span role="columnheader">하락률</span>
-            <span role="columnheader">도달 확률</span>
-            <span role="columnheader">예상 기간</span>
-          </div>
-          ${stepRows || '<div class="buy-stage-unavailable">분석 데이터 부족</div>'}
-        </div>`;
-        const boxBandHtml = Array.isArray(b.box_entry_range) && b.box_entry_range.length === 2 && (b.steps || []).some(step => Array.isArray(step.box_entry_overlap) && step.box_entry_overlap.length === 2)
-          ? `<div class="buy-band-detail" style="color:var(--link)">• ${_escPrediction(b.box_entry_label || '박스 진입')}: ${fmtRange(b.box_entry_range[0], b.box_entry_range[1], isKrx)} · ${_escPrediction((b.box_entry_steps || (b.steps || []).filter(step => step.box_entry_overlap).map(step => step.label)).join(' · '))}에 포함<br>${_escPrediction(b.box_entry_note || '')}</div>` : '';
-        // 가격 근거 등급(구조/단일 지표/변동성 추정)은 제목 옆 배지로만 보여준다.
-        const evidenceColor = ({ structure: 'var(--green)', indicator: 'var(--amber)', volatility: 'var(--orange)' })[b.evidence_level] || 'var(--muted)';
-        const evidenceChip = b.evidence_label
-          ? `<span style="font-size:10.5px;color:${evidenceColor};background:color-mix(in srgb, ${evidenceColor} 12%, transparent);border-radius:3px;padding:1px 5px">${_escPrediction(b.evidence_label)}</span>` : '';
-        // 1차·2차 매수 구간은 가격 표만 보여준다(설명·근거 문구는 응답에만 남긴다). 신규상장 관찰 경고는 남긴다.
-        const detailHtml = isProvisional
-          ? `<div class="buy-band-detail">신규상장 관찰: 가격과 종가·거래량 흐름을 확인하는 범위이며, 실제 주문·진입 판단에는 사용하지 마세요.</div>` : '';
-        return `<div class="buy-band-card" style="${dimStyle}border:1px solid ${isPriority ? 'color-mix(in srgb, ' + bc + ' 33%, transparent)' : 'var(--line-soft)'}">
-          <div class="buy-band-head">
-            <div class="buy-band-title" style="color:${bc}">${b.strategy_label || `밴드 ${b.band}`}${priTag}</div>
-            <div class="buy-band-badges">
-              <span style="font-size:10.5px;color:var(--link);background:color-mix(in srgb, var(--link) 12%, transparent);border-radius:3px;padding:1px 5px">${isProvisional ? '관찰 가격 구간' : (isWaitMode ? '참고 구간' : (b.entry_role || (isRec ? '주 진입' : '소액 탐색 진입')))}</span>
-              ${evidenceChip}
-              ${allocationTag}
-            </div>
-          </div>
-          <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin:-2px 0 7px;padding:5px 7px;border:1px solid color-mix(in srgb, ${bc} 27%, transparent);border-radius:5px;background:color-mix(in srgb, ${bc} 5%, transparent)">
-            <span style="font-size:10.5px;color:var(--muted)">${isProvisional ? '밴드 전체 관찰 가격' : '밴드 전체 매수 가격'}</span>
-            <span style="font-size:11px;font-weight:800;color:${bc};text-align:right;white-space:nowrap">${bandRangeText}</span>
-          </div>
-          ${stageTable}
-          ${boxBandHtml}
-          ${detailHtml}
-        </div>`;
-      };
-
-      // 두 구간은 어떤 종목이든 항상 같은 제목으로 표시한다. 차트 근거가 얇은 종목은 표시를 보류하는 대신
-      // 밴드별 근거 등급(구조/단일 지표/변동성 추정)과 도달 확률을 공개해 신뢰 수준을 직접 판단하게 한다.
-      const evidenceSummary = (bp.price_structure && bp.price_structure.evidence_summary) || {};
-      const evidenceSummaryText = (family) => {
-        const counts = evidenceSummary[family] || {};
-        const parts = [];
-        if (counts.structure) parts.push(`구조 근거 ${counts.structure}`);
-        if (counts.indicator) parts.push(`단일 지표 ${counts.indicator}`);
-        if (counts.volatility) parts.push(`변동성 추정 ${counts.volatility}`);
-        return parts.length ? `근거 등급: ${parts.join(' · ')}` : '';
-      };
-      const provisionalChip = isProvisional
-        ? ' <span style="font-size:10.5px;font-weight:600;color:var(--amber);background:color-mix(in srgb, var(--amber) 12%, transparent);border-radius:3px;padding:1px 5px;vertical-align:middle">관찰 전용</span>'
-        : '';
-      const orderingRelaxed = (bp.price_structure && bp.price_structure.ordering_relaxed) || {};
-      const recSubtitle = [
-        isProvisional ? '데이터 축적 전까지 주문·비중 산정 보류' : (isWaitMode ? '지금은 대기 · 참고용 가격대' : (bp.box_stage_display ? '지지 반등·재시험 확인 후 본 진입' : '1차 구간보다 아래에서 버티는 힘을 확인한 뒤 본 진입')),
-        evidenceSummaryText('recommended'),
-        orderingRelaxed.recommended ? '극단적 변동성으로 현재가 10% 하한에 닿아 밴드 순서 일부 완화' : '',
-      ].filter(Boolean).join(' · ');
-      const recBandsInner = (bp.recommended_bands && bp.recommended_bands.length)
-        ? `<div class="buy-bands-row">${bp.recommended_bands.map((b, i) => renderBandCard(b, i, true)).join('')}</div>`
-        : '<div class="prediction-mini-list">2차 구간을 산정할 지지·변동성 데이터가 부족해 참고 범위 확인 중입니다. 1차 구간과 함께 확인하세요.</div>';
-      const recBandsHtml = `<div class="buy-card recommended" style="padding:12px 14px">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;gap:4px">
-              <div class="buy-label" style="margin-bottom:0;font-size:13px">📍 2차 매수 구간 · 본 진입${provisionalChip}</div>
-              <div style="font-size:11px;color:var(--muted)">${recSubtitle}</div>
-            </div>
-            ${recBandsInner}
-          </div>`;
-
-      const aggTitle = '⚡ 1차 탐색 구간 · 소액 테스트';
-      const aggNote = isProvisional
-        ? '데이터 축적 전까지 주문·비중 산정 보류'
-        : isWaitMode
-        ? '지금은 대기 · 반등 신호 확인 전에는 실행하지 않습니다'
-        : '과거 검증 + 이벤트 위험 반영';
-      const fib = bp.fib || {};
-      const volatilityLabel = ({ expanding: '변동성 확대', contracting: '변동성 수축', normal: '변동성 안정' })[bp.vol_trend] || '변동성 확인 중';
-      const midStructure = fib.f382 != null && fib.f500 != null
-        ? [fib.f382, fib.f500].sort((a, b) => a - b) : null;
-      const entryConfirmation = isProvisional
-        ? '신규상장 관찰 모드입니다. 일봉 20개가 쌓이기 전까지는 이 가격대를 주문·진입 판단에 사용하지 말고, 종가와 거래량 흐름만 확인하세요.'
-        : isWaitMode
-        ? '지금은 대기입니다. 하루 마감이 가격을 지키고 반등 모양+거래 증가가 함께 보일 때까지 주문하지 마세요.'
-        : '조건 충족 때만 접근: 그 가격에서 하루 마감이 버티고 거래가 함께 늘 때만 조금씩 접근하세요.';
-      const sharedEntryHtml = `<div style="font-size:11px;color:${isProvisional || isWaitMode ? 'var(--red)' : 'var(--muted)'};line-height:1.5;margin:0 0 12px">${entryConfirmation}</div>`;
-
-      const aggBandsInner = (bp.aggressive_bands && bp.aggressive_bands.length)
-        ? `<div class="buy-bands-row">${bp.aggressive_bands.map((b, i) => renderBandCard(b, i, false)).join('')}</div>`
-        : '<div class="prediction-mini-list">1차 구간을 산정할 지지·변동성 데이터가 부족해 참고 범위 확인 중입니다. 2차 구간과 함께 확인하세요.</div>';
-      const aggBandsHtml = `<div class="buy-card aggressive" style="padding:12px 14px">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;gap:4px">
-              <div class="buy-label" style="margin-bottom:0;font-size:13px">${aggTitle}${provisionalChip}</div>
-              <div style="font-size:11px;color:var(--muted)">${[aggNote, evidenceSummaryText('aggressive'), orderingRelaxed.aggressive ? '극단적 변동성으로 밴드 순서 일부 완화' : ''].filter(Boolean).join(' · ')}</div>
-            </div>
-            ${aggBandsInner}
-          </div>`;
-
-      const entryBandsHtml = `${aggBandsHtml}${shortEntryHtml || recBandsHtml}`;
-      // ── 영상 OlMBqW3FBes: 박스 실행 플랜(중간선 자석·압력·속도·50:50 청산) ──
-      bpEl.innerHTML = stratBanner + sharedEntryHtml + `<div class="buy-price-grid">${entryBandsHtml}</div>`;
-      if (buyRiskNotesEl) {
-        buyRiskNotesEl.innerHTML = eventRiskHtml;
-      }
-    }
+  const ids = ['prediction-overview-section', 'prediction-scenarios-section', 'buy-price-section', 'risk-grid', 'prediction-levels-section'];
+  const [summaryEl, scenarioEl, entryEl, exitEl, evidenceEl] = ids.map(id => document.getElementById(id));
+  const plan = d.trade_plan;
+  if (!plan || !plan.available) {
+    const reason = _escPrediction((plan && plan.reason) || '매매 계획을 산출하지 못했습니다. 다시 분석해 주세요.');
+    if (summaryEl) summaryEl.innerHTML = `<div class="tp-head"><span class="tp-verdict tp-none">판단 불가</span></div><p class="tp-text">${reason}</p>`;
+    const none = '<div class="tp-muted">근거 자료가 부족해 가격을 만들지 않았습니다.</div>';
+    [scenarioEl, exitEl].forEach(el => { if (el) el.innerHTML = none; });
+    // 두 진입 구간 제목은 자료가 없어도 남긴다(빈 화면 대신 '산출 불가').
+    if (entryEl) entryEl.innerHTML = '<div class="tp-entries">' + [['aggressive', '⚡ 1차 탐색 구간 · 소액 테스트'], ['recommended', '📍 2차 매수 구간 · 본 진입']]
+      .map(([cls, title]) => `<div class="buy-card ${cls} tp-entry"><div class="buy-label">${title}</div><div class="tp-big">산출 불가</div>${none}</div>`).join('') + '</div>';
+    if (evidenceEl) evidenceEl.innerHTML = '';
+    return;
   }
-
-  // ── 리스크 카드 ──
-  const rgEl = document.getElementById('risk-grid');
-  const riskEventBannerEl = document.getElementById('risk-event-banner');
-  if (rgEl && !risk) {
-    rgEl.innerHTML = '<div class="prediction-mini-list">리스크 계산에 필요한 가격·변동성 데이터가 부족합니다.</div>';
-    if (riskEventBannerEl) riskEventBannerEl.innerHTML = '';
+  const t = _tpTools(isKrx);
+  // 단기 대체 진입(미국)은 계획 손절 위에 있을 때만, 1차 카드 안에 접어서 보여준다. 손절 기준은 계획 하나만 쓴다.
+  const short = d.short_entry;
+  let shortHtml = '';
+  if (short && short.active && !(Array.isArray(short.range) && Number(short.range[0]) <= Number(plan.probe.stop))) {
+    const aligned = {...d, short_entry: {...short, invalidation: plan.probe.stop}};
+    shortHtml = t.fold('1차 구간이 멀 때의 단기 대체 진입', renderShortEntryCard(aligned, isKrx));
   }
-  if (rgEl && risk && d.box_range && !d.box_range.legacy_sell_display && !d.box_range.box_tp_display) {
-    rgEl.innerHTML = ['conservative', 'balanced', 'aggressive'].map(key => {
-      const sc = risk[key] || {};
-      const rng = (Array.isArray(sc.target) && sc.target.length === 2) ? sc.target
-        : (Array.isArray(sc.tp_range) && sc.tp_range.length === 2) ? sc.tp_range
-        : (Array.isArray(sc.tp_levels) && sc.tp_levels.length ? [sc.tp_levels[0].price_range ? sc.tp_levels[0].price_range[0] : sc.tp_levels[0].price, sc.tp_levels[sc.tp_levels.length-1].price_range ? sc.tp_levels[sc.tp_levels.length-1].price_range[1] : sc.tp_levels[sc.tp_levels.length-1].price] : null);
-      return `<div class="risk-card ${key}"><div class="risk-icon">${sc.icon || ''}</div><div class="risk-name">${sc.label || key}</div><div class="risk-row"><span class="risk-lbl">🎯 전체 목표 청산 범위</span><span class="risk-tgt">${rng ? fmtRange(rng[0], rng[1], isKrx) : '참고 범위 확인 중'}</span></div><div class="prediction-mini-list">${(sc.target_basis || []).map(_escPrediction).join('<br>')}</div></div>`;
-    }).join('');
-    const stop = (d.pullback_analysis || {}).stop_loss;
-    if (Number.isFinite(stop) && stop > 0) rgEl.innerHTML += `<div class="prediction-mini-list" style="grid-column:1/-1">손절 참고: ${fmt(stop, isKrx)} · 기존 변동성 위험 관리 기준</div>`;
-    const event = d.event_risk || {};
-    if (riskEventBannerEl) riskEventBannerEl.innerHTML = (event.reasons || []).map(reason => `<div class="prediction-mini-list">${_escPrediction(reason)}</div>`).join('');
-  }
-  if (rgEl && risk && (!d.box_range || d.box_range.legacy_sell_display || d.box_range.box_tp_display)) {
-    // ── 이벤트 캘린더 위험 배너 (리스크 그리드 헤더) ──
-    // buy-price에서 계산된 eventRiskHtml을 재사용하되, risk 카드와 동일한 소스(d.event_risk || risk.event_risk)로 재생성하여
-    // 매수 구간과 리스크 관리 간의 결합도를 낮춘다. 점수 0이면 배너 숨김.
-    const _erForRisk = d.event_risk || risk.event_risk || null;
-    const daysToEarnings = Number(_erForRisk && _erForRisk.days_to_earnings);
-    const nearEarningsHtml = Number.isFinite(daysToEarnings) && daysToEarnings >= 0 && daysToEarnings <= 5
-      ? `<div style="font-size:11px;color:var(--amber);margin-top:6px">다음 실적까지 D-${daysToEarnings} — 발표 전후 갭 위험으로 비중 축소 권장</div>`
-      : '';
-    const _riskEventHtml = (_erForRisk && _erForRisk.score > 0) ? `
-        <div style="grid-column:1/-1;background:var(--tint-red-2);border:1px solid color-mix(in srgb, var(--red) 40%, transparent);border-radius:8px;padding:10px 12px;margin-bottom:12px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-            <div style="font-size:12px;font-weight:800;color:var(--red)">📅 이벤트 캘린더 · 리스크 가산 +${_erForRisk.score}점</div>
-            <div style="font-size:11px;color:var(--muted)">실적/FDA/소송/공시 D-5 이내 — 손절 확대·목표 축소 반영</div>
-          </div>
-          <div style="font-size:11px;color:var(--text-2);line-height:1.5">
-            ${(_erForRisk.reasons || []).slice(0,3).map(r => `<div style="display:flex;gap:6px;align-items:flex-start;margin-bottom:2px"><span style="color:var(--red);flex-shrink:0">•</span><span>${r}</span></div>`).join('')}
-          </div>
-          ${nearEarningsHtml}
-        </div>` : '';
-    if (riskEventBannerEl) riskEventBannerEl.innerHTML = _riskEventHtml;
-    const riskEntries = ['conservative', 'balanced', 'aggressive'].map(k => risk[k]).filter(Boolean);
-    if (riskTitleEl) riskTitleEl.textContent = '🛡️ 리스크 관리와 목표 청산';
-    if (!riskEntries.length) {
-      rgEl.innerHTML = '<div class="prediction-mini-list">목표·손절 시나리오를 산정할 데이터가 부족합니다.</div>';
-      return;
-    }
-    const rrColor = rr => rr >= 2.0 ? 'var(--green)' : rr >= 1.5 ? 'var(--amber)' : 'var(--red)';
-    // 📌 눌림목 분석 기반 정밀 가격 — 시나리오 카드에 통합 (별도 섹션 폐지)
-    // 고대비 구분선 — 카드 배경(녹/적 틴트·다크·라이트)에 무관하게 항상 보이도록
-    //   진한 검정 선 + 안쪽 미세 하이라이트(engraved)로 대비 확보. 4개 영역 공통 사용.
-    const DIVIDER = 'border-top:2px solid rgba(0,0,0,0.85);box-shadow:inset 0 2px 0 rgba(255,255,255,0.06)';
-    // 📌 공통 손절선 — 카드별 반복 출력 폐지, 3개 시나리오 카드 하단에 1회만 출력.
-    //    카드 영역 전체 폭으로 표시 (grid-column:1/-1). 정밀 손절선(pullback) 우선, 없으면 중립 시나리오 stop.
-    const _stopPa  = d.pullback_analysis || null;
-    const _stopBal = risk.balanced || risk.conservative || riskEntries[0] || null;
-    let _stopVal = null, _stopPct = null;
-    if (_stopPa && _stopPa.stop_loss != null) {
-      _stopVal = _stopPa.stop_loss; _stopPct = _stopPa.stop_loss_pct;
-    } else if (_stopBal && _stopBal.stop) {
-      _stopVal = _stopBal.stop[0]; _stopPct = _stopBal.stop_pct;
-    }
-    const outlook = d.prediction_outlook || {};
-    const warningZone = (outlook.levels || {}).warning_zone || [];
-    const warningZoneHtml = warningZone.length === 2
-      ? `<div style="margin-top:8px"><div style="font-size:11px;color:var(--muted)">주의 구간</div><div style="font-size:12px;font-weight:700;color:var(--amber);white-space:nowrap">${fmtRange(warningZone[0], warningZone[1], isKrx)}</div><div style="font-size:11px;color:var(--muted);margin-top:2px">지지 회복 전 신규 진입 비중 축소</div></div>` : '';
-    const riskTriggerHtml = (outlook.risk_triggers || []).slice(0, 5)
-      .map(x => `<div style="display:flex;gap:5px;align-items:flex-start;margin-bottom:2px"><span style="color:var(--red)">•</span><span>${x}</span></div>`).join('');
-    const commonStopHtml = (_stopVal == null) ? '' : `
-      <div style="grid-column:1 / -1;background:var(--bg);border-radius:8px;padding:11px 14px;border:1px solid var(--red)">
-        <div style="font-size:11px;color:var(--muted);margin-bottom:5px;text-transform:uppercase;letter-spacing:.05em">손절가</div>
-        <div style="font-size:17px;font-weight:800;color:var(--red)">${fmt(_stopVal, isKrx)}</div>
-        <div style="font-size:11px;color:var(--amber);margin-top:4px">${_stopPct != null ? `현재가 대비 ${_stopPct}% · ` : ''}종가 이탈과 거래량 증가가 함께 나타나면 손실 제한 우선</div>
-        <div style="font-size:11px;color:var(--muted);margin-top:5px">현재 변동성: ${risk.vol_state || '확인 중'} · ${risk.vol_trend || '추세 확인 중'}<br>변동성이 클수록 정상 가격 진폭도 커져 ATR 손절 폭이 넓어지며, 저변동성에서는 기준이 좁아질 수 있습니다.</div>
-        ${warningZoneHtml}
-        ${riskTriggerHtml ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)"><div style="font-size:11px;color:var(--red);font-weight:700;margin-bottom:4px">리스크 확대 조건</div><div style="font-size:11px;color:var(--muted);line-height:1.5">${riskTriggerHtml}</div></div>` : ''}
-      </div>`;
-    const provisionalRiskHtml = risk.provisional
-      ? `<div style="grid-column:1/-1;background:var(--tint-amber);border:1px solid color-mix(in srgb, var(--amber) 33%, transparent);border-radius:8px;padding:10px 12px;font-size:11px;color:var(--text-2);line-height:1.55"><b style="color:var(--amber)">신규상장 관찰 모드</b> · ${_escPrediction(risk.provisional_reason || '가격 범위만 제공하며 도달 가능성과 예상 소요일은 충분한 일봉 확보 후 산정합니다.')}</div>`
-      : '';
-    rgEl.innerHTML = `
-      ${provisionalRiskHtml}
-      ${riskEntries.map(sc => {
-        // ── 눌림목 정밀 목표가 — 1차(중립적) · 2차(공격적)만 복원, 손절/트레일링은 제외 ──
-        const pbHtml = (() => {
-          const pa = d.pullback_analysis || null;
-          if (!pa) return '';
-          const TOL = 0.0025;
-          const tpPrices = (sc.tp_levels || []).map(t => t && t.price).filter(v => v != null);
-          const tpRel = price => {
-            if (price == null || !tpPrices.length) return { type: 'none' };
-            for (let i = 0; i < tpPrices.length; i++) {
-              if (tpPrices[i] && Math.abs(price - tpPrices[i]) / tpPrices[i] <= TOL) return { type: 'eq', n: i + 1 };
-            }
-            const lo = Math.min(...tpPrices), hi = Math.max(...tpPrices);
-            if (price > lo && price < hi) {
-              const s = tpPrices.map((p, i) => ({ p, n: i + 1 })).sort((a, b) => a.p - b.p);
-              for (let i = 0; i < s.length - 1; i++) {
-                if (price >= s[i].p && price <= s[i + 1].p) return { type: 'between', a: s[i].n, b: s[i + 1].n };
-              }
-            }
-            return { type: 'out' };
-          };
-          const targetItem = (price, baseLabel, color, sub, basis, confidence) => {
-            const r = tpRel(price);
-            if (r.type === 'eq')      return { label: baseLabel, rel: `TP${r.n} 연계`, basis, confidence };
-            if (r.type === 'between') return { label: baseLabel, rel: `TP${r.a}~TP${r.b} 구간`, basis, confidence };
-            return { label: baseLabel, value: price, color, sub, basis, confidence };
-          };
-          let items = [];
-          if (sc.label === '중립적' && pa.target_main != null) {
-            const sub = [pa.rr_main != null ? `R/R ${pa.rr_main}:1` : '', pa.target_source || ''].filter(Boolean).join(' · ');
-            items.push(targetItem(pa.target_main, '1차 정밀 목표가', 'var(--green)', sub, pa.target_main_basis, pa.target_main_confidence_pct));
-          } else if (sc.label === '공격적' && pa.target_ext != null) {
-            items.push(targetItem(pa.target_ext, '2차 목표 (돌파 후)', 'var(--link)', '1차 돌파 확인 후 홀딩 기준', pa.target_ext_basis, pa.target_ext_confidence_pct));
-          }
-          if (!items.length) return '';
-          const rows = items.map(it => {
-            const confColor = it.confidence == null ? 'var(--muted)' : it.confidence >= 60 ? 'var(--green)' : it.confidence >= 35 ? 'var(--amber)' : 'var(--orange)';
-            const basisHtml = (it.basis && it.basis.length)
-              ? `<div style="font-size:11px;color:var(--muted);line-height:1.5;margin-top:2px">${it.basis.map(b => `• ${b}`).join('<br>')}</div>`
-              : '';
-            const confHtml = it.confidence != null
-              ? `<div style="font-size:11px;color:var(--muted);margin-top:2px">신뢰도 <b style="color:${confColor}">${it.confidence}%</b></div>`
-              : '';
-            if (it.rel) {
-              return `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:2px">
-                <span style="font-size:11px;color:var(--text-2)">${it.label}</span>
-                <span style="font-size:11px;font-weight:700;color:var(--link);background:color-mix(in srgb, var(--link) 10%, transparent);border-radius:4px;padding:1px 7px">${it.rel}</span>
-              </div>${basisHtml}${confHtml}<div style="margin-bottom:4px"></div>`;
-            }
-            return `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
-                <span style="font-size:11px;color:var(--text-2)">${it.label}</span>
-                <span style="font-size:13px;font-weight:700;color:${it.color}">${fmt(it.value, isKrx)}</span>
-              </div>${it.sub ? `<div style="font-size:11px;color:var(--muted);margin-top:1px">${it.sub}</div>` : ''}${basisHtml}${confHtml}<div style="margin-bottom:4px"></div>`;
-          }).join('');
-          return `<div style="margin-top:8px;padding-top:8px;${DIVIDER}">
-            <div style="font-size:11px;color:var(--muted);margin-bottom:5px">📌 눌림목 정밀가</div>
-            ${rows}
-          </div>`;
-        })();
-        const entryStatusHtml = sc.entry_eligible === false
-          ? `<div style="font-size:11px;color:var(--red);background:color-mix(in srgb, var(--red) 8%, transparent);border:1px solid color-mix(in srgb, var(--red) 33%, transparent);border-radius:5px;padding:5px 7px;margin:-2px 0 8px">${_escPrediction(sc.entry_status || '신규 진입 보류')}</div>`
-          : sc.expected_value_pct != null
-            ? `<div style="font-size:11px;color:var(--muted);margin:-2px 0 8px">비용 반영 기대값 <b style="color:${sc.expected_value_pct > 0 ? 'var(--green)' : 'var(--red)'}">${sc.expected_value_pct > 0 ? '+' : ''}${sc.expected_value_pct}%</b> · ${_escPrediction(sc.entry_status || '')}</div>`
-            : '';
-        const scenarioTargetRange = (Array.isArray(sc.tp_range) && sc.tp_range.length === 2)
-          ? sc.tp_range : (Array.isArray(sc.target) && sc.target.length === 2 ? sc.target
-          : (Array.isArray(sc.tp_levels) && sc.tp_levels.length ? [sc.tp_levels[0].price_range ? sc.tp_levels[0].price_range[0] : sc.tp_levels[0].price, sc.tp_levels[sc.tp_levels.length-1].price_range ? sc.tp_levels[sc.tp_levels.length-1].price_range[1] : sc.tp_levels[sc.tp_levels.length-1].price] : null));
-        return `
-        <div class="risk-card ${sc.label === '보수적' ? 'conservative' : sc.label === '중립적' ? 'balanced' : 'aggressive'}">
-          <div class="risk-icon">${sc.icon}</div>
-          <div class="risk-name">${sc.label}</div>
-          <div class="risk-desc" style="font-size:11px;color:var(--muted);margin-bottom:8px">${sc.desc || '박스 청산 근거 확인'}</div>
-          ${entryStatusHtml}
-          ${sc.box_midline_exit ? `<div class="box-midline-note">🎯 ${_escPrediction(sc.box_midline_exit.label)}: ${fmt(sc.box_midline_exit.price, isKrx)} · ${sc.box_midline_exit.eligible ? '박스 회귀 기준' : '조건 확인 대기'}<br>${_escPrediction(sc.box_midline_exit.reason || '')}</div>` : ''}
-          <div class="risk-row" style="margin-bottom:4px">
-            <span class="risk-lbl">🎯 전체 목표 청산 범위</span>
-            <span class="risk-tgt" style="font-size:12px">${Array.isArray(scenarioTargetRange) && scenarioTargetRange.length === 2 ? fmtRange(scenarioTargetRange[0], scenarioTargetRange[1], isKrx) : '참고 범위 확인 중'}</span>
-          </div>
-          ${(sc.target_basis && sc.target_basis.length) ? `
-          <div style="font-size:11px;color:var(--muted);line-height:1.5;margin-bottom:6px">
-            ${sc.target_basis.map(b => `• ${b}`).join('<br>')}
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;margin-bottom:2px">
-            ${sc.target_confidence_pct != null ? `<span style="font-size:11px;color:var(--muted)">목표가 신뢰도 <b style="color:${sc.target_confidence_pct >= 60 ? 'var(--green)' : sc.target_confidence_pct >= 35 ? 'var(--amber)' : 'var(--orange)'}">${sc.target_confidence_pct}%</b></span>` : ''}
-            ${sc.breakout_probability_pct != null ? `<span style="font-size:11px;color:var(--muted)">저항 돌파확률 <b style="color:var(--link)">${sc.breakout_probability_pct}%</b></span>` : ''}
-          </div>` : ''}
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding-top:8px;${DIVIDER}">
-            <div>
-              <div style="font-size:11px;color:var(--muted)">손절 %</div>
-              <div style="font-size:12px;color:var(--red);font-weight:700">${sc.stop_pct != null ? sc.stop_pct + '%' : '산정 보류'}</div>
-            </div>
-            <div style="text-align:center">
-              <div style="font-size:11px;color:var(--muted)">R/R 비율</div>
-              <div style="font-size:14px;font-weight:800;color:${rrColor(sc.rr_ratio)}">${sc.rr_ratio != null ? sc.rr_ratio + ':1' : '산정 보류'}</div>
-            </div>
-            <div style="text-align:right">
-              <div style="font-size:11px;color:var(--muted)">목표 수익</div>
-              <div style="font-size:12px;color:var(--green);font-weight:700">${sc.return != null ? '+' + sc.return + '%' : '산정 보류'}</div>
-            </div>
-          </div>
-          ${pbHtml}
-          <div style="font-size:11px;color:var(--muted);margin-top:6px;line-height:1.5">💡 ${sc.interpretation || ''}</div>
-          ${(sc.box_exit_unmatched || []).map(item => `<div class="prediction-mini-list">${_escPrediction(item.label)}: ${fmtRange(item.low,item.high,isKrx)} · 기존 TP1~TP5 범위 밖<br>${_escPrediction(item.reason)}</div>`).join('')}
-          ${sc.tp_levels && sc.tp_levels.length ? `
-          <div role="table" aria-label="${sc.label} 목표가 레벨별 도달 가능성" style="margin-top:8px;padding-top:8px;${DIVIDER}">
-            <div class="risk-tp-level risk-tp-head" role="row">
-              <span role="columnheader">단계</span>
-              <span role="columnheader">목표 가격 범위</span>
-              <span role="columnheader">수익률</span>
-              <span role="columnheader">도달 가능성</span>
-              <span role="columnheader">예상 거래일</span>
-            </div>
-            ${sc.tp_levels.map((lv, i) => {
-              const hasProbability = _isFiniteNumber(lv.prob_pct);
-              const isProvisionalLevel = Boolean(risk.provisional || lv.provisional);
-              const tpC = !hasProbability ? 'var(--muted)' : lv.prob_pct >= 65 ? 'var(--green)' : lv.prob_pct >= 45 ? 'var(--amber)' : 'var(--orange)';
-              const probText = !hasProbability ? '산정 보류' : (lv.prob_low_pct != null && lv.prob_high_pct != null
-                ? `${lv.prob_low_pct}~${lv.prob_high_pct}%` : `${lv.prob_pct}%`);
-              const daysText = lv.days_min != null && lv.days_max != null
-                ? `${isProvisionalLevel ? '관찰용 ' : ''}${lv.days_min}~${lv.days_max}일` : _isFiniteNumber(lv.avg_days) ? `${isProvisionalLevel ? '관찰용 ' : '약 '}${lv.avg_days}일` : '기간 산정 보류';
-              const levelRange = Array.isArray(lv.price_range) && lv.price_range.length === 2
-                ? lv.price_range : [lv.price, lv.price];
-              const levelPriceText = fmtRange(levelRange[0], levelRange[1], isKrx);
-              const boxExitHtml = (lv.box_exit_annotations || []).map(item => `<small style="display:block;color:var(--link);font-size:10.5px;white-space:normal" title="${_escPrediction(item.reason || '')}${Array.isArray(item.full_range) ? ' · 전체 박스 목표: ' + fmtRange(item.full_range[0],item.full_range[1],isKrx) : ''}">${_escPrediction(item.label)} ${fmtRange(item.low, item.high, isKrx)} · ${item.eligible ? '확인 조건 충족' : '조건 확인 대기'}</small>`).join('');
-              const levelBackground = lv.highlight_primary_exit
-                ? 'background:linear-gradient(90deg,var(--tint-blue-4),var(--tint-blue-5));box-shadow:inset 3px 0 var(--link),0 0 0 1px color-mix(in srgb, var(--blue) 33%, transparent);'
-                : 'background:var(--bg);';
-              return `<div class="risk-tp-level" role="row" style="${levelBackground}border-radius:5px;padding:5px 7px;margin-bottom:3px">
-                <span role="cell" style="font-size:11px;font-weight:700;color:${tpC}">TP${i+1}</span>
-                <span role="cell" style="font-size:11px;color:var(--text-2);font-weight:600;white-space:nowrap" title="${_escPrediction([lv.basis && lv.basis !== 'ATR 시나리오' ? lv.basis : '', lv.probability_basis || '', lv.price_range_basis || ''].filter(Boolean).join(' · '))}">${levelPriceText}${boxExitHtml}${lv.basis && lv.basis !== 'ATR 시나리오' ? `<small style="display:block;font-size:10.5px;color:var(--faint);font-weight:400;margin-top:1px">${_escPrediction(lv.basis)}</small>` : ''}</span>
-                <span role="cell" style="font-size:11px;color:var(--green)">${_isFiniteNumber(lv.return_pct) ? '+' + lv.return_pct + '%' : '산정 보류'}</span>
-                <span role="cell" style="font-size:11px;color:${tpC}">가능성 ${probText}${isProvisionalLevel && hasProbability ? '<small style="display:block;color:var(--amber)">관찰용 추정</small>' : ''}</span>
-                <span role="cell" style="font-size:11px;color:var(--muted);text-align:right">${daysText}</span>
-              </div>`;
-            }).join('')}
-          </div>` : ''}
-        </div>`;
-      }).join('')}
-      ${commonStopHtml}`;
-  }
+  if (summaryEl) summaryEl.innerHTML = _tpSummaryHtml(plan, t);
+  if (scenarioEl) scenarioEl.innerHTML = _tpScenariosHtml(plan, t);
+  if (entryEl) entryEl.innerHTML = `<div class="tp-entries">${_tpProbeHtml(plan, t, shortHtml)}${_tpMainHtml(plan, t)}</div>`;
+  if (exitEl) exitEl.innerHTML = _tpExitHtml(plan, t);
+  if (evidenceEl) evidenceEl.innerHTML = _tpEvidenceHtml(d, plan, t);
+  _tpBindSizing(plan, t);
 }
 
 // 🎯 단기 최적 매수 구간 · 대체 진입 전략(미국) — 데이터: d.short_entry (market_briefing/short_entry.py)
@@ -27161,101 +26567,6 @@ function renderShortEntryCard(d, isKrx) {
       </div>
     </div>
     ${main}
-  </div>`;
-}
-
-function renderBoxExecutionPlan(d, isKrx) {
-  const ep = d.box_range && d.box_range.execution_plan;
-  if (ep && ep.verdict) return renderBoxDecisionPlan(d, ep, isKrx);
-  return '';  // execution_plan 이 없는 응답에는 예전 중간선 자석·압력·속도 카드를 그리지 않는다
-}
-
-// 🧭 박스 실행 플랜 — 결론(판단·가격·대기·손절·취소)만 보여준다. 계산 근거는 API 응답에 남긴다.
-// 데이터: box_range.execution_plan (market_briefing/box_plan.py, 영상 NOIOQP-7PPM 박스 계단 규칙)
-function renderBoxDecisionPlan(d, ep, isKrx) {
-  const esc = v => _escPrediction(v == null ? '' : String(v));
-  const v = ep.verdict || {};
-  const st = ep.stage || {};
-  const sg = ep.strategy || {};
-  const q = ep.quote || {};
-  const bx = ep.box || null;
-  const pr = ep.prices || {};
-  const tm = ep.timing || {};
-  const tone = ({ buy: 'var(--green)', conditional: 'var(--amber)', watch: 'var(--orange-2)', exclude: 'var(--red)' })[v.key] || 'var(--muted)';
-  const signed = x => _isFiniteNumber(x) ? `${Number(x) > 0 ? '+' : ''}${Number(x).toFixed(2)}%` : '—';
-  const px = x => _isFiniteNumber(x) ? fmt(x, isKrx) : '—';
-  const vsQuote = p => (_isFiniteNumber(p) && _isFiniteNumber(q.price) && Number(q.price) > 0) ? (Number(p) / Number(q.price) - 1) * 100 : null;
-  const row = (k, val, sub) => `<div class="bxp-row"><span class="bxp-k">${k}</span><span class="bxp-v">${val}${sub ? `<span class="bxp-sub">${sub}</span>` : ''}</span></div>`;
-  const left = [];
-  const right = [];
-  if (_isFiniteNumber(q.price)) {
-    left.push(row('현재가', `<b>${px(q.price)}</b>`, `${q.source === 'realtime' ? '실시간 시세' : '마지막 종가'} · 박스는 ${esc(q.last_date || '-')} 완료 일봉 기준`));
-  }
-  if (bx) {
-    const tentative = bx.forming ? '(형성 중·잠정)' : '';
-    left.push(row('박스 하단' + tentative, px(bx.bottom), bx.forming ? `중간 ${px(bx.mid)} · 고점·저점이 3봉 이상 유지돼야 확정` : `중간 ${px(bx.mid)} · 하단 접촉 ${esc(bx.bottom_touches ?? '-')}회`));
-    left.push(row('박스 상단' + tentative, px(bx.top), `높이 ${esc(bx.height_pct ?? '-')}% (${esc(bx.height_atr ?? '-')} ATR) · ${esc(bx.start_date || '-')}부터 ${esc(bx.bars ?? '-')}봉${bx.forming ? '' : ` · 상단 접촉 ${esc(bx.top_touches ?? '-')}회`}`));
-    left.push(row('현재 위치', esc(bx.position_label || '-'), esc((ep.staircase || {}).label || '')));
-  }
-  const entry = pr.entry || null;
-  const condTag = entry && (entry.conditional || v.key !== 'buy') ? '<span class="bxp-cond">조건부</span>' : '';
-  left.push(row(esc((entry && entry.label) || '1차 매수 후보'),
-    entry ? `<b style="color:${tone}">${fmtRange(entry.low, entry.high, isKrx)}</b>${condTag}` : `<span class="bxp-na">${esc(pr.entry_unavailable || '가격 근거를 만들지 못했습니다(원인 미상 — 다시 조회)')}</span>`,
-    entry ? `현재가 대비 ${signed(vsQuote(entry.high))} · ${esc(entry.basis || '')}${entry.condition ? `<br>▶ ${esc(entry.condition)}` : ''}` : ''));
-  if (pr.add && pr.add.condition) {
-    left.push(row('추가 매수', (pr.add.low != null && pr.add.high != null) ? fmtRange(pr.add.low, pr.add.high, isKrx) : '<span class="bxp-na">새 박스 확정 후 산출</span>', esc(pr.add.condition)));
-  }
-  if (pr.trigger && _isFiniteNumber(pr.trigger.price)) {
-    left.push(row(esc(pr.trigger.label || '돌파 확인 가격'), px(pr.trigger.price), `현재가 대비 ${signed(vsQuote(pr.trigger.price))} · ${esc(pr.trigger.condition || '')}`));
-  }
-  const signal = (ep.conditions || []).find(c => c.key === 'signal') || {};
-  right.push(row('매수 조건', esc(tm.confirm_rule || signal.detail || '-'), esc(signal.detail || '')));
-  right.push(row('대기 기준', esc(st.label || '-'), tm.review ? `확인 봉 ${esc(tm.confirm_bars ?? '-')}개 · ${esc(tm.review)}` : ''));
-  const touch = tm.touch || null;
-  const waitText = touch && touch.p_horizon
-    ? `5거래일 내 약 ${esc((touch.p5 || {}).mid ?? '-')}% · ${esc(touch.horizon_days)}거래일 내 약 ${esc(touch.p_horizon.mid)}%` + (Array.isArray(touch.days_if_reached) ? ` · 닿으면 ${esc(touch.days_if_reached[0])}~${esc(touch.days_if_reached[1])}거래일째` : '')
-    : (tm.immediate ? '대기 없음' : (_isFiniteNumber(tm.confirm_bars) && Number(tm.confirm_bars) > 0 ? `최소 ${esc(tm.confirm_bars)}거래일(일봉 마감 확인 기준)` : '가격 도달 시점 예측 불가'));
-  right.push(row('예상 대기 기간', esc(waitText), touch ? `기준가 ${px(touch.level)} · 무추세 변동성 추정(방향 예측 아님)${tm.note ? ' · ' + esc(tm.note) : ''}` : esc(tm.estimate_label || '')));
-  if (pr.stop && _isFiniteNumber(pr.stop.price)) {
-    const stopVsQuote = _isFiniteNumber(pr.stop.pct_from_quote) && Number(pr.stop.pct_from_quote) < 0 ? ` · 현재가 대비 ${signed(pr.stop.pct_from_quote)}` : '';
-    right.push(row('손절 기준' + (entry && entry.conditional ? '(후보 진입 시)' : ''), `<b style="color:var(--red)">${px(pr.stop.price)}</b>`, `${pr.entry ? '진입 기준 ' + signed(pr.stop.pct_from_entry) : '보유 중일 때'}${stopVsQuote} · ${esc(pr.stop.basis || '')}`));
-  }
-  if (pr.holder_stop && _isFiniteNumber(pr.holder_stop.price)) {
-    const breached = _isFiniteNumber(q.price) && Number(q.price) < Number(pr.holder_stop.price);
-    right.push(row('이미 보유 중이라면', `<b style="color:var(--red)">${px(pr.holder_stop.price)}</b>`, `${esc(pr.holder_stop.basis || '')} · ${breached ? '현재가가 이미 이 아래 — 종가 기준 손절 기준 도달' : '이 가격 아래 종가면 손절'}`));
-  }
-  (pr.targets || []).forEach(t => {
-    right.push(row(esc(t.label || '목표'), `<b style="color:var(--green)">${px(t.price)}</b>`, `진입 기준 ${signed(t.pct_from_entry)}${_isFiniteNumber(t.rr) ? ` · ${esc(t.rr)}R` : ''} · ${esc(t.basis || '')}`));
-  });
-  if (_isFiniteNumber(pr.rr)) {
-    right.push(row('예상 손익비', `<b>${esc(pr.rr)} : 1</b>`, `진입 기준가 ${px(pr.entry_ref)}${_isFiniteNumber(pr.rr_t1) ? ` · 1차 목표 ${esc(pr.rr_t1)}R` : ''} · 수수료·세금 미반영`));
-  }
-  const inval = ep.invalidation || [];
-  right.push(row('매수 취소 조건', esc(inval[0] || '-'), inval.slice(1).map(esc).join(' · ')));
-  const checks = (ep.conditions || []).map(c => {
-    const cls = c.ok === true ? 'ok' : c.ok === false ? 'no' : 'na';
-    const mark = c.ok === true ? '✓' : c.ok === false ? '✗' : '–';
-    return `<span class="bxp-check ${cls}">${mark} ${esc(c.label)}<small>${esc(c.detail || '')}</small></span>`;
-  }).join('');
-  const warnings = (ep.warnings || []).map(w => `<div>⚠ ${esc(w)}</div>`).join('');
-  const qa = [['💡 지금 무엇을 해야 하나?', ep.action], ['⏳ 언제 매수할 수 있나?', ep.when], ['⚠️ 언제 계획을 취소하나?', ep.cancel]]
-    .filter(x => x[1]).map(x => `<div class="bxp-qa"><div class="bxp-q">${x[0]}</div><div class="bxp-a">${esc(x[1])}</div></div>`).join('');
-  // 제목 옆 판단 배지와 같은 말을 반복하지 않도록 머리글의 '판단 — ' 접두어는 뗀다(단계명은 '대기 기준' 행에만).
-  const headline = String(v.headline || '');
-  const labelPrefix = `${v.label || ''} — `;
-  const headlineText = v.label && headline.startsWith(labelPrefix) ? headline.slice(labelPrefix.length) : headline;
-  return `<div class="box-tactics bxp" style="border-color:color-mix(in srgb, ${tone} 40%, transparent)">
-    <div class="bxp-head">
-      <div class="box-tactics-title">🧭 박스 실행 플랜</div>
-      <span class="bxp-verdict" style="color:${tone};background:color-mix(in srgb, ${tone} 10%, transparent);border-color:color-mix(in srgb, ${tone} 40%, transparent)">${esc(v.icon || '')} ${esc(v.label || '산출 불가')}</span>
-      ${sg.key && sg.key !== 'none' ? `<span class="bxp-chip">${esc(sg.label)}</span>` : ''}
-    </div>
-    ${headlineText ? `<div class="bxp-headline" style="border-left:3px solid ${tone}">${esc(headlineText)}</div>` : ''}
-    <div class="bxp-qa-grid">${qa}</div>
-    <div class="bxp-table"><div class="bxp-col">${left.join('')}</div><div class="bxp-col">${right.join('')}</div></div>
-    ${checks ? `<div class="bxp-checks">${checks}</div>` : ''}
-    ${warnings ? `<div class="bxp-warn">${warnings}</div>` : ''}
-    <div class="box-tactics-foot">일봉 규칙 기반 판단이며 수익·도달을 보장하지 않습니다. 가격은 호가 단위로 맞춘 값이고 손익비는 수수료·세금 전입니다. 매 거래일 종가 마감 후 다시 계산됩니다.</div>
   </div>`;
 }
 
@@ -27537,8 +26848,8 @@ function _toggleTradeOverlay(checked) {
 // 「통합 가격 지도」「매도·손절 점검」「돌파 매수 점검」 영역은 화면에서 삭제했다. 계산값은 응답의 trade_signal 에 그대로 있고
 // (차트 표식·가격선, 종합 판단, 단기 진입 카드가 사용), 돌파·이탈 네 항목만 진입 전략 카드 안에 한 번만 보여 준다.
 function renderTradeSignal(d, isKrx) {
-  const [verdictEl, entryEl] = ['fx-verdict-section', 'fx-entry-section'].map(id => document.getElementById(id));
-  [verdictEl, entryEl].forEach(el => { if (el) el.innerHTML = ''; });
+  const entryEl = document.getElementById('fx-entry-section');
+  if (entryEl) entryEl.innerHTML = '';
   const ts = d && d.trade_signal;
   const toggle = document.getElementById('ts-overlay-toggle');
   const check = document.getElementById('ts-overlay-check');
@@ -27546,10 +26857,7 @@ function renderTradeSignal(d, isKrx) {
   if (check) check.checked = _tradeOverlayOn;
   if (!ts) return;
 
-  const h = _fxHelpers(isKrx);
-  const merged = ts.merged || null;
-  if (merged && verdictEl) verdictEl.innerHTML = _fxVerdictHtml(merged, h);
-  if (entryEl) entryEl.innerHTML = _fxBreakoutHtml(ts, h);
+  if (entryEl) entryEl.innerHTML = _fxBreakoutHtml(ts, _fxHelpers(isKrx));
 }
 
 function _fxHelpers(isKrx) {
@@ -27560,21 +26868,7 @@ function _fxHelpers(isKrx) {
   };
 }
 
-function _fxVerdictHtml(merged, h) {
-  const v = merged.verdict || {};
-  const views = (merged.views || []).map(x => `<div class="ts-box${x.applied ? '' : ' fx-reference'}">`
-    + `<div class="ts-note" style="margin:0">${h.E(x.name)} · ${h.E(x.role)}</div>`
-    + `<div class="ts-${h.E(x.tone)}" style="font-weight:700">${h.E(x.label)}</div>`
-    + `<div>${h.E(x.detail)}</div></div>`).join('');
-  const changes = (v.changes || []).map(c => `<li><b>${h.E(c.source)}</b> — ${h.E(c.text)}</li>`).join('');
-  return `<div class="ts-head"><span class="ts-badge ts-${h.E(v.tone || 'none')}">종합 · ${h.E(v.headline || '-')}</span>`
-    + `<span class="ts-note" style="margin:0">신규 매수 기준</span></div>`
-    + `<div style="margin-top:6px">${h.E(v.text || '')}</div>`
-    + `<div class="ts-grid3">${views}</div>`
-    + (changes ? `<div class="ts-note">무엇이 확인되면 판단이 달라지나</div><ul class="ts-list">${changes}</ul>` : '');
-}
-
-// 진입 전략 카드 안의 돌파·이탈 분석: 돌파 유형 · 실제 돌파 · 가짜 돌파 · 하방 이탈 (서버가 이미 계산한 상태값)
+// 근거 영역의 돌파·이탈 분석: 돌파 유형 · 실제 돌파 · 가짜 돌파 · 하방 이탈 (서버가 이미 계산한 상태값)
 function _fxBreakoutHtml(ts, h) {
   const E = h.E;
   if (ts.status !== 'ok') {

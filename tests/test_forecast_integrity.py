@@ -78,71 +78,28 @@ def test_volatility_does_not_join_prices_across_missing_bar():
 
 
 def test_forecast_tab_distinguishes_missing_values_and_clears_old_risk():
+    from tests.test_trade_plan_ui_20261225 import page, render
+
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is needed for the browser renderer regression check")
-    source = "function renderPredictionSections" + HTML.split("function renderPredictionSections", 1)[1].split(
-        "function renderTechnicalSignals", 1
-    )[0]
-    payload = {
-        "data_quality": {"status": "데이터 부족", "last_bar_date": "2026-09-18",
-                         "history_bars": 18, "source": "테스트 일봉", "warnings": ["표본 부족"]},
-        "prediction_outlook": {
-            "decision": {"key": "watch", "label": "관망", "tone": "neutral"},
-            "forecast": {"status": "limited", "base_price": 101, "current_price": 100,
-                         "range_p10_p90": [90, 110], "range_return_pct": [-10, 10],
-                         "scenario_probabilities": {"up": None, "sideways": 20, "down": 30},
-                         "sigma_horizon_pct": None},
-            "dynamic_rsi": {"available": True, "lower": None, "rsi": None, "upper": None,
-                            "purchase_timing": {"state": "watch", "conditions": []}},
-            "scenarios": [], "market_context": {"facts": [], "data_gaps": []},
-        },
-        "risk_scenarios": {"provisional": True, "conservative": {
-            "label": "보수적", "icon": "", "desc": "", "target": [98, 104],
-            "stop_pct": -2, "rr_ratio": 1, "return": 3,
-            "tp_levels": [{"price": 103, "return_pct": None, "prob_pct": None,
-                           "avg_days": None}],
-        }},
-    }
-    script = """
-const vm = require('vm');
-const elements = {};
-const sandbox = {
-  document: {getElementById(id) { return elements[id] ||= {innerHTML:'', textContent:''}; }},
-  _isFiniteNumber(v) { return (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && Number.isFinite(Number(v)); },
-  _escPrediction(v) { return String(v == null ? '' : v); },
-  _predictionTone() { return '#8b949e'; },
-  fmt(v) { return v == null ? '—' : String(v); },
-  fmtRange(lo, hi) { return (lo == null || hi == null) ? '—' : String(lo) + '~' + String(hi); },
-};
-vm.createContext(sandbox);
-vm.runInContext(SOURCE, sandbox);
-const data = DATA;
-sandbox.renderForecast(data, true);
-const first = {overview: elements['prediction-overview-section'].innerHTML
-                 + elements['prediction-timing-section'].innerHTML,
-               risk: elements['risk-grid'].innerHTML};
-data.risk_scenarios = null;
-data.buy_price = {};
-sandbox.renderForecast(data, true);
-console.log(JSON.stringify({first, clearedRisk: elements['risk-grid'].innerHTML,
-                            emptyEntry: elements['buy-price-section'].innerHTML}));
-""".replace("SOURCE", json.dumps(source, ensure_ascii=False)).replace(
-        "DATA", json.dumps(payload, ensure_ascii=False)
-    )
-    completed = subprocess.run([node, "-"], input=script, text=True, encoding="utf-8",
-                               capture_output=True, check=True, timeout=20)
-    rendered = json.loads(completed.stdout)
-    assert "데이터 상태: 데이터 부족" not in rendered["first"]["overview"]
-    assert "RSI 미확보" in rendered["first"]["overview"]
-    assert 'prediction-forecast-summary' not in rendered["first"]["overview"]
-    assert "가격 예측 요약" not in rendered["first"]["overview"]
-    assert "가능성 산정 보류" in rendered["first"]["risk"]
-    assert "기간 산정 보류" in rendered["first"]["risk"]
-    assert "리스크 계산에 필요한" in rendered["clearedRisk"]
-    # 무조건 표시 계약: 빈 buy_price에서도 두 구간 제목은 항상 렌더링된다.
-    assert "1차 탐색 구간" in rendered["emptyEntry"]
-    assert "2차 매수 구간" in rendered["emptyEntry"]
+    data = page()
+    data["prediction_outlook"] = {"decision": {"key": "watch", "label": "관망", "tone": "neutral"},
+                                  "dynamic_rsi": {"available": True, "lower": None, "rsi": None, "upper": None,
+                                                  "purchase_timing": {"state": "watch", "conditions": []}},
+                                  "market_context": {"facts": [], "data_gaps": []}}
+    for target in data["trade_plan"]["exits"]["targets"]:
+        target.update(reach_pct=None, days=None, rr=None)
+    out = render(data)
+    assert "RSI 미확보" in out["prediction-timing-section"]
+    targets = out["risk-grid"].split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+    assert targets.count("<td>—<small>—</small></td>") == 3                  # 도달 가능성·기간을 만들지 않는다
+    assert targets.count("<td>—</td>") == 3                                  # 손익비도
+    empty = {"market": "US", "prediction_outlook": data["prediction_outlook"], "buy_price": {},
+             "trade_plan": {"available": False, "reason": "일봉 부족"}}
+    cleared = render(empty, first=data)
+    assert "<tbody>" not in cleared["risk-grid"] and "가격을 만들지 않았습니다" in cleared["risk-grid"]
+    assert "1차 탐색 구간" in cleared["buy-price-section"] and "2차 매수 구간" in cleared["buy-price-section"]
 
 
 def test_completed_dynamic_rsi_renders_entry_price_and_clears_it_when_waiting():
@@ -224,11 +181,11 @@ console.log(JSON.stringify({ready, waiting: elements['prediction-timing-section'
     )
     rendered = json.loads(completed.stdout)
 
-    assert "3단계 완료 · 1차 매수 기준가" in rendered["ready"]
+    assert "3단계 완료 · 동적 RSI 신호 참고가" in rendered["ready"]
     assert "$96.00" in rendered["ready"]
     assert "추격 금지 상한 $97.00" in rendered["ready"]
     assert "dynamic-rsi-buy-plan" in rendered["ready"]
-    assert "3단계 완료 · 1차 매수 기준가" not in rendered["waiting"]
+    assert "3단계 완료 · 동적 RSI 신호 참고가" not in rendered["waiting"]
     assert "$96.00" not in rendered["waiting"]
     # 조건 설명은 가운뎃점에서 잘리거나 두 번 찍히지 않는다
     for detail in ("3봉 전 · RSI가 동적 하단 이하", "가격 저점·RSI 저점의 확정 다이버전스 없음", "매수 신호 1봉 전 확정"):
