@@ -46,6 +46,7 @@ import tempfile
 import shutil
 import re
 import hashlib
+import bisect
 import gzip
 import hmac
 from pathlib import Path
@@ -8805,13 +8806,44 @@ def get_market_weights(market: str) -> dict:
     else:
         return {"trend": 20.0, "momentum": 35.0, "volatility": 25.0, "volume": 20.0, "quality": 0.0}
 
+def market_index_ticker(market: str, symbol: str = "") -> str:
+    """종목이 속한 시장의 대표지수 (KOSPI/KOSDAQ/S&P 500)."""
+    if market != "KRX":
+        return "^GSPC"
+    return "^KQ11" if str(symbol).upper().endswith(".KQ") else "^KS11"
+
+
 def check_market_regime(market: str, symbol: str = "") -> str:
-    """종목 시장의 대표지수 추세를 판단한다 (KOSPI/KOSDAQ/S&P 500)."""
-    if market == "KRX":
-        index_ticker = "^KQ11" if str(symbol).upper().endswith(".KQ") else "^KS11"
-    else:
-        index_ticker = "^GSPC"
-    return _index_regime(index_ticker)
+    """종목 시장의 대표지수 추세를 판단한다."""
+    return _index_regime(market_index_ticker(market, symbol))
+
+
+# 상대강도는 63거래일 수익률 차이다. 200봉 미만만 넘기므로 하이브리드의 '지수 200일선 시장 국면'(점수 상한)은
+# 켜지지 않고 상대강도만 계산된다.
+RS_BARS = 64
+_INDEX_CLOSES: Dict[str, Dict[str, float]] = {}   # 지수 레짐을 볼 때 받은 일봉 종가(날짜 → 값)
+
+
+def aligned_index_closes(dates: list, closes_by_date: Dict[str, float] | None) -> Optional[list]:
+    """종목 일봉 날짜에 맞춘 대표지수 종가(최근 RS_BARS 봉). 지수 값이 없거나 7일 넘게 낡았으면 None.
+
+    지수에 없는 날짜(휴장 차이·장중)는 그 전의 마지막 지수 종가를 쓴다. 뒤 날짜의 값은 쓰지 않는다.
+    """
+    days = [str(d)[:10].replace(".", "-") for d in (dates or [])][-RS_BARS:]
+    known = sorted(closes_by_date or {})
+    if len(days) < 2 or not known:
+        return None
+    out = []
+    for day in days:
+        pos = bisect.bisect_right(known, day) - 1
+        if pos < 0:
+            return None
+        out.append(closes_by_date[known[pos]])
+    try:
+        gap = dt.strptime(days[-1], "%Y-%m-%d") - dt.strptime(known[pos], "%Y-%m-%d")
+    except ValueError:
+        return None
+    return out if gap.days <= 7 else None
 
 
 def _regime_index_name(market: str, symbol: str = "") -> str:
@@ -8910,6 +8942,7 @@ def _index_regime_cached(index_ticker: str) -> Optional[str]:
         if closes is None or len(closes) < 120:
             print(f"[regime][warn] {index_ticker} history insufficient rows={0 if closes is None else len(closes)} -> NEUTRAL")
             return None
+        _INDEX_CLOSES[index_ticker] = {str(day)[:10]: float(value) for day, value in closes.items()}
         return classify_index_regime(
             float(closes.iloc[-1]),
             float(closes.rolling(60).mean().iloc[-1]),
@@ -9771,6 +9804,21 @@ _PREDICTION_LEARNING_EVENTS_CACHE: list[dict] | None = None
 _PREDICTION_LEARNING_EVENTS_CACHE_TS: float = 0.0
 _PREDICTION_LEARNING_EVENTS_CACHE_TTL: float = 600.0
 
+# 서로 다른 종류의 악재가 겹친 수준. 한 종류의 최대값은 18점, 전체 상한은 45점이다.
+EVENT_RISK_HIGH = 28
+# 짧은 한글 낱말은 다른 낱말 속에도 들어 있다("정부도"·"부도덕"의 부도, "우수사례"의 수사, "대피소"의 피소).
+_EVENT_WORD_PATTERNS = {
+    "부도": re.compile(r"(?<![정일내외남북동서상하공거전대학간승안여])부도(?![덕심])"),
+    "수사": re.compile(r"(?<![우특필접교인흡보선실순지다소횟호])수사"),
+    "피소": re.compile(r"(?<![대해커모])피소"),
+}
+
+
+def _event_keyword_hit(keyword: str, text: str) -> bool:
+    pattern = _EVENT_WORD_PATTERNS.get(keyword)
+    return bool(pattern.search(text)) if pattern else keyword.lower() in text
+
+
 def calc_event_risk(symbol: str, market: str, news_items: list | None = None,
                     disclosures: list | None = None, signal_confidence: Dict | None = None) -> Dict:
     """실적/FDA/소송/공시/가이던스 이벤트를 매수 위험 점수로 변환."""
@@ -9808,7 +9856,7 @@ def calc_event_risk(symbol: str, market: str, news_items: list | None = None,
         for group, kws in EVENT_RISK_KEYWORDS.items():
             if group in matched:
                 continue
-            if any(kw.lower() in text for kw in kws):
+            if any(_event_keyword_hit(kw, text) for kw in kws):
                 # A bare FDA mention is not necessarily a clinical event risk
                 # for the analyzed company.
                 if group == "fda" and not any(context in text for context in (
@@ -9827,7 +9875,7 @@ def calc_event_risk(symbol: str, market: str, news_items: list | None = None,
                     points += 12; reasons.append(f"{source}: 희석·관리·거래정지성 공시 위험")
 
     points = int(min(45, points))
-    level = "high" if points >= 28 else "medium" if points >= 12 else "low"
+    level = "high" if points >= EVENT_RISK_HIGH else "medium" if points >= 12 else "low"
     if not reasons:
         reasons.append("확인된 임박 실적·소송·FDA·부정 공시 이벤트 없음")
     return {
@@ -17060,7 +17108,7 @@ def build_prediction_outlook(
     n_valid = len(closes)
     if n_valid < 20:
         decision_key, decision_label, decision_tone = "observation", "신규상장 관찰", "neutral"
-    elif breakdown_count >= 2 or event_score >= 60:
+    elif breakdown_count >= 2 or event_score >= EVENT_RISK_HIGH:
         decision_key, decision_label, decision_tone = "caution", "주의·매수 보류", "negative"
     elif action_key in ("band_a", "split_buy", "recovery_buy") and breakdown_count == 0:
         decision_key, decision_label, decision_tone = "conditional", "조건부 분할 접근", "positive"
@@ -17089,6 +17137,10 @@ def build_prediction_outlook(
                             f"거래량은 {_volume_summary}입니다. "
                             f"{support_label} {_price_label(support_price)} 유지와 거래량 확인 시 단계적 접근을 검토하되, "
                             f"종가 이탈 시 관망을 우선합니다.{flow_summary}")
+    if decision_key == "caution" and event_score >= EVENT_RISK_HIGH:
+        event_reasons = " · ".join(str(r) for r in ((event_risk or {}).get("reasons") or [])[:2])
+        decision_summary = (f"악재 이벤트가 겹쳐 신규 매수를 보류합니다{f'({event_reasons})' if event_reasons else ''}. "
+                            f"{support_label} {_price_label(support_price)} 유지 여부와 후속 공시를 먼저 확인합니다.")
 
     macro = (signal_confidence or {}).get("macro_regime") or {}
     macro_components = macro.get("components") or {}
@@ -18327,7 +18379,11 @@ def _attach_trade_plan(response: Dict, daily: Dict, indicators: Dict, symbol: st
             label = str(decision.get("label") or "주의")
             headline = str((((response.get("box_range") or {}).get("execution_plan") or {}).get("verdict") or {})
                            .get("headline") or "").split(" — ", 1)[-1]
-            cautions.append(f"{label}({headline})" if outlook.get("pre_box_decision") and headline else label)
+            detail = headline if outlook.get("pre_box_decision") else ""
+            event = response.get("event_risk") or {}
+            if not detail and event.get("level") == "high":
+                detail = " · ".join(str(r) for r in (event.get("reasons") or [])[:2])
+            cautions.append(f"{label}({detail})" if detail else label)
         views = (((response.get("trade_signal") or {}).get("merged") or {}).get("views")) or []
         references = [{"name": v.get("name"), "label": v.get("label"), "detail": v.get("detail"),
                        "stance": v.get("stance"), "applied": bool(v.get("applied"))}
@@ -19129,7 +19185,11 @@ def route(path: str, params: Dict) -> Dict:
             _vols    = [float(c) for c in (dd.get("Volume") or []) if c is not None]
             _opens   = [float(c) for c in (dd.get("Open")  or []) if c is not None]
             if len(_closes) >= 20:
+                _bench = aligned_index_closes(
+                    [d for d, c in zip(dd.get("Date") or [], dd.get("Close") or []) if c is not None],
+                    _INDEX_CLOSES.get(market_index_ticker(market, sym)))
                 hybrid_score = enrich_with_hybrid(
+                    bench_closes = _bench,
                     closes      = _closes,
                     highs       = _highs  if len(_highs) == len(_closes) else None,
                     lows        = _lows   if len(_lows)  == len(_closes) else None,
@@ -19265,7 +19325,7 @@ def route(path: str, params: Dict) -> Dict:
                 return sum(1 for w in _name_words if w in t_low) >= min(1, len(_name_words))
             _news_in = [{"title": n.get("title"), "source": n.get("publisher"),
                          "source_type": n.get("source_type") or "google_news",
-                         "published": n.get("published")}
+                         "published": n.get("published_at") or n.get("published")}
                         for n in (news or [])
                         if n.get("title") and _relevant_headline(n.get("title"))]
             # KRX: 네이버 종목뉴스 + 공시 + DART(키 설정 시)를 감정 입력에 병합.
@@ -19274,12 +19334,12 @@ def route(path: str, params: Dict) -> Dict:
             if market == "KRX" and naver:
                 for _n in (naver.get("news") or []):
                     if _n.get("title"):
-                        _news_in.append({"title": _n["title"], "source": "naver",
-                                         "source_type": "naver", "published": _n.get("date")})
+                        _news_in.append({"title": _n["title"], "source": "naver", "source_type": "naver",
+                                         "published": _n.get("published_at") or _n.get("date")})
                 for _d in (naver.get("disclosures") or []):
                     if _d.get("title"):
-                        _news_in.append({"title": _d["title"], "source": "공시",
-                                         "source_type": "disclosure", "published": _d.get("date")})
+                        _news_in.append({"title": _d["title"], "source": "공시", "source_type": "disclosure",
+                                         "published": _d.get("published_at") or _d.get("date")})
                 try:
                     from market_briefing.data_fetcher import fetch_dart_disclosures
                     _code = sym.replace(".KS", "").replace(".KQ", "")
@@ -19289,6 +19349,15 @@ def route(path: str, params: Dict) -> Dict:
                                              "source_type": "dart", "published": _d.get("date")})
                 except Exception:
                     pass
+            # 같은 사건을 다룬 기사·공시가 감성 점수에 여러 번 들어가지 않게 하나로 줄인다.
+            try:
+                from market_briefing.confidence_engine import source_credibility
+                from market_briefing.news_events import one_per_event
+                _news_in = one_per_event(
+                    _news_in, list(_news_terms) + [t for t in _news_tickers if len(t) >= 3],
+                    rank=source_credibility)
+            except Exception as _dedupe_e:
+                _log_route_issue(sym, "news_dedupe", _dedupe_e)
             signal_confidence = build_signal_confidence(
                 technical_score = _tech_sc,
                 ai_score        = _ai_sc,
@@ -21511,6 +21580,9 @@ input::placeholder{color:var(--fainter)}
 /* 토스증권 AI 요약 카드 내부 스타일 */
 .toss-ai-summary{font-size:13px;font-weight:600;color:var(--text);line-height:1.55;margin-top:4px;word-break:keep-all}
 .toss-ai-time{font-size:11px;color:var(--fainter);margin-top:6px}
+.ext-src{font-size:11px;font-weight:700;color:var(--muted);margin-top:8px}
+.ext-link{display:inline-block;font-size:12px;font-weight:600;color:var(--link);padding:6px 0;text-decoration:none}
+.ext-link:hover{text-decoration:underline}
 .toss-ai-spinner{display:inline-block;width:10px;height:10px;border:2px solid var(--line);border-top-color:var(--primary);border-radius:50%;animation:spin .8s linear infinite;vertical-align:middle;margin-right:5px}
 .metric-price-row{display:flex;align-items:flex-start;gap:20px;flex-wrap:nowrap}
 .m-label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
@@ -23085,9 +23157,14 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
         <div class="metric-card metric-volume-card"><div class="m-label">거래량</div><div class="m-value" id="r-vol" style="font-size:18px"></div><div id="r-vol-source" style="font-size:11px;color:var(--muted);margin-top:4px"></div></div>
         <div class="metric-card metric-atr-card"><div class="m-label">하루 평균 움직임(ATR)</div><div class="m-value" id="r-atr" style="font-size:18px"></div><div id="r-atr-pct" style="display:none;font-size:11px;color:var(--muted);margin-top:4px"></div></div>
         <div class="metric-card metric-toss-card" id="r-toss-card">
-          <div class="m-label">외부 요약 · 토스증권 AI</div>
+          <div class="m-label">외부 요약</div>
+          <div class="ext-src">토스증권 AI</div>
           <div class="toss-ai-summary" id="r-toss-summary" style="color:var(--fainter);font-size:11px">-</div>
           <div class="toss-ai-time" id="r-toss-time"></div>
+          <div id="r-daum-brief" hidden>
+            <div class="ext-src">다음 금융 AI 브리핑</div>
+            <a id="r-daum-link" class="ext-link" target="_blank" rel="noopener noreferrer">다음 금융에서 보기 ↗</a>
+          </div>
         </div>
       </div>
       <div id="r-naver-fund" style="display:none" class="card">
@@ -24746,6 +24823,7 @@ function renderResult(d) {
   renderNews(d, isKrx);
   // 토스증권 AI 요약 비동기 로드 (KRX + US 공통, 결과 카드 상단 4번째 메트릭 카드)
   fetchTossAiSummary(d.symbol, d.market);
+  setDaumBriefingLink(d.symbol, d.market);
   // 탭 초기화
   switchTab('chart');
   // 차트는 탭 전환 후 렌더(숨은 상태에서는 크기를 알 수 없다)
@@ -25312,6 +25390,12 @@ function renderHybridSection(d) {
       tooltip: '상승 돌파 신호가 얼마나 믿을 만한지 (0~15점). 10점 이상이면 신뢰도 높음',
       val: bis + '/15점',
       color: bis >= 10 ? C.green : bis >= 5 ? C.yellow : C.gray,
+    },
+    {
+      label: '지수 대비 강도',
+      tooltip: '최근 63거래일(약 3개월) 수익률에서 대표지수 수익률을 뺀 값. 양수면 지수보다 강함',
+      val: typeof hs.rs_pct === 'number' ? (hs.rs_pct > 0 ? '+' : '') + hs.rs_pct.toFixed(1) + '%p' : '—',
+      color: typeof hs.rs_pct !== 'number' ? C.gray : hs.rs_pct > 0 ? C.green : C.red,
     },
     {
       label: '고점 추격',
@@ -30444,6 +30528,27 @@ var _tossAiController = null;
 // 마지막으로 성공 로드된 토스증권 AI 요약 텍스트 (텔레그램 전송 시 참조).
 // 신규 분석/로딩/실패 시 ''로 리셋 → 플레이스홀더가 메시지에 섞이지 않는다.
 var _tossAiSummary = '';
+
+// 다음 금융의 종목별 화면 주소. 다음은 robots.txt 로 자동 수집을 막고 있어(2026-12-25 확인) 서버에서
+// 브리핑 본문을 가져오지 않는다. 사용자가 누르면 그 종목의 다음 화면(AI 브리핑 포함)이 열린다.
+function daumStockUrl(symbol, market) {
+  const s = String(symbol || '').toUpperCase().trim();
+  if (market === 'KRX') {
+    const code = s.split('.')[0];
+    return /^[0-9A-Z]{6}$/.test(code) ? 'https://m.finance.daum.net/domestic/stocks/A' + code : '';
+  }
+  const ticker = s.replace(/-/g, '.');   // Yahoo 의 BRK-B 는 다음에서 US.BRK.B
+  return /^[A-Z][A-Z0-9.]{0,9}$/.test(ticker) ? 'https://m.finance.daum.net/global/stocks/US.' + ticker : '';
+}
+
+function setDaumBriefingLink(symbol, market) {
+  const box = document.getElementById('r-daum-brief');
+  const link = document.getElementById('r-daum-link');
+  if (!box || !link) return;
+  const url = daumStockUrl(symbol, market);
+  box.hidden = !url;
+  if (url) link.href = url; else link.removeAttribute('href');
+}
 
 function fetchTossAiSummary(ticker, market) {
   var cardEl    = document.getElementById('r-toss-card');

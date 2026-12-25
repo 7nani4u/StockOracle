@@ -1,13 +1,15 @@
 """뉴스·공시 제목에서 사건 종류와 방향 표현을 읽고, 같은 사건을 다룬 보도를 한 묶음으로 만든다.
 
-표시 전용이다. 예측 확률·점수에는 넣지 않는다. 시점이 기록된 과거 기사 자료가 없어 예측력을 검증할 수 없기 때문이다
-(README '검증하지 못한 것'). 네트워크를 쓰지 않으며, 제목·요약에 없는 내용은 만들지 않는다.
+사건 종류·방향 표시는 예측 확률·점수에 넣지 않는다. 시점이 기록된 과거 기사 자료가 없어 예측력을 검증할 수 없기
+때문이다(README '검증하지 못한 것'). 묶음만은 ``one_per_event`` 가 감성 점수의 중복 입력을 줄이는 데 쓴다. 네트워크를 쓰지 않으며, 제목·요약에 없는 내용은 만들지 않는다.
 """
 from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence
+
+from market_briefing.forecast_model import parse_news_datetime
 
 VERSION = "2026-12-23.news-events-v1"
 
@@ -79,7 +81,16 @@ def annotate(feeds: Iterable[list[dict[str, Any]] | None], names: Sequence[str] 
     for item in (item for feed in result for item in feed):
         core = _core(item.get("original_title") or item.get("title") or "", names)
         entries.append({"item": item, "at": _time(item), "grams": _grams(core), "numbers": set(re.findall(r"\d+(?:[.,]\d+)*", core))})
-    entries.sort(key=lambda e: (e["at"] is None, e["at"].timestamp() if e["at"] else 0.0))
+    for number, group in enumerate(_group(entries)):
+        for order, entry in enumerate(group):
+            entry["item"].update(event_group=number, report_count=len(group), follow_up=order > 0,
+                                 first_reported_at=group[0]["item"].get("published_at"))
+    return result
+
+
+def _group(entries: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """같은 사건 보도끼리 묶는다. 각 묶음의 첫 항목이 가장 먼저 나온 보도다."""
+    entries = sorted(entries, key=lambda e: (e["at"] is None, e["at"].timestamp() if e["at"] else 0.0))
     groups: list[list[dict[str, Any]]] = []
     for entry in entries:
         for group in groups:
@@ -94,8 +105,35 @@ def annotate(feeds: Iterable[list[dict[str, Any]] | None], names: Sequence[str] 
                 break
         else:
             groups.append([entry])
-    for number, group in enumerate(groups):
-        for order, entry in enumerate(group):
-            entry["item"].update(event_group=number, report_count=len(group), follow_up=order > 0,
-                                 first_reported_at=group[0]["item"].get("published_at"))
-    return result
+    return groups
+
+
+def one_per_event(items: list[dict[str, Any]], names: Sequence[str] = (),
+                  rank: Callable[[dict[str, Any]], float] | None = None) -> list[dict[str, Any]]:
+    """같은 사건을 다룬 보도를 하나로 줄인다(감성 점수 입력용). 입력은 바꾸지 않는다.
+
+    남기는 것은 ``rank`` 가 가장 높은 기사(같으면 먼저 나온 것)이고, ``published_ts`` 는 그 사건이 처음 보도된
+    시각이라 반복 보도가 지난 소식을 새 소식으로 만들지 않는다. 한 묶음에 긍정 표현과 부정 표현의 기사가 함께
+    있으면 뜻이 반대일 수 있으므로 하나씩 남긴다. 제목이 크게 다르게 쓰인 보도는 묶이지 않는다.
+    """
+    entries = []
+    for order, item in enumerate(items or []):
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "")
+        core = _core(title, names)
+        entries.append({"item": item, "order": order, "tone": classify(title)["tone"],
+                        "at": parse_news_datetime(item.get("published_at") or item.get("published") or item.get("date")),
+                        "grams": _grams(core), "numbers": set(re.findall(r"\d+(?:[.,]\d+)*", core))})
+    chosen = []
+    for group in _group(entries):
+        first = group[0]["at"]
+        positive = [e for e in group if e["tone"] == "positive"]
+        negative = [e for e in group if e["tone"] == "negative"]
+        for members in ((positive, negative) if positive and negative else (group,)):
+            best = max(members, key=lambda e: rank(e["item"]) if rank else 0.0)   # 같은 값이면 앞(먼저 나온 것)
+            item = dict(best["item"])
+            if first is not None:
+                item["published_ts"] = first.timestamp()
+            chosen.append((best["order"], item))
+    return [item for _, item in sorted(chosen, key=lambda row: row[0])]

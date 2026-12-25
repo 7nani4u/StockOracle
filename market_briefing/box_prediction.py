@@ -410,7 +410,10 @@ def apply_box_prediction(response, dd, *, in_progress=False):
         outlook["box_tactics_status"] = regime_key
         outlook["forecast_basis_note"] = "통계적 가격 분포와 영상 기반 박스 전환의 실행 조건은 별도; 예측 분포가 진입 허용을 뜻하지 않음"
         decision = outlook.setdefault("decision", {})
-        if action in {"wait_breakdown", "wait_support"}:
+        # 악재 이벤트로 낸 '주의'는 박스의 '진입 확인 대기'로 누그러뜨리지 않는다.
+        keep_event_caution = (action == "wait_support" and decision.get("key") == "caution"
+                              and (response.get("event_risk") or {}).get("level") == "high")
+        if action in {"wait_breakdown", "wait_support"} and not keep_event_caution:
             outlook["pre_box_decision"] = deepcopy(decision)
             decision.update(key="caution" if action == "wait_breakdown" else "watch",
                             label="박스 전환 실패·신규 진입 보류" if action == "wait_breakdown" else "박스 진입 확인 대기",

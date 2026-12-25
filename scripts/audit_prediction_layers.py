@@ -158,7 +158,7 @@ def _as_dd(frame: pd.DataFrame) -> Dict[str, list]:
 
 
 def evaluate_ticker(ix, ticker: str, prices: pd.DataFrame, regimes: pd.Series, stride: int,
-                    max_rows: int = 0) -> List[Dict[str, Any]]:
+                    max_rows: int = 0, bench: Optional[Dict[str, float]] = None) -> List[Dict[str, Any]]:
     """한 종목의 모든 평가 시점에 대해 예측 체인을 실행하고 선행 결과와 함께 한 행씩 반환한다."""
     from market_briefing.confidence_engine import build_signal_confidence
     from market_briefing.correlation_engine import correlate_and_narrow
@@ -190,6 +190,8 @@ def evaluate_ticker(ix, ticker: str, prices: pd.DataFrame, regimes: pd.Series, s
                                  "conf": int(round(float(pattern.get("completion_score") or pattern.get("conf") or 0)))})
             patterns = ix._deduplicate_pattern_types(patterns)
             hybrid = enrich_with_hybrid(
+                bench_closes=ix.aligned_index_closes(
+                    [d for d, c in zip(dd["Date"], dd["Close"]) if c is not None], bench),
                 closes=[float(c) for c in dd["Close"] if c is not None],
                 highs=[float(c) for c in dd["High"] if c is not None],
                 lows=[float(c) for c in dd["Low"] if c is not None],
@@ -367,12 +369,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.limit:
         tickers = tickers[:args.limit]
     regimes = {}
+    index_closes = {}
     for key, symbol in REGIME_INDEX.items():
         prices = load_prices(symbol, args.offline)
         if prices is None:
             print(f"[audit] 지수 {symbol} 없음 — 해당 시장 레짐은 NEUTRAL 로 처리", flush=True)
             continue
         regimes[key] = regime_series(prices, ix.classify_index_regime)
+        index_closes[key] = {day.strftime("%Y-%m-%d"): float(value) for day, value in prices["Close"].items()}
 
     rows: List[Dict[str, Any]] = []
     for number, ticker in enumerate(tickers, 1):
@@ -383,7 +387,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         market = "KRX" if ticker.endswith((".KS", ".KQ")) else "US"
         key = ("KQ" if ticker.endswith(".KQ") else "KS") if market == "KRX" else "US"
         series = regimes.get(key, pd.Series("NEUTRAL", index=prices.index))
-        rows.extend(evaluate_ticker(ix, ticker, prices, series, args.stride))
+        rows.extend(evaluate_ticker(ix, ticker, prices, series, args.stride, bench=index_closes.get(key)))
         print(f"[audit] {number}/{len(tickers)} {ticker} 누적 {len(rows)}행", flush=True)
 
     summary = summarize(rows)

@@ -735,6 +735,9 @@ def _source_credibility(item: Dict) -> float:
     return _DEFAULT_SRC_CRED
 
 
+source_credibility = _source_credibility
+
+
 def analyze_news_sentiment(news_items: List[Dict]) -> Dict[str, Any]:
     """뉴스 헤드라인 감정 분석 — FinBERT 우선, 실패 시 키워드, 최근성 감쇠 가중.
 
