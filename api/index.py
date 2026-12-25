@@ -23643,7 +23643,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
           <option value="^KS200">KOSPI 200</option>
           <option value="QQQ">NASDAQ 100 (QQQ)</option>
         </select>
-        <button onclick="loadImmuneFull(true)" style="background:var(--surface-3);border:1px solid var(--line);border-radius:8px;padding:8px 14px;color:var(--muted);font-size:13px;cursor:pointer"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
+        <button onclick="loadImmuneFull(true)" style="background:var(--surface-3);border:1px solid var(--line);border-radius:8px;padding:8px 14px;color:var(--muted);font-size:13px;cursor:pointer;white-space:nowrap;flex-shrink:0"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
       </div>
     </div>
     <div id="immune-loading" style="text-align:center;padding:40px;color:var(--muted)">
@@ -29393,7 +29393,7 @@ function _coChangesTable(changes, note, cur) {
     return '<tr><td>' + _escPrediction(c.date) + '</td><td style="text-align:left">' + _escPrediction(c.firm || '—') +
       '</td><td style="text-align:left">' + grade + act + '</td><td>' + target + '</td></tr>';
   }).join('');
-  return '<div class="co-sub">최근 등급·목표가 변경 (최근 180일)</div><div class="co-wrap"><table class="co-table"><thead><tr>' +
+  return '<div class="co-sub">최근 등급·목표가 변경 (최근 180일)</div><div class="co-wrap" tabindex="0" role="region" aria-label="최근 등급·목표가 변경 표"><table class="co-table"><thead><tr>' +
     '<th>날짜</th><th style="text-align:left">증권사</th><th style="text-align:left">투자의견</th><th>목표가</th></tr></thead><tbody>' +
     rows + '</tbody></table></div>';
 }
@@ -29429,7 +29429,7 @@ function _coStatementTable(rows, cur, withGross) {
   const line = (label, cell, show) => show === false ? '' :
     '<tr><td>' + label + '</td>' + rows.map(r => '<td>' + cell(r) + '</td>').join('') + '</tr>';
   const has = key => rows.some(r => r[key] != null);
-  return '<div class="co-wrap"><table class="co-table"><thead>' + head + '</thead><tbody>' +
+  return '<div class="co-wrap" tabindex="0" role="region" aria-label="실적 추이 표"><table class="co-table"><thead>' + head + '</thead><tbody>' +
     line('매출', r => _coMoney(r.revenue, cur), has('revenue')) +
     line('　전년 동기비', r => _coYoy(r.revenue_yoy_pct, r.revenue_yoy_label), has('revenue')) +
     line('영업이익', r => _coMoney(r.operating_income, cur), has('operating_income')) +
@@ -29449,7 +29449,7 @@ function _coSurpriseTable(items, beats, cur) {
   const rows = items.map(s => '<tr><td>' + _escPrediction(s.date) + '</td><td>' + _coEps(s.estimate, cur) + '</td><td>' +
     _coEps(s.reported, cur) + '</td><td>' + _coPct(s.surprise_pct) + '</td></tr>').join('');
   return '<div class="co-sub">EPS 예상 대비 실적 — 최근 ' + items.length + '분기 중 ' + beats + '분기 상회</div>' +
-    '<div class="co-wrap"><table class="co-table"><thead><tr><th>발표일</th><th>예상</th><th>실적</th><th>서프라이즈</th></tr></thead><tbody>' +
+    '<div class="co-wrap" tabindex="0" role="region" aria-label="EPS 예상 대비 실적 표"><table class="co-table"><thead><tr><th>발표일</th><th>예상</th><th>실적</th><th>서프라이즈</th></tr></thead><tbody>' +
     rows + '</tbody></table></div>';
 }
 
@@ -29497,7 +29497,7 @@ function renderCompanyEvents(e, cur) {
       _coStat('최근 12개월 배당', d.ttm_amount != null ? _coEps(d.ttm_amount, cur) : '—', d.ttm_payments ? d.ttm_payments + '회 지급' : '') +
       _coStat('시가배당률', d.ttm_yield_pct != null ? d.ttm_yield_pct.toFixed(2) + '%' : '—', '12개월 합 ÷ 현재가') + '</div>';
     if (d.history && d.history.length) {
-      html += '<div class="co-wrap"><table class="co-table"><thead><tr><th>배당락일</th><th>주당 배당</th></tr></thead><tbody>' +
+      html += '<div class="co-wrap" tabindex="0" role="region" aria-label="배당 내역 표"><table class="co-table"><thead><tr><th>배당락일</th><th>주당 배당</th></tr></thead><tbody>' +
         d.history.map(h => '<tr><td>' + _escPrediction(h.date) + '</td><td>' + _coEps(h.amount, cur) + '</td></tr>').join('') +
         '</tbody></table></div>';
     }
@@ -31980,7 +31980,10 @@ function _buildImmuneHtml(d, cfg, core) {
 
   // ── 페이지 전환 ──
   function syncTabbar(page) {
-    const key = page === 'analysis' ? 'home' : page === 'scan' ? 'scan' : RECO_PAGES.includes(page) ? 'reco' : '';
+    // 분석 화면은 홈과 종목 결과가 같은 페이지라, 홈이 가려져 있으면 '분석'으로 표시한다.
+    const home = $('state-empty');
+    const analysis = home && home.style.display === 'none' ? 'result' : 'home';
+    const key = page === 'analysis' ? analysis : page === 'scan' ? 'scan' : RECO_PAGES.includes(page) ? 'reco' : '';
     document.querySelectorAll('.tabbar button').forEach(button => {
       if (button.dataset.tab === key) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
@@ -31994,6 +31997,11 @@ function _buildImmuneHtml(d, cfg, core) {
     syncTabbar(page);
     if (page === 'scan') applyScanDefault();
     if (moved) { $('main').scrollTop = 0; window.scrollTo(0, 0); }
+  };
+  const baseSetState = setState;
+  setState = function (state) {
+    baseSetState(state);
+    syncTabbar(currentPage);
   };
   // 상단 검색창은 모든 화면에 있으므로, 분석을 시작하면 분석 화면으로 먼저 옮긴다.
   const baseAnalyze = analyze;

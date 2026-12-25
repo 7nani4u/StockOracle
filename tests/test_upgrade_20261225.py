@@ -289,17 +289,56 @@ def _theme_tokens():
 
 
 def test_theme_text_colours_meet_contrast():
+    """테마가 정하지 않은 색은 원래 화면의 값을 물려받으므로, 합쳐진 결과로 검사한다."""
     themes = _theme_tokens()
-    checked = 0
-    for (layout, mode), tokens in themes.items():
-        surfaces = [tokens[k] for k in ("--bg", "--surface") if k in tokens]
-        for name in ("--text", "--muted", "--faint", "--fainter"):
-            if name not in tokens:
-                continue
-            for surface in surfaces:
-                checked += 1
-                assert _ratio(tokens[name], surface) >= 4.5, (layout, mode, name, surface, round(_ratio(tokens[name], surface), 2))
-    assert checked >= 12, themes.keys()
+    root_dark = _tokens(re.search(r"(?m)^:root\{([^}]*)\}", app.HTML).group(1))
+    root_light = _tokens(re.search(r'(?m)^:root\[data-theme="light"\]\{([^}]*)\}', app.HTML).group(1))
+    for layout in ("terminal", "meridian", "horizon"):
+        for mode in ("dark", "light"):
+            tokens = {**root_dark, **(root_light if mode == "light" else {}),
+                      **themes.get((layout, "any"), {}), **themes.get((layout, mode), {})}
+            for name in ("--text", "--muted", "--faint", "--fainter"):
+                for surface in (tokens["--bg"], tokens["--surface"]):
+                    assert _ratio(tokens[name], surface) >= 4.5, (layout, mode, name, surface, round(_ratio(tokens[name], surface), 2))
+
+
+# ── 제목 이모지 정리와 하단 메뉴 표시 ────────────────────────────────────
+
+def _node(script: str):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is needed to run page script")
+    return json.loads(subprocess.run([node, "-"], input=script, text=True, encoding="utf-8",
+                                     capture_output=True, check=True, timeout=20).stdout)
+
+
+def test_heading_cleanup_keeps_warnings_and_market_flags():
+    pattern = re.search(r"const LEAD = (/.*/u);", (ROOT / "web" / "ui.js").read_text(encoding="utf-8")).group(1)
+    headings = ["🔬 종목 진단", "🛡️ 시장 위험 면역 시스템", "✅ 눌림목 조건 점검", "⚠️ 위험 경고", "🇰🇷 국내 장기 투자 추천", "주요 뉴스"]
+    out = _node(f"console.log(JSON.stringify({json.dumps(headings, ensure_ascii=False)}.map(t => t.replace({pattern}, ''))));")
+    assert out == ["종목 진단", "시장 위험 면역 시스템", "눌림목 조건 점검", "⚠️ 위험 경고", "🇰🇷 국내 장기 투자 추천", "주요 뉴스"]
+
+
+@pytest.mark.parametrize("page, home_display, current", [
+    ("analysis", "block", "home"),
+    ("analysis", "none", "result"),     # 종목 결과를 보는 중에는 '분석'
+    ("scan", "none", "scan"),
+    ("us-surge", "none", "reco"),
+])
+def test_mobile_tabbar_marks_the_screen_in_view(page, home_display, current):
+    start = app.HTML.index("function syncTabbar(page)")
+    source = app.HTML[start:app.HTML.index("const baseShowPage", start)]
+    out = _node(f"""
+const RECO_PAGES = ['kr-longterm', 'kr-surge', 'us-longterm', 'us-surge'];
+const buttons = ['home', 'result', 'scan', 'reco', 'menu'].map(tab => ({{dataset: {{tab}}, on: false,
+  setAttribute() {{ this.on = true; }}, removeAttribute() {{ this.on = false; }}}}));
+const $ = () => ({{style: {{display: {json.dumps(home_display)}}}}});
+global.document = {{querySelectorAll: () => buttons}};
+{source}
+syncTabbar({json.dumps(page)});
+console.log(JSON.stringify(buttons.filter(b => b.on).map(b => b.dataset.tab)));
+""")
+    assert out == [current]
 
 
 # ── 기본 화면 (2026-12-25 사용자 선택: 예측) ─────────────────────────────

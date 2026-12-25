@@ -267,6 +267,11 @@
     return h('p', {class: 'so-past' + (past.trend.distinct ? '' : ' so-weak')},
       past.trend.distinct ? text : text + ' — 우연과 구분되는 차이는 아닙니다.');
   }
+  function pastSection(item) {
+    const line = pastLine(item);
+    if (!line || state.layout !== 'horizon') return line;
+    return h('details', {class: 'so-details'}, h('summary', {}, '과거 기록 비교'), line);
+  }
   function regimeCard(item) {
     const kr = item.market === 'KRX';
     if (!item.available) {
@@ -284,7 +289,7 @@
           h('div', {}, h('dt', {}, '분산일(25일)'), h('dd', {}, item.pressure === 'unknown' ? '판정 불가' : `${item.distribution_count}일`)),
           h('div', {}, h('dt', {}, '추세'), h('dd', {}, item.trend_label)),
           h('div', {}, h('dt', {}, '200일선 대비'), h('dd', {}, signed(item.vs_ma200_pct, 1))))),
-      pastLine(item),
+      pastSection(item),
       h('small', {class: 'so-asof'}, `${item.as_of} 마감 기준`));
   }
   // 터미널: 지수 한 곳을 두 줄로. 과거 기록 비교는 접어 둔다.
@@ -428,6 +433,19 @@
     [['so-key-history', '실제 종가'], ['so-key-center', '기준 경로'], ['so-key-80', '80% 구간'], ['so-key-90', '90% 구간']]
       .map(([cls, label]) => h('li', {}, h('i', {class: cls}), label)));
 
+  const move = (value, now) => signed((value / now - 1) * 100, 1);
+  // '142,199 – 239,876원' — 좁으면 두 값 사이에서만 줄이 바뀐다.
+  const priceRange = (low, high, kr) => [h('span', {}, `${money(low, kr).replace(/원$/, '')} –`), ' ', h('span', {}, money(high, kr))];
+  // 예측 화면: 그래프 오른쪽 끝의 작은 글씨를 읽지 않아도 되도록 핵심 수치를 위에 크게 적는다.
+  function fanStats(model) {
+    const cell = (label, value, note) => h('div', {}, h('dt', {}, label), h('dd', {}, value), h('dd', {class: 'so-fan-note'}, note));
+    return h('dl', {class: 'so-fan-stats'},
+      cell('기준 경로', money(model.center, model.kr), `현재 대비 ${move(model.center, model.now)}`),
+      cell('80% 구간', priceRange(model.p10, model.p90, model.kr), `${move(model.p10, model.now)} ~ ${move(model.p90, model.now)}`),
+      cell('90% 구간', priceRange(model.p05, model.p95, model.kr), `${move(model.p05, model.now)} ~ ${move(model.p95, model.now)}`),
+      cell('목표일', model.f.target_date || `+${model.days}일`, `${model.days}거래일 뒤`));
+  }
+
   const phone = window.matchMedia('(max-width: 600px)');
   function rangeTable(model) {
     const cols = [['하단 90%', model.p05], ['하단 80%', model.p10], ['기준', model.center], ['상단 80%', model.p90], ['상단 90%', model.p95]];
@@ -534,6 +552,7 @@
   const insight = h('section', {id: 'so-insight', 'aria-label': '예측과 위험 요약'});
   function renderInsight() {
     insight.textContent = '';
+    renderContext();
     const d = state.result;
     if (!d || state.layout === 'classic') return;
     const model = forecastOf(d);
@@ -563,7 +582,7 @@
           box('위험', 'risk', riskBlock(d))),
         box(`앞으로 ${model.ok ? model.days : 22}거래일 가격 범위`, 'range', model.ok ? [rangeBar(model), methodNote(model)] : forecastMissing()));
     } else {
-      const fan = box(`${model.ok ? model.days : 22}거래일 예측 구간`, 'fan', model.ok ? [legend(), fanChart(model, d.chart_data || {}),
+      const fan = box(`${model.ok ? model.days : 22}거래일 예측 구간`, 'fan', model.ok ? [fanStats(model), legend(), fanChart(model, d.chart_data || {}),
         h('details', {class: 'so-details'}, h('summary', {}, '표로 보기'), rangeTable(model)), methodNote(model)] : forecastMissing());
       if (model.ok) fan.querySelector('.so-actions').append(h('p', {class: 'so-now-price'}, '현재 ', h('b', {}, money(model.now, model.kr)),
         h('span', {class: dirClass(d.pct_change, model.kr)}, signed(d.pct_change))));
@@ -575,6 +594,42 @@
         model.ok ? scenarios(d, model) : null);
     }
   }
+
+  // ── 예측 화면의 상단 요약 — 예측 그래프가 화면 밖으로 나가면 전광판 자리를 대신한다 ──
+  const context = h('button', {type: 'button', class: 'so-context', hidden: true,
+    onclick: () => { const fan = document.getElementById('so-i-fan'); if (fan) fan.scrollIntoView({behavior: 'smooth', block: 'start'}); }});
+  function renderContext() {
+    context.textContent = '';
+    const d = state.result;
+    const model = d && state.layout === 'horizon' ? forecastOf(d) : null;
+    if (!model || !model.ok) return;
+    const block = (cls, label, ...value) => h('span', {class: cls}, h('small', {}, label), h('b', {}, value));
+    append(context, [
+      block('so-context-price', d.company || d.symbol, money(model.now, model.kr), ' ', h('em', {class: dirClass(d.pct_change, model.kr)}, signed(d.pct_change))),
+      block('so-context-range', `${model.days}일 80% 구간`, priceRange(model.p10, model.p90, model.kr)),
+      block('so-context-center', '기준 경로', money(model.center, model.kr)),
+      icon('up')]);
+    context.setAttribute('aria-label', `${d.company || d.symbol} 예측 그래프로 올라가기. 현재 ${money(model.now, model.kr)}, ${model.days}거래일 80% 구간 ${money(model.p10, model.kr)}에서 ${money(model.p90, model.kr)}`);
+  }
+  let contextFrame = 0;
+  function updateContext() {
+    contextFrame = 0;
+    const topbar = document.querySelector('.topbar');
+    const fan = document.getElementById('so-i-fan');
+    // offsetParent 가 없으면 다른 화면(홈·스캔)을 보고 있다.
+    const bar = topbar ? topbar.getBoundingClientRect().bottom : 0;
+    const show = state.layout === 'horizon' && !!topbar && !!fan && fan.offsetParent !== null && context.childNodes.length > 0
+      && fan.getBoundingClientRect().bottom < Math.max(0, bar);
+    // 좁은 화면은 상단바가 함께 밀려 올라가므로, 그때는 요약을 화면 위에 띄운다.
+    const floating = show && bar <= 0;
+    const ticker = document.getElementById('market-ticker');
+    if (floating && context.parentNode !== document.body) document.body.append(context);
+    else if (!floating && context.parentNode === document.body && ticker) ticker.after(context);
+    context.classList.toggle('so-context-floating', floating);
+    context.hidden = !show;
+    root.toggleAttribute('data-so-context', show && !floating);
+  }
+  const queueContext = () => { if (!contextFrame) contextFrame = requestAnimationFrame(updateContext); };
 
   // ── 결과 머리글의 '관심 추가' ──
   const watchToggle = h('button', {type: 'button', class: 'alert-result-btn so-watch-toggle', hidden: true,
@@ -683,6 +738,8 @@
       button.setAttribute('aria-checked', String(button.getAttribute('data-so-layout') === layout)));
     nav.remove(); steps.remove(); statusLine.remove(); dock.remove();
     const core = document.getElementById('market-core');
+    const weekly = document.getElementById('weekly-forecast');
+    if (core && weekly) { if (layout === 'horizon') core.before(weekly); else core.after(weekly); }
     if (layout === 'terminal' || layout === 'horizon') {
       dock.append(watch.node, regime.node);
       // 좁은 화면에는 오른쪽 열을 둘 자리가 없어 본문 아래에 둔다.
@@ -700,6 +757,9 @@
     const metrics = document.querySelector('#state-result .metrics-grid');
     if (metrics) { if (layout === 'horizon') metrics.before(insight); else metrics.after(insight); }
     renderRegime();
+    if (layout === 'classic') untidyHeadings(); else tidyHeadings(document.body);
+    renderContext();
+    queueContext();
   }
 
   function toast(text) {
@@ -735,6 +795,38 @@
     new MutationObserver(() => swapMarks(host)).observe(host, {childList: true, subtree: true, characterData: true});
   }
 
+  // ── 새 테마의 제목 앞 장식 이모지 — 지우지 않고 감춰 두어 기존 화면으로 돌아가면 그대로 보인다.
+  // 제목만 다룬다. 경고(⚠)와 국기(KR·US 구분), 본문·배지의 상태 기호는 건드리지 않는다.
+  const HEADINGS = 'h2,h3,.card-title,.drawer-title,.diag-dim-label,.buy-label,.sig-cell-label,.kr-lt-status-badge,.charm-detail-name,.section-nav button,#immune-killswitch>div:first-child,#immune-crisis>div:first-child';
+  const LEAD = /^\s*(?:(?!⚠)\p{Extended_Pictographic}[\uFE0F\u200D]*)+\s*/u;
+  function tidyHeading(heading) {
+    let node = heading.firstChild;
+    while (node && node.nodeType === 3 && !node.nodeValue.trim()) node = node.nextSibling;
+    if (!node || node.nodeType !== 3) return;
+    const lead = node.nodeValue.match(LEAD);
+    if (!lead || lead[0].length === node.nodeValue.length) return;
+    node.nodeValue = node.nodeValue.slice(lead[0].length);
+    node.before(h('span', {class: 'so-emoji', 'aria-hidden': 'true', 'data-so-tidy': true}, lead[0]));
+  }
+  function tidyHeadings(node) {
+    const element = node.nodeType === 1 ? node : node.parentElement;
+    if (!element || state.layout === 'classic') return;
+    const own = element.closest(HEADINGS);
+    if (own) tidyHeading(own);
+    element.querySelectorAll(HEADINGS).forEach(tidyHeading);
+  }
+  function untidyHeadings() {
+    document.querySelectorAll('[data-so-tidy]').forEach(span => {
+      const next = span.nextSibling;
+      if (next && next.nodeType === 3) { next.nodeValue = span.textContent + next.nodeValue; span.remove(); }
+      else span.replaceWith(span.textContent);
+    });
+  }
+  function watchHeadings() {
+    new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => tidyHeadings(node))))
+      .observe(document.body, {childList: true, subtree: true});
+  }
+
   // ── 로딩·오류 상태: 새 테마는 결과 모양의 뼈대와 선 아이콘을 쓴다.
   let errorTitle = null;
   function updateErrorTitle() {
@@ -755,9 +847,16 @@
   // ── 시작 ──
   function init() {
     watchMarks();
+    watchHeadings();
     dressStates();
     const themeToggle = document.getElementById('theme-toggle');
     if (themeToggle) themeToggle.before(picker);
+    const ticker = document.getElementById('market-ticker');
+    if (ticker) ticker.after(context);
+    document.addEventListener('scroll', queueContext, {capture: true, passive: true});
+    window.addEventListener('resize', queueContext);
+    const resultState = document.getElementById('state-result');
+    if (resultState) new MutationObserver(queueContext).observe(resultState, {attributes: true, attributeFilter: ['style']});
     // 토스 요약이 없는 카드는 새 테마에서 빈칸으로 두지 않는다.
     const toss = document.getElementById('r-toss-summary');
     if (toss) {
@@ -770,7 +869,7 @@
     if (alertButton) alertButton.before(watchToggle);
 
     document.addEventListener('so:result', event => { state.result = event.detail; renderWatchToggle(); renderInsight(); });
-    document.addEventListener('so:page', event => { activePage = event.detail; markNav(); });
+    document.addEventListener('so:page', event => { activePage = event.detail; markNav(); queueContext(); });
     window.addEventListener('storage', event => { if (event.key === WATCH_KEY) { renderWatch(); renderWatchToggle(); refreshQuotes(); } });
     narrow.addEventListener('change', arrange);
     phone.addEventListener('change', renderInsight);
