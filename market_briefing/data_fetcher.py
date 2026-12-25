@@ -33,6 +33,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .deadline_cache import Source, SourcePool
+from .core_summary import headline_impact
 from .news_events import annotate as annotate_news
 
 import math
@@ -682,7 +683,8 @@ def fetch_us_market_news(limit: int = 6) -> list[dict]:
         })
     leads = [row for row in annotate_news([rows])[0] if not row["follow_up"]]
     leads.sort(key=lambda row: row["published_at"], reverse=True)
-    return [{key: row[key] for key in ("title", "link", "source", "published_at")} for row in leads[:limit]]
+    return [{**{key: row[key] for key in ("title", "link", "source", "published_at")}, "impact": headline_impact(row["title"])}
+            for row in leads[:limit]]
 
 
 def fetch_us_news_context(force: bool = False) -> dict:

@@ -22740,25 +22740,38 @@ input:focus-visible,select:focus-visible{outline-offset:0}
 .search-kbd{position:absolute;right:10px;top:9px;font:600 11px/1 ui-monospace,Menlo,Consolas,monospace;color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:4px 7px;pointer-events:none}
 #ticker-input:focus ~ .search-kbd{display:none}
 .topbar #analyze-btn{width:auto;margin:0;height:40px;padding:0 18px;font-size:14px;border-radius:10px;white-space:nowrap}
-/* 상단 전광판: 한국·미국 장 상태, 지수, 뉴스가 옆으로 흐른다 */
-.ticker{flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:38px;padding:0 4px 0 6px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}
-.ticker-window{flex:1;min-width:0;overflow:hidden;white-space:nowrap;-webkit-mask-image:linear-gradient(90deg,transparent,#000 18px,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(90deg,transparent,#000 18px,#000 calc(100% - 18px),transparent)}
-.ticker-track,.ticker-set{display:inline-flex;align-items:center;vertical-align:top;height:36px}
-.ticker-item{display:inline-flex;align-items:center;gap:7px;padding:0 22px;font-size:13px;color:var(--text);text-decoration:none;white-space:nowrap}
+/* 상단 전광판: 한국·미국 장 상태, 지수, 뉴스를 한 건씩 보여 준다. 왼쪽 ▲▼ 로 지나간 것을 다시 본다 */
+.ticker{flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:38px;padding:0 4px 0 5px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}
+.ticker-nav{display:flex;flex-direction:column;flex-shrink:0}
+.ticker-nav button{position:relative;width:22px;height:17px;border:0;border-radius:5px;padding:0;background:transparent;color:var(--muted);font-size:9px;line-height:1;cursor:pointer}
+.ticker-nav button:hover{background:var(--surface-3);color:var(--text)}
+/* 보이는 크기는 작게 두고 누를 수 있는 범위만 넓힌다 */
+.ticker-nav button::after{content:'';position:absolute;left:-6px;right:-4px;top:0;bottom:0}
+#ticker-prev::after{top:-3px}
+#ticker-next::after{bottom:-3px}
+.ticker-window{flex:1;min-width:0;height:36px;overflow:hidden}
+.ticker-track{display:flex;align-items:center;height:100%}
+.ticker-item{display:flex;align-items:center;gap:6px;width:100%;min-width:0;font-size:13px;line-height:1.25;color:var(--text);text-decoration:none;white-space:nowrap}
 a.ticker-item:hover .ticker-title,a.ticker-item:focus-visible .ticker-title{text-decoration:underline}
 a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px;border-radius:6px}
+.ticker-chips{display:flex;align-items:center;gap:inherit;flex-shrink:0}
+.ticker-item .cn-impact{margin-top:0}
+.ticker-item.tight .ticker-chips{flex-direction:column;align-items:stretch;gap:2px;text-align:center}
+.ticker-item.tight .ticker-tag,.ticker-item.tight .cn-impact{font-size:10px;line-height:14px;padding:0 5px;border-radius:5px}
+.ticker-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* 한 줄에 다 안 들어가면: 뉴스는 언론사·시각을 빼고 제목을 두 줄까지, 장 상태·지수는 아래 줄로 넘긴다 */
+.ticker-item.long .ticker-source{display:none}
+.ticker-item.long .ticker-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+.ticker-item.long:not(.news){flex-wrap:wrap;row-gap:0;align-content:center}
 .ticker-tag{font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;background:color-mix(in srgb,var(--primary) 18%,transparent);color:var(--link)}
 .ticker-tag.us{background:color-mix(in srgb,var(--amber) 20%,transparent);color:var(--text)}
 .ticker-dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex-shrink:0}
 .ticker-dot.open{background:var(--green)}
 .ticker-dot.extended{background:var(--amber)}
+.ticker-dot,.ticker-meta{flex-shrink:0}
 .ticker-meta{font-size:11px;color:var(--muted)}
 .ticker-toggle{flex-shrink:0;width:30px;height:30px;border:0;border-radius:50%;background:var(--surface-3);color:var(--muted);font-size:10px;cursor:pointer}
 .ticker-toggle:hover{color:var(--text)}
-/* '동작 줄이기' 설정에서는 흐르지 않고 한 건씩 바꿔 보여 준다 */
-.ticker.still .ticker-track{display:flex;min-width:0}
-.ticker.still .ticker-item{min-width:0;max-width:100%;overflow:hidden;padding:0 18px}
-.ticker.still .ticker-title{overflow:hidden;text-overflow:ellipsis}
 .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--text-3);cursor:pointer;flex-shrink:0}
 .icon-btn:hover{border-color:var(--primary);color:var(--text)}
 #theme-toggle .icon-sun{display:none}
@@ -22812,14 +22825,6 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 #page-scan tbody tr:hover td{background:var(--surface-3)}
 #page-scan tbody td:nth-child(10){white-space:normal;word-break:keep-all;min-width:128px}
 
-/* 홈 — 시작 안내, 미국 시장 화면 */
-.quick-start{display:flex;gap:14px;align-items:flex-start;border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:14px 16px;margin-bottom:16px}
-.quick-start ol{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex:1;list-style:none;counter-reset:qs;margin:0;padding:0}
-.quick-start li{counter-increment:qs;font-size:12px;color:var(--muted);line-height:1.55}
-.quick-start li b{display:block;font-size:13px;color:var(--text)}
-.quick-start li b::before{content:counter(qs);display:inline-flex;width:18px;height:18px;margin-right:6px;border-radius:50%;background:color-mix(in srgb,var(--primary) 20%,transparent);color:var(--link);font-size:11px;align-items:center;justify-content:center;vertical-align:-3px}
-.quick-start .quick-close{border:0;background:transparent;color:var(--muted);font-size:20px;line-height:1;cursor:pointer;min-width:32px;min-height:32px}
-
 /* 글자 크기를 키운 만큼 좁아지는 칸의 줄바꿈·넘침 방지 */
 .wf-hit,.wf-miss{white-space:nowrap}
 #period-select{font-size:12px}
@@ -22860,18 +22865,12 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
   .topbar #hamburger{order:0}
   .topbar #theme-toggle{order:2}
   .topbar .ticker{order:3;flex:1 1 100%}
-  .ticker-item{font-size:12px;padding:0 16px}
+  .ticker-item{font-size:12px;gap:5px}
   .topbar #analyze-btn{display:none}
   .search-kbd{display:none}
   .topbar #ticker-input{font-size:16px;padding-right:12px}
   .tabs{top:108px}
   .card[data-anchor]{scroll-margin-top:164px}
-  /* 모바일 첫 화면은 시세가 먼저 보이도록 안내를 한 줄 단계 표시로 줄인다 */
-  .quick-start{padding:8px 8px 8px 12px;gap:8px;align-items:center}
-  .quick-start ol{grid-template-columns:repeat(3,auto);justify-content:space-between;gap:6px}
-  .quick-start li{font-size:0}
-  .quick-start li b{display:flex;align-items:center;font-size:12px}
-  .quick-start li b::before{margin-right:4px}
   .tabbar{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:130;background:var(--surface);border-top:1px solid var(--line);padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
   .tabbar button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;border:0;background:transparent;color:var(--muted);font-size:11px;font-weight:600;cursor:pointer;border-radius:10px}
   .tabbar button[aria-current="page"]{color:var(--link);background:color-mix(in srgb,var(--primary) 14%,transparent)}
@@ -22958,23 +22957,18 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
     </div>
     <button id="analyze-btn" type="button" onclick="analyze()">분석</button>
     <div class="ticker" id="market-ticker" role="region" aria-label="한국·미국 시장 소식 전광판">
+      <div class="ticker-nav">
+        <button type="button" id="ticker-prev" aria-label="이전 소식">▲</button>
+        <button type="button" id="ticker-next" aria-label="다음 소식">▼</button>
+      </div>
       <div class="ticker-window" id="ticker-window"><div class="ticker-track" id="ticker-track"><span class="ticker-item">시장 소식을 불러오는 중입니다</span></div></div>
-      <button type="button" class="ticker-toggle" id="ticker-toggle" aria-pressed="false" aria-label="전광판 멈추기">❚❚</button>
+      <button type="button" class="ticker-toggle" id="ticker-toggle" aria-label="전광판 멈추기">❚❚</button>
     </div>
     <button type="button" class="icon-btn" id="theme-toggle" aria-label="라이트 모드로 전환"><svg class="ui-icon icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z"/></svg><svg class="ui-icon icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
   </header>
   <!-- 분석 페이지 -->
   <div id="page-analysis">
     <div id="state-empty">
-
-      <aside class="quick-start" id="quick-start" aria-label="처음 사용 안내">
-        <ol>
-          <li><b>종목 찾기</b>위 검색창에 종목명이나 코드를 입력합니다. 키보드 <kbd>/</kbd> 로 바로 이동합니다.</li>
-          <li><b>진단 읽기</b>'규칙 기반 진단' 탭에서 판단의 근거를 확인합니다.</li>
-          <li><b>예측 범위 확인</b>'예측' 탭의 가격 범위는 조건부 추정이며 확정 가격이 아닙니다.</li>
-        </ol>
-        <button type="button" class="quick-close" aria-label="안내 닫기">×</button>
-      </aside>
 
       <!-- 1. 📊 시장 현황 (지수 + 시장 무드) -->
       <div id="market-core" class="home-section">
@@ -32243,13 +32237,14 @@ function _buildImmuneHtml(d, cfg, core) {
     repaintCharts();
   }
 
-  // ── 상단 전광판: 한국·미국의 장 상태 · 지수 · 뉴스가 돌아가며 흐른다 ──
+  // ── 상단 전광판: 한국·미국의 장 상태 · 지수 · 뉴스를 한 건씩 돌아가며 보여 준다 ──
   let currentPage = 'analysis';
   const RECO_PAGES = ['kr-longterm', 'us-longterm', 'kr-surge', 'us-surge'];
   const US_INDICES = [['^GSPC', 'S&P 500'], ['^DJI', '다우존스'], ['^IXIC', '나스닥'], ['^VIX', 'VIX']];
   const KR_INDICES = [['KOSPI', '코스피'], ['KOSDAQ', '코스닥'], ['KOSPI200', 'KOSPI 200']];
-  const TICKER_SPEED = 60;   // px/초
-  const ticker = {items: [], html: '', animation: null, stopped: false, held: false, index: 0};
+  const TICKER_MS = 5000, TICKER_MANUAL_MS = 10000;   // 자동으로 넘기는 간격, ▲▼ 로 고른 뒤 머무는 시간
+  const IMPACT = {positive: ['cn-positive', '호재'], negative: ['cn-negative', '악재'], neutral: ['cn-neutral', '중립']};
+  const ticker = {items: [], html: '', index: 0, due: 0, stopped: false, held: false};
   const stillMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let sessions = null;
   let usNews = [];
@@ -32270,11 +32265,12 @@ function _buildImmuneHtml(d, cfg, core) {
     return part.month === today.month && part.day === today.day ? `${part.hour}:${part.minute}` : `${part.month}/${part.day}`;
   }
 
-  function tickerItem(market, body, link) {
-    const tag = `<span class="ticker-tag${market === 'us' ? ' us' : ''}">${market === 'us' ? '미국' : '국내'}</span>`;
+  function tickerItem(market, body, link, kind, badge) {
+    const chips = `<span class="ticker-chips"><span class="ticker-tag${market === 'us' ? ' us' : ''}">${market === 'us' ? '미국' : '국내'}</span>${badge || ''}</span>`;
+    const name = `ticker-item${kind ? ` ${kind}` : ''}`;
     return link
-      ? `<a class="ticker-item" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${tag}${body}</a>`
-      : `<span class="ticker-item">${tag}${body}</span>`;
+      ? `<a class="${name}" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${chips}${body}</a>`
+      : `<span class="${name}">${chips}${body}</span>`;
   }
   function sessionItem(key, market) {
     const session = sessions && sessions[key];
@@ -32312,7 +32308,10 @@ function _buildImmuneHtml(d, cfg, core) {
     const item = (market, news) => {
       const link = /^https?:\/\//i.test(news.link || '') ? news.link : '';
       const meta = [news.source, newsTime(news.published_at || news.date)].filter(Boolean).join(' · ');
-      return tickerItem(market, `<span class="ticker-title">${esc(news.title)}</span><span class="ticker-meta">${esc(meta)}</span>`, link);
+      // 호재·악재·중립은 홈 '주요 뉴스'와 같은 판정·색이다.
+      const [impactClass, impactText] = IMPACT[news.impact === 'positive' || news.impact === 'negative' ? news.impact : 'neutral'];
+      return tickerItem(market, `<span class="ticker-title" title="${esc(news.title)}">${esc(news.title)}</span><span class="ticker-meta ticker-source">${esc(meta)}</span>`, link, 'news',
+        `<span class="cn-impact ${impactClass}">${impactText}</span>`);
     };
     const kr = (core.top_news || []).slice(0, 6), us = usNews.slice(0, 6), out = [];
     for (let i = 0; i < Math.max(kr.length, us.length); i++) {
@@ -32322,13 +32321,32 @@ function _buildImmuneHtml(d, cfg, core) {
     return out;
   }
 
-  function holdTicker() {
-    if (!ticker.animation) return;
-    if (ticker.stopped || ticker.held) ticker.animation.pause();
-    else ticker.animation.play();
+  // 제목이 한 줄에 다 안 들어가는지(또는 장 상태·지수가 칸을 넘는지) 재서 'long' 표시를 붙인다.
+  function fitItem() {
+    const track = $('ticker-track'), item = track && track.firstElementChild;
+    if (!item) return;
+    item.classList.remove('long', 'tight');
+    const title = item.querySelector('.ticker-title');
+    if ((title && title.scrollWidth > title.clientWidth + 1) || item.scrollWidth > track.clientWidth + 1) item.classList.add('long');
+    // 두 줄로도 모자라면 시장·판정 표시를 위아래로 쌓아 제목 칸을 넓힌다.
+    if (title && title.scrollHeight > title.clientHeight + 1) item.classList.add('tight');
   }
-  function showOneItem() {
-    $('ticker-track').innerHTML = ticker.items[ticker.index % ticker.items.length] || '';
+  // direction: 1 다음(아래에서 올라옴), -1 이전(위에서 내려옴), 0 제자리. '동작 줄이기'에서는 바로 바꾼다.
+  function showItem(direction) {
+    const track = $('ticker-track'), count = ticker.items.length;
+    if (!track || !count) return;
+    ticker.index = ((ticker.index % count) + count) % count;
+    track.innerHTML = ticker.items[ticker.index];
+    fitItem();
+    const item = track.firstElementChild;
+    if (direction && !stillMotion.matches && item && item.animate) {
+      item.animate([{transform: `translateY(${direction * 100}%)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: 260, easing: 'ease-out'});
+    }
+  }
+  function moveTicker(step, stay) {
+    ticker.index += step;
+    ticker.due = Date.now() + stay;
+    showItem(step);
   }
   function paintTicker() {
     const track = $('ticker-track');
@@ -32338,58 +32356,37 @@ function _buildImmuneHtml(d, cfg, core) {
     const html = items.join('');
     if (!items.length || html === ticker.html) return;
     if (track.contains(document.activeElement)) return;   // 키보드로 읽는 중에는 바꾸지 않는다
+    const same = items.indexOf(ticker.items[ticker.index]);   // 보던 항목이 있으면 그 자리에서 이어 간다
+    if (same >= 0) ticker.index = same;
     ticker.items = items;
     ticker.html = html;
-    $('market-ticker').classList.toggle('still', stillMotion.matches);
-    const passed = ticker.animation ? Number(ticker.animation.currentTime) || 0 : 0;
-    if (ticker.animation) { ticker.animation.cancel(); ticker.animation = null; }
-    if (stillMotion.matches) { showOneItem(); return; }
-    // 같은 내용을 두 벌 이어 붙이고 한 벌 길이만큼 옮기면 끊김 없이 돈다. 내용이 짧으면 창을 채울 만큼 되풀이한다.
-    track.innerHTML = `<div class="ticker-set">${html}</div>`;
-    const single = track.firstElementChild.offsetWidth;
-    if (!single) { ticker.html = ''; return; }
-    const set = `<div class="ticker-set">${html.repeat(Math.max(1, Math.ceil($('ticker-window').clientWidth / single)))}</div>`;
-    track.innerHTML = set + set;
-    const copy = track.lastElementChild;
-    copy.setAttribute('aria-hidden', 'true');
-    copy.querySelectorAll('a').forEach(link => { link.tabIndex = -1; });
-    const width = track.firstElementChild.offsetWidth;
-    const duration = width / TICKER_SPEED * 1000;
-    ticker.animation = track.animate([{transform: 'translateX(0)'}, {transform: `translateX(-${width}px)`}], {duration, iterations: Infinity});
-    ticker.animation.currentTime = passed % duration;
-    holdTicker();
+    ticker.due = ticker.due || Date.now() + TICKER_MS;
+    showItem(0);
   }
-  function repaintTicker() { ticker.html = ''; paintTicker(); }
 
   function initTicker() {
     const area = $('ticker-window'), button = $('ticker-toggle');
-    area.addEventListener('mouseenter', () => { ticker.held = true; holdTicker(); });
-    area.addEventListener('mouseleave', () => { ticker.held = area.contains(document.activeElement); holdTicker(); });
-    area.addEventListener('focusin', event => {
-      ticker.held = true;
-      // 초점이 간 기사가 창 안에 보이도록 그 위치로 옮긴다.
-      if (ticker.animation) {
-        const offset = event.target.getBoundingClientRect().left - $('ticker-track').getBoundingClientRect().left;
-        ticker.animation.currentTime = Math.max(0, offset - 20) / TICKER_SPEED * 1000;
-        holdTicker();
-      }
-      area.scrollLeft = 0;
-    });
-    area.addEventListener('focusout', () => { ticker.held = false; holdTicker(); });
+    const hold = on => { ticker.held = on; if (!on) ticker.due = Date.now() + TICKER_MS; };
+    area.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') hold(true); });
+    area.addEventListener('pointerleave', event => { if (event.pointerType === 'mouse') hold(false); });
+    // 키보드 초점만 붙잡는다. 터치로 기사를 연 뒤 초점이 남아 전광판이 멈춰 있지 않게 한다.
+    area.addEventListener('focusin', event => { if (event.target.matches(':focus-visible')) hold(true); });
+    area.addEventListener('focusout', () => hold(false));
+    $('ticker-prev').addEventListener('click', () => moveTicker(-1, TICKER_MANUAL_MS));
+    $('ticker-next').addEventListener('click', () => moveTicker(1, TICKER_MANUAL_MS));
     button.addEventListener('click', () => {
       ticker.stopped = !ticker.stopped;
       button.textContent = ticker.stopped ? '▶' : '❚❚';
       button.setAttribute('aria-label', ticker.stopped ? '전광판 다시 움직이기' : '전광판 멈추기');
-      holdTicker();
+      ticker.due = Date.now() + TICKER_MS;
     });
     setInterval(() => {
-      if (!stillMotion.matches || ticker.stopped || ticker.held || document.hidden || !ticker.items.length) return;
-      ticker.index += 1;
-      showOneItem();
-    }, 6000);
-    if (stillMotion.addEventListener) stillMotion.addEventListener('change', repaintTicker);
+      if (ticker.stopped || ticker.held || document.hidden || !ticker.items.length || Date.now() < ticker.due) return;
+      moveTicker(1, TICKER_MS);
+    }, 500);
     let resizing = 0;
-    window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(repaintTicker, 250); });
+    window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(fitItem, 250); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitItem);
     paintTicker();
   }
 
@@ -32590,11 +32587,6 @@ function _buildImmuneHtml(d, cfg, core) {
       else toggleSidebar();
     });
   });
-  const quick = $('quick-start');
-  if (quick) {
-    if (store.get('so_quickstart') === '0') quick.remove();
-    else quick.querySelector('.quick-close').addEventListener('click', () => { quick.remove(); store.set('so_quickstart', '0'); });
-  }
   new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => {
     if (node.nodeType === 1) makeFocusable(node);
   }))).observe(document.body, {childList: true, subtree: true});

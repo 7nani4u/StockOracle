@@ -39,6 +39,9 @@ def _auto_impact(title: str) -> str:
     return "neutral"
 
 
+headline_impact = _auto_impact     # 전광판의 미국 소식도 홈 뉴스와 같은 판정을 쓴다
+
+
 def _annotate(obj: dict) -> None:
     """impact → impact_label 주입."""
     impact = obj.get("impact")

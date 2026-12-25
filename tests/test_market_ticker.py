@@ -1,4 +1,4 @@
-"""상단 전광판(한국·미국 장 상태·지수·뉴스)과 함께 바뀐 화면·휴일 표기."""
+"""상단 전광판(한국·미국 장 상태·지수·뉴스를 한 건씩, ▲▼ 로 되짚기)과 함께 바뀐 화면·휴일 표기."""
 from __future__ import annotations
 
 import json
@@ -43,7 +43,8 @@ def test_us_news_is_newest_first_and_one_per_event(monkeypatch):
     assert [n["source"] for n in news] == ["example.test", "가나뉴스"]        # 최신순, 뒤따른 보도는 뺀다
     assert news[1]["title"] == "뉴욕증시 3대 지수 일제히 상승 마감 산타랠리 기대감"
     assert news[0]["published_at"] == "2026-12-25T10:00:00+09:00"
-    assert set(news[0]) == {"title", "link", "source", "published_at"}
+    assert set(news[0]) == {"title", "link", "source", "published_at", "impact"}
+    assert [n["impact"] for n in news] == ["neutral", "positive"]        # 홈 뉴스와 같은 판정
 
 
 def test_us_news_failure_is_reported_not_cached(monkeypatch):
@@ -64,8 +65,11 @@ def test_us_news_route(monkeypatch):
 
 def test_page_has_ticker_and_not_the_removed_parts():
     assert 'id="market-ticker"' in app.HTML and "fetch('/api/market/us-news')" in app.HTML
-    for gone in ('class="market-switch"', 'id="session-pill"', "market-us", "us-home", 'id="model-status"', "예측 모델별 성적"):
+    for gone in ('class="market-switch"', 'id="session-pill"', "market-us", "us-home", 'id="model-status"', "예측 모델별 성적",
+                 "quick-start", "quick-close", "so_quickstart", "처음 사용 안내", "TICKER_SPEED", "ticker-set"):
         assert gone not in app.HTML, gone
+    nav = app.HTML[app.HTML.index('id="market-ticker"'):app.HTML.index('id="ticker-window"')]
+    assert nav.index('id="ticker-prev"') < nav.index('id="ticker-next"')      # ▲▼ 는 내용의 왼쪽
 
 
 def test_holiday_name_is_korean_even_when_the_server_locale_is_english():
@@ -91,11 +95,55 @@ let renderMarketCore = () => {};
 BLOCK
 console.log(JSON.stringify({items: newsItems({top_news: [
   {title: '<img src=x onerror=alert(1)>', source: '"><b>', link: 'javascript:alert(1)', date: '2026-12-25 14:34'},
-  {title: '정상 기사', source: '언론사', link: 'https://example.test/a', date: ''}]})}));
+  {title: '정상 기사', source: '언론사', link: 'https://example.test/a', date: '', impact: 'positive'},
+  {title: '판정 값이 이상한 기사', source: '언론사', link: '', impact: '"><i>'}]})}));
 """.replace("BLOCK", block)
-    first, second = _node(harness)["items"]
+    first, second, third = _node(harness)["items"]
     assert "<img" not in first and "javascript:" not in first and "<b>" not in first and first.startswith("<span")
-    assert second.startswith('<a class="ticker-item" href="https://example.test/a"') and 'rel="noopener noreferrer"' in second
+    assert second.startswith('<a class="ticker-item news" href="https://example.test/a"') and 'rel="noopener noreferrer"' in second
+    # 시장 → 호재·중립·악재 → 제목 → 언론사 순서. 모르는 판정 값은 중립으로 보인다.
+    assert re.search(r'ticker-tag">국내</span><span class="cn-impact cn-positive">호재</span></span><span class="ticker-title"', second)
+    assert second.index('class="ticker-title"') < second.index('ticker-source">언론사')
+    assert 'cn-neutral">중립' in third and "<i>" not in third
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 미설치")
+def test_ticker_moves_back_and_forth_one_item_at_a_time():
+    block = SOURCE[SOURCE.index("  // ── 상단 전광판"):SOURCE.index("  // ── 페이지 전환")]
+    harness = """
+const window = {matchMedia: () => ({matches: true})};
+let shown = '';
+const track = {set innerHTML(v) { shown = v; }, get firstElementChild() { return null; }, contains: () => false};
+const $ = () => track, esc = v => String(v), document = {activeElement: null};
+let renderMarketCore = () => {};
+BLOCK
+ticker.items = ['a', 'b', 'c'];
+const seen = [];
+for (const step of [1, 1, 1, -1, -1]) { moveTicker(step, 1000); seen.push(shown); }
+console.log(JSON.stringify({seen, waits: ticker.due > Date.now()}));
+""".replace("BLOCK", block)
+    assert _node(harness) == {"seen": ["b", "c", "a", "c", "b"], "waits": True}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 미설치")
+def test_long_titles_are_marked_so_the_source_is_hidden():
+    block = SOURCE[SOURCE.index("  function fitItem()"):SOURCE.index("  // direction: 1 다음")]
+    harness = """
+let title, item, flags;
+const track = {clientWidth: 200, get firstElementChild() { return item; }};
+const $ = () => track;
+BLOCK
+const run = (width, height) => {
+  flags = new Set(['long', 'tight']);
+  title = {clientWidth: 120, scrollWidth: width, clientHeight: 32, scrollHeight: height};
+  item = {scrollWidth: 200, classList: {add: c => flags.add(c), remove: (...c) => c.forEach(x => flags.delete(x))}, querySelector: () => title};
+  fitItem();
+  return [...flags].sort().join(' ');
+};
+console.log(JSON.stringify({short: run(120, 32), long: run(122, 32), longer: run(122, 48)}));
+""".replace("BLOCK", block)
+    assert _node(harness) == {"short": "", "long": "long", "longer": "long tight"}
+    assert ".ticker-item.long .ticker-source{display:none}" in SOURCE
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node 미설치")
