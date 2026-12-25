@@ -83,6 +83,20 @@ Vercel Python 함수 api/index.py  ← vercel.json: 모든 경로 rewrite, 60초
 - **제목이 한 줄에 안 들어가면** 언론사·시각을 숨기고 두 줄로 씁니다. 그래도 모자라면 "국내/미국"과 판정
   표시를 위아래로 쌓아 제목 칸을 넓힙니다. 아주 긴 제목은 끝이 "…"로 잘립니다.
 
+### 하단 추천·스캔 기본값·뉴스·기업 정보 (2026-12-25, 추가 요청)
+
+- **하단 탭바 "추천"** 은 좌측 메뉴를 여는 대신 "🇰🇷 국내 장기 투자 추천"을 바로 엽니다. 미국 장기·급등 추천은
+  "메뉴"에서 고릅니다.
+- **7단계 스캔 엔진의 시장 기본값**은 한국 시간 06:00~19:59 는 한국, 20:00~다음 날 05:59 는 미국입니다(기기
+  시간대와 무관). "오전"의 시작은 미국 장이 새벽까지 열리는 것을 고려해 06:00 으로 정했습니다(`SCAN_KR_FROM`).
+  직접 고른 뒤나 스캔 결과가 있으면 바꾸지 않습니다.
+- **뉴스 탭의 기사·공시를 누르면 원문이 새 창으로 바로 열립니다.** 요약 팝업을 없앴으므로 팝업에만 있던
+  "같은 사건을 다룬 다른 보도" 목록도 없습니다(행의 "같은 사건 보도 N건" 표시는 남습니다).
+- **기업 정보**는 분석 결과가 뜨면 바로 뒤에서 불러 둡니다. 새 캐시 상태에서 분석 표시 4초 뒤에 탭을 눌렀을 때
+  내용이 뜨기까지 SK하이닉스 2,720ms → 95ms, NVIDIA 7,490ms → 81ms 였습니다(개발 컨테이너 측정, 변경 전
+  수치는 야후 인증 제한의 영향이 섞여 있습니다). 서버는 9개 항목을 5개씩 나누지 않고 한 번에 조회합니다.
+  대신 탭을 보지 않아도 분석마다 `/api/company` 를 한 번 부릅니다(서버 30분·CDN 10분 캐시).
+
 ### 추가
 - 다크·라이트 테마. 차트와 레이더도 다시 그립니다(데이터 재요청 없음).
 - 상단 바: 통합 검색, 한국·미국 시장 전광판, 테마 버튼.
@@ -103,6 +117,8 @@ Vercel Python 함수 api/index.py  ← vercel.json: 모든 경로 rewrite, 60초
 | `market_briefing/krx_calendar.py` | 휴일 이름을 한국어로 고정 |
 | `market_briefing/chart_data.py`, `trade_signals.py` | 모든 봉 간격의 MA120·볼린저·RSI·MACD, 주석 갱신 |
 | `tests/test_chart_tab_20261225.py` (추가), `test_chart_pattern_interaction.py`, `test_chart_evidence_20261117.py`, `test_forecast_merge.py`, `test_home_loading_resilience.py` | 차트 탭 검사 추가, 삭제한 가격 차트를 가리키던 검사 갱신 |
+| `market_briefing/company_profile.py` | 기업 정보 9개 항목 동시 조회 |
+| `tests/test_mobile_nav_news_company_20261225.py` (추가), `test_news_events_20261223.py` | 추천 버튼·스캔 기본값·뉴스 바로가기·기업 정보 선조회 검사 |
 | `tests/test_market_ticker.py` (추가), `test_model_registry_20261223.py` | 전광판·휴장 칸·휴일 이름 검사, 삭제한 칸에 맞춘 갱신 |
 | `tests/test_ai_diagnosis_patterns.py`, `test_prediction_outlook.py`, `test_prediction_price_display.py`, `test_scan_engine_rendering.py` | 색상값·글자 크기를 고정 검사하던 줄을 변수·새 크기 기준으로 갱신 |
 | `docs/design/*`, 이 문서, `README.md` | 문서 |
@@ -141,7 +157,7 @@ Vercel Python 함수 api/index.py  ← vercel.json: 모든 경로 rewrite, 60초
 
 ## 3. 기존 기능 보존 확인
 
-- **자동 테스트**: 이전 코드 `1418 passed`, 새 코드 `1436 passed`(새 테스트 포함, 경고 8건·하위 테스트 6건은 같음).
+- **자동 테스트**: 이전 코드 `1418 passed`, 새 코드 `1441 passed`(새 테스트 포함, 경고 8건·하위 테스트 6건은 같음).
   두 번 모두 `tests/test_volume_price_divergence.py` 는 제외했습니다(6절).
 - **색상 치환**: 치환 전후를 데스크톱·모바일에서 픽셀 비교했습니다. 차이는 재시도 카운트다운 글자와
   네이티브 체크박스 색뿐이었습니다(디자인 변경을 적용하기 전 단계).

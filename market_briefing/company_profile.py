@@ -477,7 +477,7 @@ def fetch_company_profile(symbol: str, market: Optional[str] = None, current_pri
         except Exception as exc:  # 네트워크·파싱 실패는 그 항목만 비운다
             errors[name] = f"{type(exc).__name__}: {str(exc)[:80]}"
 
-    pool = ThreadPoolExecutor(max_workers=5)
+    pool = ThreadPoolExecutor(max_workers=len(fields))   # 모두 한 번에. 나눠 돌리면 느린 항목(earnings_dates)이 늦게 시작한다
     futures = [pool.submit(_task, name, getter) for name, getter in fields.items()]
     done, pending = wait(futures, timeout=timeout)
     pool.shutdown(wait=False, cancel_futures=True)

@@ -21704,16 +21704,6 @@ input::placeholder{color:var(--fainter)}
 .news-filter button{background:none;border:1px solid var(--line);border-radius:14px;color:var(--muted);font-size:12px;padding:5px 11px;min-height:30px;cursor:pointer}
 .news-filter button[aria-pressed="true"]{background:var(--surface-3);color:var(--text);font-weight:700}
 .news-kind{color:var(--text-3);font-weight:600}
-#news-reader{margin:auto;width:min(640px,calc(100vw - 24px));max-height:min(80vh,720px);background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px}
-#news-reader::backdrop{background:rgba(1,4,9,.65)}
-#news-reader h3{font-size:17px;line-height:1.5;margin:0 0 8px;word-break:keep-all;overflow-wrap:anywhere}
-#news-reader p{font-size:13px;line-height:1.75;color:var(--text-3);margin:0 0 12px;word-break:keep-all;overflow-wrap:anywhere}
-#news-reader .news-meta{margin:0 0 12px}
-#news-reader ul{list-style:none;margin:0 0 14px;padding:0;font-size:12px;line-height:1.7}
-#news-reader li a{color:var(--link)}
-#news-reader .reader-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
-#news-reader .reader-actions a,#news-reader .reader-actions button{border:1px solid var(--line);border-radius:8px;background:none;color:var(--text);font-size:13px;padding:8px 14px;text-decoration:none;cursor:pointer}
-#news-reader .reader-actions a{background:var(--primary);border-color:var(--primary);color:#fff}
 .news-item{border-bottom:1px solid var(--line-soft)}
 .news-item:last-child{border-bottom:none}
 .news-row{display:grid;grid-template-columns:minmax(0,1fr) 80px;gap:14px;align-items:start;padding:14px 2px;color:inherit;text-decoration:none;border-radius:8px;transition:background .16s ease}
@@ -24542,9 +24532,10 @@ async function analyze(tickerOverride = '') {
     if (eveningTabBtn) eveningTabBtn.style.display = '';
     resetPeerIndustryTab();
     loadPeerIndustryOutlook(d);
-    // 기업 정보 탭은 새 종목마다 비우고, 탭을 열 때(또는 이미 열려 있으면 지금) 한 번 불러온다.
+    // 기업 정보는 탭을 누른 뒤에 조회하면 그만큼 기다리게 되므로, 새 종목의 분석이 뜨면 바로 뒤에서 불러 둔다.
+    // 분석 응답과 별개의 요청이라 분석 표시는 늦어지지 않는다.
     resetCompanyTab();
-    if (currentTab === 'company') loadCompanyProfile(d);
+    loadCompanyProfile(d);
   } catch(e) {
     if (requestId !== _analysisRequestId) return;
     const timedOut = e && e.name === 'AbortError';
@@ -27410,60 +27401,10 @@ function _normalizeNewsItems(d, isKrx) {
   });
 }
 
-// ── 뉴스 리더 — 수집한 제목·요약만 보여 주고 전문은 언론사 원문으로 연결한다 ──
-let _newsShown = [], _newsFilter = 'all';
+// ── 뉴스 목록 — 수집한 제목·요약만 보여 주고, 누르면 언론사 원문이 바로 열린다 ──
+let _newsFilter = 'all';
 const _NEWS_TONES = {positive:'긍정 표현', negative:'부정 표현', mixed:'긍정·부정 표현 혼재'};
 function _newsKind(n) { return [n.event_label, _NEWS_TONES[n.tone]].filter(Boolean).join(' · '); }
-
-function openNewsReader(n) {
-  let dialog = document.getElementById('news-reader');
-  if (!dialog) {
-    dialog = document.createElement('dialog');
-    dialog.id = 'news-reader';
-    dialog.setAttribute('aria-labelledby', 'news-reader-title');
-    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
-    document.body.appendChild(dialog);
-  }
-  dialog.textContent = '';
-  const add = (tag, text, className) => {
-    const node = document.createElement(tag);
-    if (text) node.textContent = text;
-    if (className) node.className = className;
-    dialog.appendChild(node);
-    return node;
-  };
-  const anchor = (item, text) => {
-    const link = _safeNewsUrl(item.link || item.url || '');
-    if (!link || link === '#') return null;
-    const node = document.createElement('a');
-    node.href = link; node.target = '_blank'; node.rel = 'noopener noreferrer'; node.textContent = text;
-    return node;
-  };
-  const title = String(n.title_ko || n.title || '').trim(), original = String(n.original_title || n.title || '').trim();
-  const when = Date.parse(n.published_at || n.published || n.date || '');
-  add('h3', title).id = 'news-reader-title';
-  add('div', [n.event_label ? _newsKind(n) : '', n.source || n.publisher, Number.isFinite(when) ? new Date(when).toLocaleString('ko-KR', {dateStyle:'medium', timeStyle:'short'}) : ''].filter(Boolean).join(' · '), 'news-meta');
-  if (n.translation_source && original && original !== title) add('p', `원제목: ${original} (위 제목은 자동 번역)`);
-  const summary = String(n.summary_ko || n.summary || n.description || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  add('p', summary && summary !== title && summary !== original ? summary : '제공된 요약이 없습니다. 내용은 원문에서 확인해 주세요.');
-  const feeds = currentData ? [...((currentData.naver || {}).news || []), ...((currentData.us_enriched || {}).news || []), ...(currentData.news || [])] : [];
-  const related = Number(n.report_count) > 1 ? feeds.filter(x => x.event_group === n.event_group && x !== n) : [];
-  if (related.length) {
-    add('div', '같은 사건을 다룬 다른 보도', 'news-meta');
-    const list = add('ul');
-    related.slice(0, 6).forEach(item => {
-      const row = document.createElement('li'), text = String(item.title_ko || item.title || '');
-      row.appendChild(anchor(item, text) || document.createTextNode(text));
-      list.appendChild(row);
-    });
-  }
-  const actions = add('div', '', 'reader-actions'), close = document.createElement('button'), source = anchor(n, '언론사 원문 보기');
-  close.type = 'button'; close.textContent = '닫기'; close.addEventListener('click', () => dialog.close());
-  actions.appendChild(close);
-  if (source) actions.appendChild(source);
-  dialog.showModal();
-  dialog.scrollTop = 0;
-}
 
 function _newsFilterBar(items, isKrx) {
   const bar = document.getElementById('news-filter');
@@ -27484,16 +27425,6 @@ function _newsFilterBar(items, isKrx) {
   });
 }
 
-document.addEventListener('click', event => {
-  const row = event.target.closest && event.target.closest('a.news-row[data-news]');
-  // 새 탭으로 열려는 클릭과 <dialog> 미지원 브라우저는 원래 링크 동작을 따른다.
-  if (!row || event.ctrlKey || event.metaKey || event.shiftKey || event.button || typeof HTMLDialogElement === 'undefined') return;
-  const item = _newsShown[Number(row.dataset.news)];
-  if (!item) return;
-  event.preventDefault();
-  openNewsReader(item);
-});
-
 function _renderNewsItem(n, fallbackIcon = '📰') {
   const title = String(n.title_ko || n.title || '').trim();
   const originalTitle = String(n.original_title || n.title || '').trim();
@@ -27502,20 +27433,21 @@ function _renderNewsItem(n, fallbackIcon = '📰') {
   const source = String(n.source || n.publisher || '').trim();
   const dateValue = n.published_at || n.published || n.date || '';
   const relative = _newsRelativeTime(dateValue);
-  const link = _safeNewsUrl(n.link || n.url || '#');
+  const address = String(n.link || n.url || '');
+  const link = /^https?:\/\//i.test(address) ? _safeNewsUrl(address) : '';   // 주소가 없으면 누를 수 없게 둔다
   const imageUrl = _safeNewsUrl(n.image_url || n.image || n.thumbnail || '', true);
   const kind = n.event_type && n.event_type !== 'other' ? `<span class="news-kind">${_escPrediction(_newsKind(n))}</span>` : '';
   const meta = [kind, ...[source, relative, n.stale ? '7일 이상 경과' : '', Number(n.report_count) > 1 ? `같은 사건 보도 ${n.report_count}건` : ''].filter(Boolean).map(_escPrediction)].filter(Boolean).join(' · ');
   const translated = n.translation_source && originalTitle && originalTitle !== title;
   return `<article class="news-item" role="listitem">
-    <a class="news-row" data-news="${_newsShown.push(n) - 1}" href="${_escPrediction(link || '#')}" target="_blank" rel="noopener noreferrer" aria-label="${_escPrediction(title)}">
+    <${link ? `a href="${_escPrediction(link)}" target="_blank" rel="noopener noreferrer" aria-label="${_escPrediction(title)}"` : 'div'} class="news-row">
       <div class="news-body">
         <div class="news-a">${_escPrediction(title)}</div>
         ${summary ? `<div class="news-summary">${_escPrediction(summary)}</div>` : ''}
         ${(meta || translated) ? `<div class="news-meta">${meta}${meta && translated ? ' · ' : ''}${translated ? '<span class="news-translation">자동 번역</span>' : ''}</div>` : ''}
       </div>
       <div class="news-thumb-shell" aria-hidden="true"><span>${fallbackIcon}</span>${imageUrl ? `<img class="news-thumb" src="${_escPrediction(imageUrl)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</div>
-    </a>
+    </${link ? 'a' : 'div'}>
   </article>`;
 }
 
@@ -27531,7 +27463,6 @@ function renderNews(d, isKrx) {
   const discEl = document.getElementById('disclosure-col');
   const col1Title = document.getElementById('news-col1-title');
 
-  _newsShown = [];
   const allNews = _normalizeNewsItems(d, isKrx);
   _newsFilterBar(allNews, isKrx);
   const newsArr = allNews.filter(n => _newsFilter === 'all' || (_newsFilter === 'important' ? n.important : n.event_type === _newsFilter)).slice(0, 10);
@@ -28208,7 +28139,7 @@ function switchTab(tab) {
     const m = onclick.match(/switchTab\('(\w+)'\)/);
     if (m) btn.classList.toggle('active', m[1] === tab);
   });
-  // 기업 정보 탭: 열 때 한 번 불러온다(종목 분석 응답과 분리해 분석 속도에 영향을 주지 않는다)
+  // 기업 정보 탭: 분석 직후 불러 둔 것이 실패했으면 열 때 다시 부른다(같은 종목은 한 번만)
   if (tab === 'company' && typeof loadCompanyProfile === 'function') loadCompanyProfile();
   // 저녁 검증 탭 첫 진입 시 가이드 표시
   if (tab === 'evening') {
@@ -32416,6 +32347,18 @@ function _buildImmuneHtml(d, cfg, core) {
     if (!usNews.length && (usNewsRetry += 1) <= 2) setTimeout(loadUsNews, 15000);
   }
 
+  // ── 스캔 시장 기본값: 한국 시간 06:00~19:59 는 한국, 20:00 부터 다음 날 06:00 전까지는 미국 ──
+  const SCAN_KR_FROM = 6, SCAN_US_FROM = 20;
+  let scanMarketPicked = false;
+  function defaultScanMarket(now) {
+    const hour = Number(kstParts(now).hour);
+    return hour >= SCAN_KR_FROM && hour < SCAN_US_FROM ? 'KRX' : 'US';
+  }
+  // 직접 고른 뒤나 이미 스캔한 결과가 있으면 바꾸지 않는다.
+  function applyScanDefault() {
+    if (!scanMarketPicked && !_scanLoaded) $('scan-market').value = defaultScanMarket(new Date());
+  }
+
   // ── 페이지 전환 ──
   function syncTabbar(page) {
     const key = page === 'analysis' ? 'home' : page === 'scan' ? 'scan' : RECO_PAGES.includes(page) ? 'reco' : '';
@@ -32430,6 +32373,7 @@ function _buildImmuneHtml(d, cfg, core) {
     baseShowPage(page);
     currentPage = page;
     syncTabbar(page);
+    if (page === 'scan') applyScanDefault();
     if (moved) { $('main').scrollTop = 0; window.scrollTo(0, 0); }
   };
   // 상단 검색창은 모든 화면에 있으므로, 분석을 시작하면 분석 화면으로 먼저 옮긴다.
@@ -32583,7 +32527,7 @@ function _buildImmuneHtml(d, cfg, core) {
       if (key === 'home') { showPage('analysis'); setState('empty'); }
       else if (key === 'result') { showPage('analysis'); if (currentData) setState('result'); else { $('ticker-input').focus(); $('ticker-input').select(); } }
       else if (key === 'scan') showPage('scan');
-      else if (key === 'reco') { if (!_recoMenuOpen) toggleRecoMenu(); toggleSidebar(); }
+      else if (key === 'reco') showPage('kr-longterm');   // 다른 추천 화면은 '메뉴'에서 고른다
       else toggleSidebar();
     });
   });
@@ -32594,6 +32538,8 @@ function _buildImmuneHtml(d, cfg, core) {
   initTabs();
   initScanTable();
   labelTheme();
+  $('scan-market').addEventListener('change', () => { scanMarketPicked = true; });
+  applyScanDefault();
   initTicker();
   syncTabbar(currentPage);
   loadSessions();

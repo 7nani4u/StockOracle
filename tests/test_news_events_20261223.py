@@ -57,8 +57,9 @@ def test_annotation_is_display_only():
         assert key not in python_part, key
 
 
-def test_reader_shows_only_supplied_text_and_links_to_the_publisher():
-    body = HTML[HTML.index("function openNewsReader"):HTML.index("function _newsFilterBar")]
-    assert "textContent" in body and "innerHTML" not in body
-    assert "원문" in body and "noopener" in body
+def test_news_rows_open_the_publisher_page_directly_without_a_popup():
+    body = HTML[HTML.index("function _renderNewsItem"):HTML.index("function _bindNewsImageFallbacks")]
+    assert 'target="_blank" rel="noopener noreferrer"' in body
     assert "fetch(" not in body                              # 전문을 따로 긁어 오지 않는다
+    for gone in ("openNewsReader", "news-reader", "data-news", "showModal"):
+        assert gone not in HTML, gone
