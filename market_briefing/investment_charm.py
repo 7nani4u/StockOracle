@@ -90,6 +90,17 @@ def _is_deposit_taker(info: Dict[str, Any]) -> bool:
     return info.get("sector") == "Financial Services" and all(
         info.get(key) is None for key in ("debtToEquity", "currentRatio", "quickRatio"))
 
+# 세부 점수 등급. 구간은 별점(``_score_to_stars``)과 같아 별 5개=우수, 별 1개=취약이다.
+SCORE_GRADES = ((80, "우수"), (60, "양호"), (40, "보통"), (20, "미흡"), (0, "취약"))
+
+
+def score_grade(score: Optional[float], applicable: bool = True) -> str:
+    """점수의 등급 이름. 점수가 없으면 지어내지 않고 이유(해당 없음·자료 없음)를 돌려준다."""
+    if score is None or not math.isfinite(score):
+        return "자료 없음" if applicable else "해당 없음"
+    return next((label for floor, label in SCORE_GRADES if score >= floor), SCORE_GRADES[-1][1])
+
+
 # ── 5개 세부 진단 ─────────────────────────────────────────────────────
 
 def score_growth(info: Dict[str, Any], naver: Dict[str, Any]) -> Optional[float]:
@@ -583,6 +594,126 @@ def get_key_metrics(info: Dict[str, Any], naver: Dict[str, Any], market: str) ->
         "per_raw": per, "psr_raw": psr, "roe_raw": roe, "dy_raw": dy,
     }
 
+# ── 투자지표 분석 요약 ────────────────────────────────────────────────
+# 지표를 고정 구간에 대입해 문장을 만든다. (상한, 표현, 단계) — 단계 음수=낮음, 0=적정, 양수=높음.
+_PBR_BANDS = ((1, "낮은", -1), (3, "적정", 0), (5, "다소 높은", 1), (10, "높은", 2), (math.inf, "매우 높은", 3))
+_PER_BANDS = ((10, "낮은", -1), (20, "적정", 0), (30, "다소 높은", 1), (60, "높은", 2), (math.inf, "매우 높은", 3))
+_PSR_BANDS = ((1, "낮은", -1), (3, "적정한", 0), (6, "다소 높은", 1), (10, "높은", 2), (math.inf, "상당히 높은", 3))
+# 부채비율(부채총계÷자본총계, %) — 200% 이상을 부담이 큰 것으로 본다.
+_DEBT_BANDS = ((100, "안정적입니다"), (200, "보통 수준입니다"), (400, "취약한 편입니다"), (math.inf, "매우 취약합니다"))
+HEAVY_DEBT_PCT = 200.0
+
+
+def _band(value: float, bands: tuple) -> tuple:
+    return next(band for band in bands if value <= band[0])
+
+
+def build_metric_summary(metrics: Dict[str, Any], debt_ratio: Optional[float] = None, *,
+                         negative_equity: bool = False, financial: bool = False, fund: bool = False,
+                         growth_score: Optional[float] = None) -> list:
+    """PBR·PER·PSR·부채비율을 2~3줄로 설명한다. 없는 값은 문장에서 빼고 지어내지 않는다.
+
+    ``metrics`` 는 ``get_key_metrics`` 결과, ``debt_ratio`` 는 부채총계÷자본총계(%)다.
+    """
+    if fund:
+        return ["ETF·펀드는 개별 기업의 PBR·PER·PSR·부채비율이 없어 이 요약을 만들지 않습니다."]
+    metrics = metrics or {}
+    notes = metrics.get("notes") or {}
+    pbr, per, psr = (_safe_float(metrics.get(key)) for key in ("pbr", "per", "psr"))
+    loss = metrics.get("per_str") == LOSS_LABEL or (per is not None and per <= 0)
+    no_equity = negative_equity or metrics.get("pbr_str") == NEGATIVE_EQUITY_LABEL
+    if loss:
+        per = None
+    if no_equity:
+        pbr = None
+    pbr_band = _band(pbr, _PBR_BANDS) if pbr is not None else None
+    per_band = _band(per, _PER_BANDS) if per is not None else None
+    psr_band = _band(psr, _PSR_BANDS) if psr is not None else None
+    per_name = "PER(예상)" if notes.get("per") == "예상" else "PER"
+
+    # 1줄: PBR · PER
+    also = "로 역시 " if per_band and pbr_band and per_band[1] == pbr_band[1] else "로 "
+    per_text = (f"{per_name} {per:.2f}배{also}{per_band[1]} 수준입니다" if per_band
+                else "최근 1년 순손실이라 PER 은 산출되지 않습니다" if loss else "")
+    if pbr_band:
+        head = f"이 종목은 PBR {pbr:.2f}배로 {pbr_band[1]} 수준의 밸류에이션"
+        if not per_text:
+            first = head + "입니다."
+        else:
+            contrast = bool(per_band) and (pbr_band[2] > 0) != (per_band[2] > 0)
+            first = f"{head}을 보이{'지만' if contrast else '며'}, {per_text}."
+    elif no_equity:
+        first = "이 종목은 자본총계가 마이너스라 PBR 을 산출할 수 없" + (f"고, {per_text}." if per_text else "습니다.")
+    else:
+        first = f"이 종목은 {per_text}." if per_text else ""
+
+    # 2줄: PSR · 부채비율
+    heavy = no_equity or (debt_ratio is not None and debt_ratio >= HEAVY_DEBT_PCT and not financial)
+    psr_text = ""
+    if psr_band:
+        same_as_per = bool(per_band) and psr_band[2] != 0 and (psr_band[2] > 0) == (per_band[2] > 0) and per_band[2] != 0
+        psr_text = f"PSR {psr:.2f}배로 매출 대비 시가총액{'도' if same_as_per else '은'} {psr_band[1]} 편"
+    if financial and debt_ratio is not None:
+        debt_text = (f"부채비율 {debt_ratio:.2f}%는 예금·보험부채 등이 잡히는 금융업 특성이라 "
+                     "일반 기업 기준으로 평가하지 않습니다")
+    elif no_equity:
+        debt_text = "자본총계가 마이너스라 부채비율로 재무건전성을 판단할 수 없어 주의가 필요합니다"
+    elif debt_ratio is not None:
+        debt_text = f"부채비율 {debt_ratio:.2f}%로 재무건전성이 {_band(debt_ratio, _DEBT_BANDS)[1]}"
+    else:
+        debt_text = ""
+    if psr_text and debt_text:
+        if financial and debt_ratio is not None:
+            second = f"{psr_text}입니다. {debt_text}."
+        else:
+            joined = "이며" if (psr_band[2] > 0) == heavy else "이지만"
+            second = f"{psr_text}{joined}, {debt_text}."
+    elif psr_text:
+        second = f"{psr_text}이며, 부채비율 자료는 확인되지 않았습니다."
+    else:
+        second = f"{debt_text}." if debt_text else ""
+
+    if not first and not second:
+        return ["PBR·PER·PSR·부채비율 자료를 받지 못해 요약을 만들지 못했습니다."]
+
+    # 3줄: 종합
+    graded = [(name, band[2]) for name, band in (("PBR", pbr_band), ("PER", per_band), ("PSR", psr_band)) if band]
+    levels = [level for _, level in graded]
+    high = "·".join(name for name, level in graded if level > 0)   # 모두 '알'로 끝나 조사는 '이'
+    expensive = sum(level > 0 for level in levels) >= 2 or any(level >= 3 for level in levels)
+    cheap = not expensive and sum(level < 0 for level in levels) >= 2 and not any(level > 0 for level in levels)
+    debt_risk = "과도한 부채" if (debt_ratio or 0) >= 400 else "높은 부채 부담"
+    if no_equity:
+        debt_risk = "자본이 마이너스인 재무 구조"
+    debt_subject = debt_risk + ("은" if debt_risk.endswith("부담") else "는")
+    if loss:
+        last = ("적자 상태에서 " + debt_risk + "까지 있어 투자 리스크에 유의해야 합니다." if heavy
+                else "이익이 나지 않는 상태라 흑자 전환 여부가 투자 판단의 핵심입니다.")
+    elif not levels:
+        last = f"{debt_subject} 투자 리스크로 작용할 수 있습니다." if heavy else ""
+    elif expensive and heavy:
+        last = f"높은 밸류에이션은 향후 고성장 기대감을 반영한 것으로 보이나, {debt_subject} 투자 리스크로 작용할 수 있습니다."
+    elif expensive and growth_score is not None and growth_score < 40:
+        last = "최근 성장 점수가 낮은 데 비해 밸류에이션이 높아, 실적이 따라오지 않으면 주가 조정 위험이 있습니다."
+    elif expensive:
+        last = "높은 밸류에이션은 향후 고성장 기대감을 반영한 것으로 보이나, 실적이 기대에 못 미치면 주가 조정 위험이 있습니다."
+    elif heavy and high:
+        last = f"{high}이 높은 편인 데다 {debt_risk}까지 있어 투자 리스크에 유의해야 합니다."
+    elif heavy:
+        last = f"밸류에이션 부담은 {'낮지만' if cheap else '크지 않으나'}, {debt_subject} 투자 리스크로 작용할 수 있습니다."
+    elif high:
+        last = f"전반적인 부담은 크지 않지만 {high}이 높은 편이라, 실적 성장이 뒤따르는지 확인이 필요합니다."
+    elif financial:
+        last = "금융업은 자본비율·대손 지표를 함께 확인하는 것이 좋습니다."
+    elif cheap:
+        last = "밸류에이션 부담은 낮은 편이지만, 낮게 평가받는 이유는 따로 확인해야 합니다."
+    elif debt_text:
+        last = "밸류에이션과 재무 구조 모두 크게 부담스러운 수준은 아닙니다."
+    else:
+        last = "밸류에이션은 크게 부담스러운 수준은 아닙니다."
+    return [line for line in (first, second, last) if line]
+
+
 # ── 종합 스마트스코어 ───────────────────────────────────────────────────
 
 def compute_charm_scores(info: Dict[str, Any], naver: Dict[str, Any], market: str) -> Dict[str, Any]:
@@ -625,6 +756,8 @@ def compute_charm_scores(info: Dict[str, Any], naver: Dict[str, Any], market: st
         "sub_scores": {k: (round(v) if v is not None else None) for k, v in sub.items()},
         "sub_scores_raw": sub,
         "stars": {k: _score_to_stars(v) for k, v in sub.items()},
+        "grades": {k: score_grade(v, str(info.get("quoteType") or "").upper() not in FUND_QUOTE_TYPES
+                                  and not (k == "cash" and _is_deposit_taker(info))) for k, v in sub.items()},
         "overall_stars": _score_to_stars(smart),
         "available_count": len(avail),
         "total_count": 5,

@@ -216,7 +216,7 @@ except Exception as _drsi_e:
     def dynamic_rsi_signal_card(dd=None, market="US"):
         return None
 try:
-    from market_briefing.investment_charm import compute_charm_scores, get_key_metrics
+    from market_briefing.investment_charm import compute_charm_scores, get_key_metrics, build_metric_summary
     from market_briefing.charm_ranking import enrich_charm_with_ranks
     from market_briefing.peter_lynch import build_peter_lynch_assessment
     _CHARM_AVAILABLE = True
@@ -225,6 +225,7 @@ except Exception:
     compute_charm_scores = lambda info, naver, market: {"smart_score": None, "sub_scores": {}, "available_count": 0}
     get_key_metrics = lambda info, naver, market: {"per": None, "psr": None, "roe": None, "dy": None, "per_str": "N/A", "psr_str": "N/A", "roe_str": "N/A", "dy_str": "N/A"}
     enrich_charm_with_ranks = lambda charm, symbol, market: charm
+    build_metric_summary = lambda metrics, debt_ratio=None, **_: []
     build_peter_lynch_assessment = lambda info, naver, market, annual_income=None: {"status": "unavailable", "eligible": False, "criteria": []}
 
 # ── ML predictor (StockFlow leakage-safe pipeline) ──────────────────────────
@@ -7497,10 +7498,12 @@ _EARNINGS_ROWS = ("Net Income Common Stockholders", "Net Income")
 
 @ttl_cache(21600)
 def _fetch_balance_figures(symbol: str) -> Dict[str, float]:
-    """최근 재무상태표의 자본총계·주식 수(재무제표 통화). 없으면 LookupError — 실패는 캐시하지 않는다."""
+    """최근 재무상태표의 자본총계·부채총계·주식 수(재무제표 통화). 없으면 LookupError — 실패는 캐시하지 않는다."""
     ticker = yf.Ticker(symbol)
     figures: Dict[str, float] = {}
-    for key, rows in (("equity", _EQUITY_ROWS), ("shares", ("Ordinary Shares Number",))):
+    for key, rows in (("equity", _EQUITY_ROWS), ("shares", ("Ordinary Shares Number",)),
+                      ("liabilities", ("Total Liabilities Net Minority Interest",)),
+                      ("current_assets", ("Current Assets",))):
         value = _latest_value(ticker, rows)
         if value is not None:
             figures[key] = value
@@ -7657,6 +7660,43 @@ def _charm_score_inputs(symbol: str, info: Dict, naver: Dict, charm: Dict) -> Di
                                       ("op_margin", "operatingMargins"))
               if naver.get(source) not in (None, "", "-", "N/A")}
     return {key: value for key, value in figures.items() if key not in given}
+
+
+def _metric_summary(symbol: str, market: str, info: Dict, naver: Dict, metrics: Dict, charm: Dict) -> List[str]:
+    """'투자지표 분석 요약' 문장. 부채비율은 부채총계÷자본총계(%)로, 국내는 네이버 값을 먼저 쓴다."""
+    try:
+        fund = str(info.get("quoteType") or "").upper() in ("ETF", "MUTUALFUND")
+        debt, negative, unclassified = None, False, False
+        if not fund:
+            if market == "KRX":
+                try:
+                    debt = float(naver.get("debt"))
+                except (TypeError, ValueError):
+                    debt = None
+                if debt is not None and not (math.isfinite(debt) and debt >= 0):
+                    debt = None
+            if debt is None:
+                try:
+                    figures = _fetch_balance_figures(symbol)
+                    equity, owed = figures.get("equity"), figures.get("liabilities")
+                    if equity is not None and equity <= 0:
+                        negative = True
+                    elif equity and owed is not None:
+                        debt = owed / equity * 100
+                        # 금융사 재무상태표에는 유동자산 구분이 없다(업종 조회가 실패해도 알 수 있다).
+                        unclassified = "current_assets" not in figures and debt >= 400
+                except Exception as exc:
+                    _log_route_issue(symbol, "debt_ratio", exc)
+        # 예금·보험부채가 부채로 잡히는 업종은 부채비율로 좋고 나쁨을 말하지 않는다.
+        industry = f"{naver.get('industry_name') or ''} {info.get('industry') or ''}"
+        financial = unclassified or (
+            info.get("sector") == "Financial Services" and info.get("debtToEquity") is None) or bool(
+            re.search(r"은행|증권|보험|카드|기타금융|Banks|Insurance|Capital Markets", industry))
+        return build_metric_summary(metrics, debt, negative_equity=negative, financial=financial, fund=fund,
+                                    growth_score=(charm.get("sub_scores") or {}).get("growth"))
+    except Exception as exc:
+        _log_route_issue(symbol, "metric_summary", exc)
+        return []
 
 
 def _with_financial_validation(value: Dict | None, technique: str, market: str) -> Dict:
@@ -19659,6 +19699,8 @@ def route(path: str, params: Dict) -> Dict:
             key_metrics = {"market_cap_str": "N/A", "per_str": "N/A", "pbr_str": "N/A", "psr_str": "N/A", "roe_str": "N/A", "dy_str": "N/A"}
 
         investment_charm = _with_financial_validation(investment_charm, "investment_charm", market)
+        metric_summary = _metric_summary(sym, market, info_for_charm or {}, naver if isinstance(naver, dict) else {},
+                                         key_metrics or {}, investment_charm)
 
         # ── 통화·단위 명시: 프론트엔드가 market 외에 명시적 currency로 표시하도록 ──
         currency = "KRW" if market == "KRX" else "USD"
@@ -19828,6 +19870,7 @@ def route(path: str, params: Dict) -> Dict:
             "learning_adjustment": learning_adjustment,
             "security_status": security_status,
             "investment_charm": investment_charm,
+            "metric_summary": metric_summary,
             "key_metrics": key_metrics,
             "correlation": _correlation_report,
             "deep_analysis": {
@@ -21580,9 +21623,6 @@ input::placeholder{color:var(--fainter)}
 /* 토스증권 AI 요약 카드 내부 스타일 */
 .toss-ai-summary{font-size:13px;font-weight:600;color:var(--text);line-height:1.55;margin-top:4px;word-break:keep-all}
 .toss-ai-time{font-size:11px;color:var(--fainter);margin-top:6px}
-.ext-src{font-size:11px;font-weight:700;color:var(--muted);margin-top:8px}
-.ext-link{display:inline-block;font-size:12px;font-weight:600;color:var(--link);padding:6px 0;text-decoration:none}
-.ext-link:hover{text-decoration:underline}
 .toss-ai-spinner{display:inline-block;width:10px;height:10px;border:2px solid var(--line);border-top-color:var(--primary);border-radius:50%;animation:spin .8s linear infinite;vertical-align:middle;margin-right:5px}
 .metric-price-row{display:flex;align-items:flex-start;gap:20px;flex-wrap:nowrap}
 .m-label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
@@ -21688,6 +21728,11 @@ input::placeholder{color:var(--fainter)}
 .charm-detail-bar{flex:1;min-width:70px;height:7px;background:var(--surface-3);border-radius:4px;overflow:hidden}
 .charm-detail-fill{height:100%;border-radius:4px;transition:width .4s ease}
 .charm-detail-pct{font-size:11px;color:var(--muted);flex:0 0 74px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.charm-grade{font-weight:700;font-size:12px}
+.metric-summary{margin-top:14px;padding:14px 16px;background:var(--bg);border:1px solid var(--line);border-radius:10px;font-size:13px;line-height:1.7;color:var(--text);word-break:keep-all;overflow-wrap:anywhere}
+.metric-summary-title{font-weight:700;margin-bottom:6px}
+.metric-summary p{margin:0}
+.metric-summary-note{margin-top:8px;font-size:11px;color:var(--fainter)}
 @media(max-width:540px){.charm-detail-row{display:grid;grid-template-columns:auto auto 1fr;grid-template-areas:"name stars pct" "bar bar bar";gap:8px 8px;padding:12px 12px;align-items:center;min-height:auto}.charm-detail-name{grid-area:name;font-size:12px;flex:unset}.charm-detail-stars{grid-area:stars;font-size:12px;text-align:left;flex:unset}.charm-detail-pct{grid-area:pct;text-align:right;font-size:11px;flex:unset}.charm-detail-bar{grid-area:bar;width:100%;height:7px;min-width:0}}
 .ai-top-grid{display:grid;grid-template-columns:minmax(240px,320px) minmax(0,1fr);gap:14px;align-items:stretch}
 .ai-bottom-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:stretch}
@@ -23157,14 +23202,9 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
         <div class="metric-card metric-volume-card"><div class="m-label">거래량</div><div class="m-value" id="r-vol" style="font-size:18px"></div><div id="r-vol-source" style="font-size:11px;color:var(--muted);margin-top:4px"></div></div>
         <div class="metric-card metric-atr-card"><div class="m-label">하루 평균 움직임(ATR)</div><div class="m-value" id="r-atr" style="font-size:18px"></div><div id="r-atr-pct" style="display:none;font-size:11px;color:var(--muted);margin-top:4px"></div></div>
         <div class="metric-card metric-toss-card" id="r-toss-card">
-          <div class="m-label">외부 요약</div>
-          <div class="ext-src">토스증권 AI</div>
+          <div class="m-label">외부 요약 · 토스증권 AI</div>
           <div class="toss-ai-summary" id="r-toss-summary" style="color:var(--fainter);font-size:11px">-</div>
           <div class="toss-ai-time" id="r-toss-time"></div>
-          <div id="r-daum-brief" hidden>
-            <div class="ext-src">다음 금융 AI 브리핑</div>
-            <a id="r-daum-link" class="ext-link" target="_blank" rel="noopener noreferrer">다음 금융에서 보기 ↗</a>
-          </div>
         </div>
       </div>
       <div id="r-naver-fund" style="display:none" class="card">
@@ -24823,7 +24863,6 @@ function renderResult(d) {
   renderNews(d, isKrx);
   // 토스증권 AI 요약 비동기 로드 (KRX + US 공통, 결과 카드 상단 4번째 메트릭 카드)
   fetchTossAiSummary(d.symbol, d.market);
-  setDaumBriefingLink(d.symbol, d.market);
   // 탭 초기화
   switchTab('chart');
   // 차트는 탭 전환 후 렌더(숨은 상태에서는 크기를 알 수 없다)
@@ -25542,21 +25581,24 @@ function renderDiagnosis(d, isKrx) {
     // 스마트스코어와 같은 기준(3개 축 이상)으로 그린다. 값이 없는 축은 N/A 로 두고 점을 찍지 않는다.
     const canDrawRadar = subScoresForRadar.filter(v => v != null).length >= 3;
     const missingAxisNames = subDefs.filter((sd, i) => subScoresForRadar[i] == null).map(sd => sd.label).join(', ');
-    const percentileOrNa = v => isFiniteValue(v) ? `상위 ${Number(v).toFixed(2)}%` : 'N/A';
+    const gradeColors = { '우수': 'var(--green)', '양호': 'var(--link)', '보통': 'var(--amber)', '미흡': 'var(--orange)', '취약': 'var(--red)' };
 
     // 상세 목록 HTML
     const detailRows = subDefs.map(sd => {
       const score = isFiniteValue(sub[sd.key]) ? Math.max(0, Math.min(100, Number(sub[sd.key]))) : null;
       const stars = getStars(sd.key);
       const color = getStarColor(score);
-      const pct = percentileOrNa((charm.sub_percentiles || {})[sd.key]);
+      const grade = (charm.grades || {})[sd.key] || '자료 없음';
+      // 비교 순위(상위 %)는 비교 자료가 최신일 때만 있으므로 있으면 말풍선으로 덧붙인다.
+      const percentile = (charm.sub_percentiles || {})[sd.key];
+      const rankTip = isFiniteValue(percentile) ? ` title="비교 종목 중 상위 ${Number(percentile).toFixed(2)}%"` : '';
       const barW = score == null ? 0 : score;
-      const barColor = score == null ? 'var(--surface-3)' : score >= 75 ? 'var(--green)' : score >= 55 ? 'var(--link)' : score >= 40 ? 'var(--amber)' : score >= 25 ? 'var(--orange)' : 'var(--red)';
+      const barColor = score == null ? 'var(--surface-3)' : (gradeColors[grade] || 'var(--muted)');
       return `<div class="charm-detail-row">
         <div class="charm-detail-name">${sd.emoji} ${sd.label}</div>
         <div class="charm-detail-stars" style="color:${color}">${score == null ? '☆☆☆☆☆' : stars}</div>
         <div class="charm-detail-bar"><div class="charm-detail-fill" style="width:${barW}%;background:${barColor}"></div></div>
-        <div class="charm-detail-pct">${pct}</div>
+        <div class="charm-detail-pct charm-grade" style="color:${gradeColors[grade] || 'var(--muted)'}"${rankTip}>${grade}</div>
       </div>`;
     }).join('');
 
@@ -26026,7 +26068,18 @@ function renderTechnicalDiagnosis(d, isKrx, diagEl) {
       ${pbBottomHtml || '<div style="font-size:12px;color:var(--muted)">눌림목·구조 위험 데이터가 부족합니다.</div>'}
     </div>
 
-    ${fundamentalHtml ? `<div data-diagnosis-section="fundamental">${fundamentalHtml}</div>` : '<div data-diagnosis-section="fundamental" style="display:none"></div>'}`;
+    ${fundamentalHtml ? `<div data-diagnosis-section="fundamental">${fundamentalHtml}</div>` : '<div data-diagnosis-section="fundamental" style="display:none"></div>'}
+    ${metricSummaryHtml(d.metric_summary)}`;
+}
+
+// 'PBR·PER·PSR·부채비율' 자동 요약(서버가 만든 문장). 진단 탭의 맨 아래에 둔다.
+function metricSummaryHtml(lines) {
+  if (!Array.isArray(lines) || !lines.length) return '';
+  return `<div data-diagnosis-section="summary" class="metric-summary">
+      <div class="metric-summary-title">투자지표 분석 요약</div>
+      ${lines.map(line => `<p>${_escPrediction(line)}</p>`).join('')}
+      <div class="metric-summary-note">※ 지표를 정해진 구간에 대입한 자동 문장입니다. 업종마다 적정 수준은 다릅니다.</div>
+    </div>`;
 }
 
 // ── 투자자 수급 렌더 (KRX 전용) ────────────────────────────────────────────
@@ -30528,27 +30581,6 @@ var _tossAiController = null;
 // 마지막으로 성공 로드된 토스증권 AI 요약 텍스트 (텔레그램 전송 시 참조).
 // 신규 분석/로딩/실패 시 ''로 리셋 → 플레이스홀더가 메시지에 섞이지 않는다.
 var _tossAiSummary = '';
-
-// 다음 금융의 종목별 화면 주소. 다음은 robots.txt 로 자동 수집을 막고 있어(2026-12-25 확인) 서버에서
-// 브리핑 본문을 가져오지 않는다. 사용자가 누르면 그 종목의 다음 화면(AI 브리핑 포함)이 열린다.
-function daumStockUrl(symbol, market) {
-  const s = String(symbol || '').toUpperCase().trim();
-  if (market === 'KRX') {
-    const code = s.split('.')[0];
-    return /^[0-9A-Z]{6}$/.test(code) ? 'https://m.finance.daum.net/domestic/stocks/A' + code : '';
-  }
-  const ticker = s.replace(/-/g, '.');   // Yahoo 의 BRK-B 는 다음에서 US.BRK.B
-  return /^[A-Z][A-Z0-9.]{0,9}$/.test(ticker) ? 'https://m.finance.daum.net/global/stocks/US.' + ticker : '';
-}
-
-function setDaumBriefingLink(symbol, market) {
-  const box = document.getElementById('r-daum-brief');
-  const link = document.getElementById('r-daum-link');
-  if (!box || !link) return;
-  const url = daumStockUrl(symbol, market);
-  box.hidden = !url;
-  if (url) link.href = url; else link.removeAttribute('href');
-}
 
 function fetchTossAiSummary(ticker, market) {
   var cardEl    = document.getElementById('r-toss-card');
