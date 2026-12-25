@@ -15,7 +15,7 @@ from typing import Any, Iterable, Sequence
 
 from . import market_sessions as ms
 
-VERSION = "2026-12-23.chart-v1"
+VERSION = "2026-12-25.chart-v2"
 
 INTRADAY_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}
 PERIOD_INTERVALS = ("1d", "1wk", "1mo")
@@ -25,7 +25,11 @@ MAX_BARS = {"1m": 900, "5m": 800, "15m": 700, "30m": 700, "60m": 700, "1d": 500,
 
 SESSION_LABEL = {ms.PRE: "프리마켓", ms.REGULAR: "정규장", ms.AFTER: "애프터마켓", ms.SINGLE_PRICE: "시간외 단일가",
                  ms.OVERNIGHT: "오버나이트", ms.CLOSE_PRICE: "시간외 종가"}
-MA_WINDOWS = (5, 20, 60)
+MA_WINDOWS = (5, 20, 60, 120)
+# 보조 지표의 식은 분석(api/index.py::add_indicators)과 같다. 화면의 차트와 지표 요약이 어긋나지 않게 한다.
+BB_WINDOW, BB_WIDTH = 20, 2.0
+MACD_FAST, MACD_SLOW, MACD_SIGNAL = 12, 26, 9
+RSI_PERIOD = 14
 
 
 def _num(value: Any) -> float | None:
@@ -151,6 +155,62 @@ def moving_average(values: Sequence[float], window: int) -> list[float | None]:
     return out
 
 
+def _ewm(values: Sequence[float], alpha: float) -> list[float]:
+    """pandas ``ewm(alpha=..., adjust=False).mean()`` 과 같은 재귀(첫 값에서 시작)."""
+    out: list[float] = []
+    for value in values:
+        out.append(value if not out else out[-1] + alpha * (value - out[-1]))
+    return out
+
+
+def bollinger(values: Sequence[float]) -> tuple[list[float | None], list[float | None]]:
+    """볼린저 상·하단(20봉, 표본표준편차 2배)."""
+    upper: list[float | None] = []
+    lower: list[float | None] = []
+    for i in range(len(values)):
+        if i < BB_WINDOW - 1:
+            upper.append(None)
+            lower.append(None)
+            continue
+        window = values[i - BB_WINDOW + 1:i + 1]
+        mean = sum(window) / BB_WINDOW
+        spread = BB_WIDTH * math.sqrt(sum((x - mean) ** 2 for x in window) / (BB_WINDOW - 1))
+        upper.append(mean + spread)
+        lower.append(mean - spread)
+    return upper, lower
+
+
+def macd_lines(values: Sequence[float]) -> tuple[list[float | None], list[float | None]]:
+    """MACD(12·26)와 Signal(9). 봉이 모자란 앞부분은 None 이다."""
+    fast, slow = _ewm(values, 2 / (MACD_FAST + 1)), _ewm(values, 2 / (MACD_SLOW + 1))
+    macd = [a - b for a, b in zip(fast, slow)]
+    signal = _ewm(macd, 2 / (MACD_SIGNAL + 1))
+    return ([v if i >= MACD_SLOW - 1 else None for i, v in enumerate(macd)],
+            [v if i >= MACD_SLOW + MACD_SIGNAL - 2 else None for i, v in enumerate(signal)])
+
+
+def rsi(values: Sequence[float]) -> list[float | None]:
+    """RSI 14(1/14 평활). 앞 14봉은 None, 움직임이 전혀 없으면 50."""
+    deltas = [0.0] + [b - a for a, b in zip(values, values[1:])]
+    gain = _ewm([max(d, 0.0) for d in deltas], 1 / RSI_PERIOD)
+    loss = _ewm([max(-d, 0.0) for d in deltas], 1 / RSI_PERIOD)
+    return [None if i < RSI_PERIOD else (100 * g / (g + l) if g + l else 50.0)
+            for i, (g, l) in enumerate(zip(gain, loss))][:len(values)]
+
+
+def indicator_lines(bars: Sequence[dict], intraday: bool, digits: int) -> dict[str, list]:
+    """봉과 같은 길이의 지표 선. 가격 단위 지표는 ``digits`` 보다 두 자리 더 남긴다."""
+    closes = [b["c"] for b in bars]
+    price = {f"ma{w}": moving_average(closes, w) for w in MA_WINDOWS}
+    price["bb_upper"], price["bb_lower"] = bollinger(closes)
+    price["macd"], price["macd_signal"] = macd_lines(closes)
+    if intraday:
+        price["vwap"] = session_vwap(bars)
+    lines = {name: [_round(v, digits + 2) for v in series] for name, series in price.items()}
+    lines["rsi"] = [_round(v, 2) for v in rsi(closes)]
+    return lines
+
+
 def session_vwap(bars: Sequence[dict]) -> list[float | None]:
     """거래일마다 다시 시작하는 VWAP(대표가격 = (고+저+종)/3). 거래량이 없는 봉에서는 직전 값을 유지한다."""
     out: list[float | None] = []
@@ -264,11 +324,10 @@ def build_payload(bars: Sequence[dict], market: str, interval: str, *, source: s
     intraday = interval in INTRADAY_MINUTES
     shown = [b for b in bars if session_filter != "regular" or b["session"] == ms.REGULAR]
     summary = day_summary(shown, key) if intraday else None
+    # 지표는 자르기 전 전체 봉으로 계산한 뒤 화면에 보내는 구간만 남긴다(앞부분이 비거나 값이 달라지지 않게).
+    lines = indicator_lines(shown, intraday, digits)
     shown = shown[-MAX_BARS[interval]:]
-    closes = [b["c"] for b in shown]
-    lines = {f"ma{w}": [_round(v, digits + 2) for v in moving_average(closes, w)] for w in MA_WINDOWS}
-    if intraday:
-        lines["vwap"] = [_round(v, digits + 2) for v in session_vwap(shown)]
+    lines = {name: series[len(series) - len(shown):] for name, series in lines.items()}
     profile = volume_profile(shown)
     if profile:
         for name in ("poc", "value_low", "value_high"):

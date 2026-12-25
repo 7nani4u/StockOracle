@@ -197,10 +197,11 @@ def test_pattern_dimension_counts_only_what_the_backend_scores():
 
 def test_pattern_cards_and_chart_show_the_measured_evidence_lines():
     assert "p.evidence_text ? `<div class=\"pattern-evid\">${p.evidence_text}</div>`" in SOURCE
-    assert 'id="sr-level-note"' in SOURCE and "cd.sr_levels" in SOURCE
-    assert "candleSeries.createPriceLine({\n        price: lv.price" in SOURCE.replace("\r\n", "\n")
+    assert 'id="sr-level-note"' in SOURCE and "chart_data.sr_levels" in SOURCE
+    assert "main.createPriceLine({price:Number(level.price)" in SOURCE
+    assert "levels.warning.evidence_text" in SOURCE and "levels.note" in SOURCE
     assert '"sr_levels": sr_levels_payload' in SOURCE
     # 근거가 일봉 사건 연구이므로 분봉 기간에는 수평선을 만들지 않고, 환경변수로 끌 수 있다.
     assert '_resolve_tf(period) == "1D"' in SOURCE and 'STOCKORACLE_SR_LEVELS' in SOURCE
     # 이전 요청(패턴 WAIT/NECK/FORM 라벨 제거)은 되돌리지 않는다.
-    assert "차트 탭 호버 패턴 라벨 비활성화" in SOURCE
+    assert "pattern_overlays" not in ix.HTML

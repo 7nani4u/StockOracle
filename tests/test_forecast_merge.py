@@ -147,7 +147,7 @@ def test_forecast_tab_holds_the_merged_sections_and_chart_tab_only_the_toggle():
 
 def _render(data):
     source = "function renderTradeSignal" + HTML.split("function renderTradeSignal", 1)[1].split(
-        "// 차트 도구는 첫 화면을 막지 않도록", 1)[0]
+        "// ── 탭 전환 ──", 1)[0]
     script = r'''
 const vm = require('vm');
 const elements = {};

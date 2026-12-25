@@ -21602,7 +21602,26 @@ input::placeholder{color:var(--fainter)}
 .iv-seg button:focus-visible{outline:2px solid var(--link);outline-offset:-2px}
 .iv-status{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:10px;word-break:keep-all}
 .iv-status b{color:var(--text);font-weight:700}
-.iv-wrap{position:relative;height:360px}
+.iv-wrap{position:relative;height:400px}
+.iv-pane{position:relative;height:96px;border-top:1px solid var(--line)}
+.iv-pane.axis{height:122px}
+.iv-pane[hidden]{display:none}
+.iv-pane-chart{position:absolute;inset:0}
+.iv-pane-label{position:absolute;left:6px;top:3px;z-index:3;font-size:10.5px;color:var(--muted);background:var(--surface);padding:0 4px;border-radius:3px;pointer-events:none}
+.iv-pane-label i{display:inline-block;width:10px;height:2px;vertical-align:middle;margin:0 3px 0 6px}
+.iv-signal{margin-top:10px;padding-top:10px;border-top:1px solid var(--line-soft);font-size:12px;color:var(--muted);line-height:1.8;word-break:keep-all}
+.iv-signal:empty{display:none}
+.iv-signal b{color:var(--text);font-weight:700}
+.iv-chips{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 0;padding:0;list-style:none}
+.iv-chips li{border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:11.5px;white-space:nowrap}
+.iv-chips li.buy{background:var(--tint-green);border-color:transparent;color:var(--green)}
+.iv-chips li.sell{background:var(--tint-red);border-color:transparent;color:var(--red)}
+.iv-chips li.buy b{color:var(--green)}
+.iv-chips li.sell b{color:var(--red)}
+.iv-lv{white-space:nowrap}
+.iv-lv.s b{color:var(--green)}
+.iv-lv.r b{color:var(--red)}
+@media(max-width:600px){.iv-wrap{height:320px}.iv-pane{height:84px}.iv-pane.axis{height:110px}}
 .iv-chart{position:absolute;inset:0;transition:opacity .15s}
 .iv-chart.loading{opacity:.45}
 .iv-profile{position:absolute;left:0;top:0;pointer-events:none;z-index:2;overflow:hidden}
@@ -21610,7 +21629,7 @@ input::placeholder{color:var(--fainter)}
 .iv-profile .vp{left:0;border-radius:0 3px 3px 0;background:rgba(139,148,158,.22)}
 .iv-profile .vp.poc{background:rgba(139,148,158,.5)}
 .iv-profile .seg{top:0;bottom:0;font-size:11px;color:var(--muted);text-align:center;overflow:hidden;white-space:nowrap;padding-top:2px}
-.iv-profile .zone{left:0;right:0;font-size:11px;color:var(--text);text-align:right;padding-right:4px;line-height:1;border:0 solid;border-width:1px 0}
+.iv-profile .zone{left:0;right:0;font-size:11px;color:var(--text);text-align:left;padding-left:4px;line-height:1;border:0 solid;border-width:1px 0}
 .iv-profile .zone.support{background:rgba(63,185,80,.13);border-color:rgba(63,185,80,.45)}
 .iv-profile .zone.resistance{background:rgba(248,81,73,.13);border-color:rgba(248,81,73,.45)}
 .iv-readout{min-height:19px;font-size:11px;color:var(--muted);margin:6px 0 0;font-variant-numeric:tabular-nums;line-height:1.7}
@@ -21655,7 +21674,7 @@ input::placeholder{color:var(--fainter)}
 .flow-stat-value{font-size:16px;font-weight:700;line-height:1.4;word-break:keep-all;overflow-wrap:anywhere}
 
 /* 차트 */
-#price-chart, #rsi-chart, #macd-chart, #forecast-chart{width:100%;border-radius:8px;overflow:hidden}
+#forecast-chart{width:100%;border-radius:8px;overflow:hidden}
 .chart-failure{padding:18px;color:var(--amber);font-size:12px;line-height:1.6}
 #data-quality-panel,#live-quote-panel{display:none !important;font-size:12px;line-height:1.6;overflow-wrap:anywhere}
 #main{min-width:0}
@@ -21733,17 +21752,6 @@ input::placeholder{color:var(--fainter)}
 .sig-sell{background:var(--tint-red);color:var(--red)}
 
 /* 기술적 지표 시그널 */
-.indicator-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:4px}
-.indicator-item{background:var(--surface-3);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:4px}
-.ind-name{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.ind-state{font-size:13px;font-weight:600}
-.ind-value{font-size:11px;color:var(--fainter)}
-.ind-desc{font-size:12px;color:var(--muted);line-height:1.4;margin-top:2px}
-.sig-buy-badge{background:var(--tint-green);color:var(--green);padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap}
-.sig-sell-badge{background:var(--tint-red);color:var(--red);padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap}
-.sig-watch-badge{background:var(--tint-amber);color:var(--amber);padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap}
-.overall-signal-box{display:flex;justify-content:space-between;align-items:center;background:var(--surface-3);border-radius:12px;padding:14px 18px;margin-bottom:14px;flex-wrap:wrap;gap:8px}
-.ovs-label{font-size:11px;color:var(--muted);margin-bottom:4px}
 .ovs-counts{display:flex;gap:14px;font-size:12px;flex-wrap:wrap}
 .ovs-buy{color:var(--green);font-weight:700}
 .ovs-sell{color:var(--red);font-weight:700}
@@ -21771,16 +21779,7 @@ input::placeholder{color:var(--fainter)}
 .co-sub{font-size:11px;font-weight:600;color:var(--muted);margin:12px 0 4px}
 .co-note{font-size:11px;color:var(--faint);line-height:1.55;margin-top:6px}
 .co-pos{color:var(--green)}.co-neg{color:var(--red)}
-.pivot-table{width:100%;border-collapse:collapse;font-size:12px}
-.pivot-table th{padding:8px 10px;text-align:center;color:var(--muted);font-size:11px;border-bottom:1px solid var(--line);font-weight:500;white-space:nowrap}
-.pivot-table td{padding:7px 10px;text-align:center;border-bottom:1px solid var(--line-soft);white-space:nowrap}
-.pivot-table tr:last-child td{border-bottom:none}
 .pivot-label-col{color:var(--muted);text-align:left!important;font-weight:500;white-space:nowrap}
-.pv-r{color:var(--red);font-weight:600}
-.pv-s{color:var(--blue);font-weight:600}
-.pv-p{color:var(--text);font-weight:700}
-.pv-nr{background:var(--tint-orange-3)}
-.pv-ns{background:var(--tint-green)}
 
 /* 매수 적정가 카드 */
 .buy-price-grid{display:flex;flex-direction:column;gap:16px;margin-bottom:16px}
@@ -21944,7 +21943,6 @@ input::placeholder{color:var(--fainter)}
 .prediction-mini-list{font-size:11px;color:var(--muted);line-height:1.55}
 
 /* 2칼럼 그리드 공통 클래스 (인라인 스타일 대체) */
-.two-col-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 
 /* 탭 — 가로 스크롤 (모바일에서 넘침 방지) */
 .tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;flex-wrap:nowrap}
@@ -21987,10 +21985,8 @@ input::placeholder{color:var(--fainter)}
   .metric-toss-card{grid-column:span 2}
   .risk-grid{grid-template-columns:1fr}
   .fund-grid{grid-template-columns:repeat(2,1fr)}
-  .indicator-grid{grid-template-columns:1fr}
   .ai-top-grid,.ai-bottom-grid{grid-template-columns:1fr}
   .flow-detail-grid{grid-template-columns:1fr}
-  .two-col-grid{grid-template-columns:1fr}
   .prediction-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .prediction-scenario-grid{grid-template-columns:1fr}
   .dynamic-rsi-condition-grid,.dynamic-rsi-execution{grid-template-columns:1fr}
@@ -22027,10 +22023,8 @@ input::placeholder{color:var(--fainter)}
   .metric-atr-card{grid-column:span 1}
   .metric-toss-card{grid-column:span 4}
   .metric-price-row{gap:14px}
-  .two-col-grid{grid-template-columns:1fr;gap:10px}
   .risk-grid{grid-template-columns:1fr}
   .fund-grid{grid-template-columns:repeat(2,1fr)}
-  .indicator-grid{grid-template-columns:1fr}
   .ai-top-grid,.ai-bottom-grid{grid-template-columns:1fr}
   .flow-detail-grid{grid-template-columns:1fr}
 
@@ -22039,10 +22033,6 @@ input::placeholder{color:var(--fainter)}
   .score-num{font-size:36px}
   .card{padding:14px}
   .card-title{font-size:12px}
-
-  /* 차트 높이 축소 */
-  #price-chart{height:260px!important}
-  #rsi-chart,#macd-chart{height:130px!important}
 
   /* 스크리너 헤더 세로 정렬 */
   .screener-header{flex-direction:column;gap:10px;align-items:flex-start}
@@ -22089,11 +22079,7 @@ input::placeholder{color:var(--fainter)}
   .fund-grid{grid-template-columns:1fr 1fr}
   #result-tabs{gap:5px}
   #result-tabs .tab-btn{font-size:11px;padding:7px 9px}
-  .overall-signal-box{flex-direction:column;align-items:flex-start;padding:12px;gap:10px}
-  .overall-signal-box>div{width:100%;text-align:left!important}
   .ovs-counts{gap:8px;font-size:11px}
-  .indicator-item{padding:10px}
-  .ind-desc{font-size:11px}
   /* 종목 진단 등급행 모바일: rec-badge를 아래 행으로 */
   .diag-grade-row{flex-wrap:wrap;gap:10px;align-items:flex-start}
   #flow-rec-badge{flex:0 0 100%;text-align:center;display:block;margin:0}
@@ -22839,9 +22825,6 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 #period-select{font-size:12px}
 /* 닫힌 알림 시트는 그림자도 보이지 않고 키보드 포커스도 받지 않는다 */
 .alert-sheet:not(.open){box-shadow:none;visibility:hidden;transition:transform .3s cubic-bezier(.4,0,.2,1),visibility 0s .3s}
-.chart-legend{display:none;flex-wrap:wrap;gap:4px 12px;margin:-2px 0 8px;font-size:11px;color:var(--muted)}
-.chart-legend i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
-@media(max-width:600px){.chart-legend{display:flex}}
 /* 등락률을 받지 못한 업종 카드는 빈 '—' 두 줄 없이 이름만 보여 준다(상태 문구는 위에 표시) */
 .sector-card.no-data .sector-card-pct,.sector-card.no-data .sector-card-mood{display:none}
 .sector-card.no-data .sector-card-head{margin-bottom:0}
@@ -23142,24 +23125,6 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 
       <!-- 차트 탭 -->
       <div id="tab-chart">
-        <div class="card">
-          <div class="card-title">가격 차트 (캔들 + MA + 볼린저 + 거래량)</div>
-          <div class="chart-legend"><span><i style="background:var(--orange)"></i>MA20</span><span><i style="background:var(--violet)"></i>MA60</span><span><i style="background:var(--teal)"></i>MA120</span><span><i style="background:var(--blue)"></i>볼린저</span><span><i style="background:var(--green)"></i>지지</span><span><i style="background:var(--red)"></i>저항</span></div>
-          <div id="price-chart" style="height:380px"></div>
-          <div id="sr-level-note" class="sr-level-note" style="display:none"></div>
-          <div id="ts-overlay-toggle" class="sr-level-note" style="display:none"><label class="ts-toggle"><input type="checkbox" id="ts-overlay-check" checked onchange="_toggleTradeOverlay(this.checked)">돌파·이탈 표식·가격선 표시</label> · 자세한 분석은 🔮 예측 탭에 있습니다.</div>
-        </div>
-        <div class="two-col-grid" style="gap:12px">
-          <div class="card">
-            <div class="card-title">RSI (14) · 동적 밴드(실험, 점수 미반영)</div>
-            <div id="rsi-chart" style="height:150px"></div>
-          </div>
-          <div class="card">
-            <div class="card-title">MACD</div>
-            <div class="chart-legend"><span><i style="background:var(--green)"></i>MACD</span><span><i style="background:var(--orange)"></i>Signal</span></div>
-            <div id="macd-chart" style="height:150px"></div>
-          </div>
-        </div>
         <div class="card" id="iv-card">
           <div class="card-title">세션별 시세 차트</div>
           <div class="iv-bar">
@@ -23169,8 +23134,14 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
           </div>
           <div class="iv-status" id="iv-status" role="status" aria-live="polite"></div>
           <div class="iv-wrap" id="iv-wrap"><div class="iv-chart" id="iv-chart"></div><div class="iv-profile" id="iv-profile" aria-hidden="true"></div></div>
+          <div class="iv-pane" id="iv-rsi-pane" hidden><span class="iv-pane-label">RSI 14</span><div class="iv-pane-chart" id="iv-rsi"></div></div>
+          <div class="iv-pane" id="iv-macd-pane" hidden><span class="iv-pane-label">MACD 12·26·9 <i style="background:var(--link)"></i>MACD <i style="background:var(--orange)"></i>Signal</span><div class="iv-pane-chart" id="iv-macd"></div></div>
           <div class="iv-readout" id="iv-readout"></div>
           <div class="iv-bar" id="iv-overlays" style="margin:4px 0 0"></div>
+          <div id="ts-overlay-toggle" class="sr-level-note" style="display:none"><label class="ts-toggle"><input type="checkbox" id="ts-overlay-check" checked onchange="_toggleTradeOverlay(this.checked)">돌파·이탈 표식·가격선</label> <span id="iv-marker-note"></span> · 자세한 분석은 🔮 예측 탭에 있습니다.</div>
+          <div id="sr-level-note" class="sr-level-note" style="display:none"></div>
+          <div class="iv-signal" id="indicator-signals-section"></div>
+          <div class="iv-signal" id="pivot-points-section"></div>
           <div class="iv-table-wrap" id="iv-summary"></div>
           <div class="co-note" id="iv-note"></div>
         </div>
@@ -23178,14 +23149,6 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
           <div class="card-title">지지·저항 구간</div>
           <div class="iv-table-wrap" id="zone-table"></div>
           <div class="co-note" id="zone-note"></div>
-        </div>
-        <div class="card">
-          <div class="card-title">📡 기술적 지표 종합 시그널</div>
-          <div id="indicator-signals-section"></div>
-        </div>
-        <div class="card">
-          <div class="card-title">📐 피봇 포인트 (지지·저항 구간)</div>
-          <div id="pivot-points-section"></div>
         </div>
       </div>
 
@@ -23674,9 +23637,6 @@ let scrnMarket = 'domestic';
 let scrnSort = {key:'price', dir:'desc'};
 let _marketCoreSnapshot = null;   // 홈에서 이미 받은 지수·환율·미국 시장 데이터 재사용
 let _sectorFlowSnapshot = null;   // 홈에서 이미 받은 업종 흐름 데이터 재사용
-let chartInstances = {};
-let chartCleanupHandlers = {};
-let _tradeChart = null;          // 가격 차트 참조(매매 분석 표식·가격선을 다시 그릴 때 사용)
 let _tradeOverlayOn = true;
 
 // ── 페이지 전환 ──
@@ -24487,6 +24447,9 @@ async function analyze(tickerOverride = '') {
   if (_tossAiController) _tossAiController.abort();
   _tossAiSummary = '';
   resetPeerIndustryTab();
+  // 입력 직후 Enter 를 누르면 아직 예약된 자동완성이 결과 위에 목록을 다시 연다. 예약·진행 중인 것을 무효로 한다.
+  clearTimeout(_stockSuggestionTimer);
+  _stockSuggestionRequest += 1;
   _hideStockSuggestions();
   closeSidebar();   // 모바일에서 분석 시작 시 사이드바 자동 닫기
   const inputValue = document.getElementById('ticker-input').value;
@@ -24817,9 +24780,9 @@ function renderResult(d) {
   fetchTossAiSummary(d.symbol, d.market);
   // 탭 초기화
   switchTab('chart');
-  // 차트는 탭 전환 후 렌더
+  // 차트는 탭 전환 후 렌더(숨은 상태에서는 크기를 알 수 없다)
   const chartRequestId = _analysisRequestId;
-  setTimeout(() => { if (currentData === d && chartRequestId === _analysisRequestId) { renderCharts(d, isKrx); initSessionChart(d); } }, 50);
+  setTimeout(() => { if (currentData === d && chartRequestId === _analysisRequestId) { initSessionChart(d); } }, 50);
 }
 
 function renderAI(d, isKrx) {
@@ -27313,163 +27276,65 @@ function renderBoxDecisionPlan(d, ep, isKrx) {
 
 function renderTechnicalSignals(d) {
   const el = document.getElementById('indicator-signals-section');
-  if (!el || !d.indicator_signals) return;
-
+  if (!el) return;
+  el.innerHTML = '';
+  if (!d.indicator_signals) return;
+  const E = _escPrediction;
   const { signals, summary } = d.indicator_signals;
+  // 종합 판단은 서버의 가중 점수 그대로다. 지표는 한 줄 칩으로만 보여 주고, 해석은 칩의 설명(title)에 둔다.
+  const ws = Number(summary.weighted_score) || 0;
+  const color = ws >= 45 ? 'var(--green)' : ws >= 15 ? 'var(--green-5)' : ws >= -15 ? 'var(--amber)' : ws >= -45 ? 'var(--coral)' : 'var(--red)';
+  const order = s => s.context_only ? 2 : s.signal === '관망' ? 1 : 0;
+  // 실험용 동적 RSI 는 점수에 들어가지 않아 화면에서 뺐다.
+  const chips = Object.entries(signals || {}).filter(([key]) => key !== 'dynamic_rsi').map(([, s]) => s)
+    .sort((a, b) => order(a) - order(b))
+    .map(s => {
+      const tone = s.context_only ? '' : s.signal === '매수' ? 'buy' : s.signal === '매도' ? 'sell' : '';
+      const mark = tone === 'buy' ? '▲ 매수 · ' : tone === 'sell' ? '▼ 매도 · ' : '';
+      return `<li class="${tone}" title="${E(`${s.value} — ${s.desc}`)}">${mark}${E(String(s.name).replace(/\s*\(.*\)$/, ''))} <b>${E(s.state)}</b></li>`;
+    }).join('');
+  el.innerHTML = `<div>기술 지표 종합(일봉) <b style="color:${color}">${E(summary.overall_label)}</b> · 점수 ${ws > 0 ? '+' : ''}${ws} (−100~+100)`
+    + ` · 매수 ${summary.buy || 0} · 관망 ${summary.watch || 0} · 매도 ${summary.sell || 0}${summary.market_state ? ` · ${E(summary.market_state)}` : ''}</div>`
+    + `<ul class="iv-chips">${chips}</ul>`;
+}
 
-  const badge = sig => {
-    if (sig === '매수') return '<span class="sig-buy-badge">▲ 매수</span>';
-    if (sig === '매도') return '<span class="sig-sell-badge">▼ 매도</span>';
-    return '<span class="sig-watch-badge">— 관망</span>';
-  };
-
-  // 5단계 색상 매핑
-  const ws = summary.weighted_score ?? 0;
-  const ovClr = ws >= 45  ? 'var(--green)'
-              : ws >= 15  ? 'var(--green-5)'
-              : ws >= -15 ? 'var(--amber)'
-              : ws >= -45 ? 'var(--coral)'
-              :              'var(--red)';
-
-  // 가중 점수 진행 바 (−100 ~ +100 → 0~100% 너비, 중앙 50%)
-  const barPct  = Math.round((ws + 100) / 2);   // 0~100
-  const barClr  = ws >= 0 ? 'var(--green)' : 'var(--red)';
-  // 중앙에서 확장되는 방향 계산
-  const barLeft  = ws >= 0 ? 50 : barPct;
-  const barWidth = Math.abs(ws) / 2;
-
-  let html = `
-    <div class="overall-signal-box">
-      <div style="flex:1">
-        <div class="ovs-label">종합 판단 (가중 점수 기반 · ${summary.total}개 지표)</div>
-        <div style="font-size:20px;font-weight:800;color:${ovClr};margin-bottom:8px">${summary.overall_label}</div>
-        <!-- 가중 점수 바 -->
-        <div style="position:relative;background:var(--surface-4);border-radius:4px;height:6px;margin-bottom:4px">
-          <div style="position:absolute;left:${barLeft}%;width:${barWidth}%;height:100%;background:${barClr};border-radius:4px;transition:width .4s"></div>
-          <div style="position:absolute;left:50%;top:-3px;width:2px;height:12px;background:var(--fainter)"></div>
-        </div>
-        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--fainter)">
-          <span>매도 −100</span>
-          <span style="color:${ovClr};font-weight:600">점수: ${ws > 0 ? '+' : ''}${ws}</span>
-          <span>+100 매수</span>
-        </div>
-      </div>
-      ${summary.market_state ? `<div style="font-size:12px;background:var(--surface-3);border-radius:8px;padding:6px 12px;color:var(--text-2);white-space:nowrap;align-self:flex-start">${summary.market_state}</div>` : ''}
-    </div>
-    <!-- 매수/관망/매도 카운트 바 -->
-    <div style="display:flex;gap:4px;margin-bottom:12px;font-size:11px;font-weight:600">
-      <div style="flex:${summary.buy||0};background:var(--tint-green-3);color:var(--green);text-align:center;padding:3px 0;border-radius:4px 0 0 4px;min-width:0"
-           title="매수 ${summary.buy}개">${summary.buy ? '▲ ' + summary.buy : ''}</div>
-      <div style="flex:${summary.watch||0};background:var(--tint-amber);color:var(--amber);text-align:center;padding:3px 0;min-width:0"
-           title="관망 ${summary.watch}개">${summary.watch ? '— ' + summary.watch : ''}</div>
-      <div style="flex:${summary.sell||0};background:var(--tint-red-4);color:var(--red);text-align:center;padding:3px 0;border-radius:0 4px 4px 0;min-width:0"
-           title="매도 ${summary.sell}개">${summary.sell ? '▽ ' + summary.sell : ''}</div>
-    </div>
-    <div class="indicator-grid">`;
-
-  Object.values(signals).forEach(s => {
-    const isCtx  = s.context_only;   // ATR 등 변동성 맥락 전용
-    const stClr  = isCtx ? 'var(--muted)'
-                 : s.signal === '매수' ? 'var(--green)'
-                 : s.signal === '매도' ? 'var(--red)' : 'var(--amber)';
-    const ctxTag = isCtx ? '<span style="font-size:10.5px;background:var(--surface-3);color:var(--muted);padding:1px 4px;border-radius:3px;margin-left:4px">맥락</span>' : '';
-    html += `
-      <div class="indicator-item">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <span class="ind-name">${s.name}${ctxTag}</span>
-          ${isCtx ? '<span class="sig-watch-badge" style="opacity:.6">— 참고</span>' : badge(s.signal)}
-        </div>
-        <div class="ind-state" style="color:${stClr}">${s.state}</div>
-        <div class="ind-value">${s.value}</div>
-        <div class="ind-desc">${s.desc}</div>
-      </div>`;
+// 현재가 바로 아래·위의 피봇 가격대. 예측 탭과 같은 기준으로 S·Pivot·R 전체에서 찾는다
+// (급락으로 S2 가 현재가 위에 있으면 'S2 회복 저항', 급등으로 R1 이 아래면 'R1 전환 지지').
+function _pivotNear(d) {
+  const classic = (d && d.pivot_points && d.pivot_points.classic) || {};
+  const current = Number(d && d.last_close);
+  const value = key => classic[key] == null || !Number.isFinite(Number(classic[key])) ? null : Number(classic[key]);
+  let support = null, resistance = null;
+  ['S3','S2','S1','Pivot','R1','R2','R3'].forEach(key => {
+    const price = value(key);
+    if (price == null || !(current > 0)) return;
+    if (price > current && (!resistance || price < resistance.value)) resistance = {key, value: price};
+    if (price < current && (!support || price > support.value)) support = {key, value: price};
   });
-
-  html += '</div>';
-  el.innerHTML = html;
+  return {support, resistance, pivot: value('Pivot'), current};
 }
 
 function renderPivotPoints(d, isKrx) {
   const el = document.getElementById('pivot-points-section');
-  if (!el || !d.pivot_points || !Object.keys(d.pivot_points).length) {
-    if (el) el.innerHTML = '<p style="font-size:13px;color:var(--fainter)">피봇 포인트 계산 데이터 부족</p>';
-    return;
-  }
-
-  const cl  = d.pivot_points.classic || {};
-  const cur = d.last_close;
-  const levels = ['S3','S2','S1','Pivot','R1','R2','R3'];
-
-  // 가장 가까운 지지/저항 탐색
-  // 예측 탭과 같은 기준: S·Pivot·R 전체에서 현재가 바로 위/아래 레벨을 찾는다.
-  // 급락으로 S2가 현재가 위에 있으면 'S2 회복 저항', 급등으로 R1이 아래면 'R1 전환 지지'로 표시한다.
-  let nearestR = Infinity, nearestS = -Infinity;
-  let nearestRKey = null, nearestSKey = null;
-  levels.forEach(k => {
-    const v = cl[k];
-    if (v == null || !Number.isFinite(Number(v))) return;
-    if (v > cur && v < nearestR) { nearestR = v; nearestRKey = k; }
-    if (v < cur && v > nearestS) { nearestS = v; nearestSKey = k; }
-  });
-  const levelRole = (k, role) => role === 'resistance'
-    ? (String(k).startsWith('S') ? `${k} 회복 저항` : k)
-    : (String(k).startsWith('R') ? `${k} 전환 지지` : k);
-
-  const fmtV = v => (v == null) ? '-' : fmt(v, isKrx);
-
-  // 설명 문구
-  let html = `<p style="font-size:12px;color:var(--muted);margin-bottom:12px">전일 고/저/종가를 기준으로 산출한 오늘의 예상 지지·저항 구간입니다. S(지지선)에 근접하면 반등, R(저항선)에 근접하면 차익 실현을 검토하세요.</p>`;
-
-  // 클래식 피봇 테이블 (1가지 방식만 표시)
-  html += `<div style="overflow-x:auto">
-    <table class="pivot-table">
-      <thead>
-        <tr>
-          <th class="pv-s">S3</th><th class="pv-s">S2</th><th class="pv-s">S1</th>
-          <th class="pv-p">Pivot</th>
-          <th class="pv-r">R1</th><th class="pv-r">R2</th><th class="pv-r">R3</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          ${levels.map(k => {
-            const val = cl[k];
-            const cls = k === 'Pivot' ? 'pv-p' : k.startsWith('R') ? 'pv-r' : 'pv-s';
-            let extra = '';
-            if (k === nearestRKey) extra = 'class="pv-nr"';
-            if (k === nearestSKey) extra = 'class="pv-ns"';
-            return `<td class="${cls}" ${extra}>${fmtV(val)}</td>`;
-          }).join('')}
-        </tr>
-      </tbody>
-    </table>
-  </div>`;
-
-  // 가장 가까운 지지/저항 요약 카드
-  if (nearestSKey || nearestRKey) {
-    html += `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">`;
-    if (nearestSKey) {
-      const sVal = cl[nearestSKey];
-      const sPct = ((sVal - cur) / cur * 100).toFixed(2);
-      html += `<div style="background:var(--tint-green);border:1px solid var(--line-green);border-radius:8px;padding:10px 14px;flex:1;min-width:220px">
-        <div style="font-size:11px;color:var(--muted);margin-bottom:4px">🟢 가장 가까운 지지선 (${levelRole(nearestSKey, 'support')})</div>
-        <div style="font-size:16px;font-weight:700;color:var(--green)">${fmtV(sVal)} <span style="font-size:11px;font-weight:400">(${sPct}%)</span></div>
-        <div style="font-size:11px;color:var(--muted);margin-top:6px">→ 이 구간 근접 시 <strong>분할 매수</strong> 고려</div>
-      </div>`;
-    }
-    if (nearestRKey) {
-      const rVal = cl[nearestRKey];
-      const rPct = ((rVal - cur) / cur * 100).toFixed(2);
-      html += `<div style="background:var(--tint-red);border:1px solid var(--line-red);border-radius:8px;padding:10px 14px;flex:1;min-width:220px">
-        <div style="font-size:11px;color:var(--muted);margin-bottom:4px">🔴 가장 가까운 저항선 (${levelRole(nearestRKey, 'resistance')})</div>
-        <div style="font-size:16px;font-weight:700;color:var(--red)">${fmtV(rVal)} <span style="font-size:11px;font-weight:400">(+${rPct}%)</span></div>
-        <div style="font-size:11px;color:var(--muted);margin-top:6px">→ 이 구간 돌파 시 <strong>상승 탄력 확인</strong> 후 추가 매수</div>
-      </div>`;
-    }
-    html += `</div>`;
-  }
-
-  el.innerHTML = html;
+  if (!el) return;
+  el.innerHTML = '';
+  const near = _pivotNear(d);
+  if (near.pivot == null || !(near.current > 0)) return;
+  const pct = price => { const p = (price - near.current) / near.current * 100; return `${p > 0 ? '+' : ''}${p.toFixed(2)}%`; };
+  const item = (cls, label, price) => `<span class="iv-lv ${cls}">${label} <b>${fmt(price, isKrx)}</b> (${pct(price)})</span>`;
+  const { support, resistance } = near;
+  const supportName = support && (support.key.startsWith('R') ? `${support.key} 전환 지지` : `지지 ${support.key}`);
+  const resistanceName = resistance && (resistance.key.startsWith('S') ? `${resistance.key} 회복 저항` : `저항 ${resistance.key}`);
+  // 피봇의 기준봉은 마지막 일봉의 바로 앞 봉이다(calc_pivot_points).
+  const dates = (d.chart_data && d.chart_data.dates) || [];
+  const basis = String(dates[dates.length - 2] || '').slice(5, 10).replace('-', '/');
+  const atPivot = [support, resistance].some(level => level && level.key === 'Pivot');
+  el.innerHTML = [
+    `<b>피봇</b>${basis ? ` (${_escPrediction(basis)} 고·저·종가 기준)` : ''}`,
+    support ? item('s', supportName, support.value) : '',
+    atPivot ? '' : item('p', 'Pivot', near.pivot),
+    resistance ? item('r', resistanceName, resistance.value) : '',
+  ].filter(Boolean).join(' · ');
 }
 
 function _safeNewsUrl(value, imageOnly = false) {
@@ -27700,202 +27565,10 @@ function renderNews(d, isKrx) {
 }
 
 // ── 차트 (lightweight-charts) ──
-function destroyCharts() {
-  Object.values(chartCleanupHandlers).forEach(cleanup => { try { cleanup(); } catch(e){} });
-  chartCleanupHandlers = {};
-  Object.values(chartInstances).forEach(c => { try { c.remove(); } catch(e){} });
-  chartInstances = {};
-  _tradeChart = null;
-  _ivDispose();
-}
-
-function _bindInteractivePatternOverlays(priceEl, chart, candleSeries, cd, overlayOptions, patternOverlays) {
-  // 차트 탭 호버 패턴 라벨 비활성화 — 요청으로 WAIT/NECK/FORM 등 전체 오버레이 미출력
-  return () => {};
-  const overlays = (Array.isArray(patternOverlays) ? patternOverlays : []).slice(0, 6);
-  if (!priceEl || overlayOptions.show_pattern_overlay === false || !overlays.length) return () => {};
-
-  let patternSeries = [];
-  let patternPriceLines = [];
-  let patternsVisible = false;
-  let activeTouchPointer = null;
-  let touchHideTimer = null;
-
-  const showPatterns = () => {
-    if (patternsVisible) return;
-    patternsVisible = true;
-    priceEl.dataset.patternsVisible = 'true';
-    const markers = [];
-
-    overlays.forEach((overlay, overlayIndex) => {
-      const confirmed = overlay.status === 'confirmed';
-      const bullish = overlay.direction === 'bullish';
-      const lineColor = bullish
-        ? (confirmed ? _cssColor('var(--green)') : 'rgba(63,185,80,0.55)')
-        : (confirmed ? _cssColor('var(--red)') : 'rgba(248,81,73,0.55)');
-      const connectorData = (overlay.connector || []).map(p => ({
-        time: p.timestamp != null ? p.timestamp : cd.dates[p.index],
-        value: p.price,
-      })).filter(p => p.time != null && p.value != null);
-      if (connectorData.length >= 2) {
-        const connector = chart.addLineSeries({
-          color: lineColor,
-          lineWidth: confirmed ? 2 : 1,
-          lineStyle: confirmed ? LightweightCharts.LineStyle.Solid : LightweightCharts.LineStyle.Dashed,
-          title: `${confirmed ? 'CONF' : overlay.status === 'forming' ? 'FORM' : 'WAIT'} · ${overlay.name || ''}`,
-          lastValueVisible: false,
-          priceLineVisible: false,
-        });
-        connector.setData(connectorData);
-        patternSeries.push(connector);
-      }
-      if (overlayOptions.show_pivot_labels !== false) {
-        (overlay.points || []).forEach(p => {
-          const markerTime = p.timestamp != null ? p.timestamp : cd.dates[p.index];
-          if (markerTime == null || p.price == null) return;
-          markers.push({
-            time: markerTime,
-            position: p.pivot_type === 'high' ? 'aboveBar' : 'belowBar',
-            color: lineColor,
-            shape: confirmed ? 'circle' : 'square',
-            text: `${p.label || 'E'} · ${confirmed ? 'CONF' : overlay.status === 'forming' ? 'FORM' : 'WAIT'}`,
-          });
-        });
-      }
-      const neck = overlay.neckline || null;
-      if (overlayOptions.show_neckline !== false && neck &&
-          cd.dates[neck.start_index] != null && cd.dates[neck.end_index] != null) {
-        const neckSeries = chart.addLineSeries({
-          color: lineColor, lineWidth: 1,
-          lineStyle: LightweightCharts.LineStyle.Dashed,
-          title: `NECK · ${overlay.name || ''}`,
-          lastValueVisible: false, priceLineVisible: false,
-        });
-        neckSeries.setData([
-          { time: cd.dates[neck.start_index], value: neck.start_price },
-          { time: cd.dates[neck.end_index], value: neck.end_price },
-        ]);
-        patternSeries.push(neckSeries);
-      }
-      const secondaryLine = overlay.secondary_confirmation_line || null;
-      if (overlayOptions.show_neckline !== false && secondaryLine &&
-          cd.dates[secondaryLine.start_index] != null && cd.dates[secondaryLine.end_index] != null) {
-        const secondarySeries = chart.addLineSeries({
-          color: lineColor, lineWidth: 1,
-          lineStyle: LightweightCharts.LineStyle.Dotted,
-          title: `CONFIRM 2 · ${overlay.name || ''}`,
-          lastValueVisible: false, priceLineVisible: false,
-        });
-        secondarySeries.setData([
-          { time: cd.dates[secondaryLine.start_index], value: secondaryLine.start_price },
-          { time: cd.dates[secondaryLine.end_index], value: secondaryLine.end_price },
-        ]);
-        patternSeries.push(secondarySeries);
-      }
-      if (overlay.invalidation_price != null) {
-        patternPriceLines.push(candleSeries.createPriceLine({
-          price: overlay.invalidation_price,
-          color: lineColor,
-          lineWidth: 1,
-          lineStyle: LightweightCharts.LineStyle.Dotted,
-          axisLabelVisible: overlayIndex < 2,
-          title: 'INVALID',
-        }));
-      }
-      if (overlayOptions.show_pattern_targets !== false && overlay.target && overlay.target.price != null) {
-        patternPriceLines.push(candleSeries.createPriceLine({
-          price: overlay.target.price,
-          color: lineColor,
-          lineWidth: confirmed ? 2 : 1,
-          lineStyle: confirmed ? LightweightCharts.LineStyle.Dashed : LightweightCharts.LineStyle.Dotted,
-          axisLabelVisible: overlayIndex < 2,
-          title: confirmed ? 'PATTERN TP' : 'PROVISIONAL TP',
-        }));
-      }
-    });
-
-    if (markers.length && typeof candleSeries.setMarkers === 'function') {
-      markers.sort((a, b) => String(a.time).localeCompare(String(b.time)));
-      candleSeries.setMarkers(markers);
-    }
-  };
-
-  const hidePatterns = () => {
-    if (!patternsVisible) return;
-    patternsVisible = false;
-    priceEl.dataset.patternsVisible = 'false';
-    if (typeof candleSeries.setMarkers === 'function') candleSeries.setMarkers([]);
-    patternPriceLines.forEach(line => { try { candleSeries.removePriceLine(line); } catch(e){} });
-    patternSeries.forEach(series => { try { chart.removeSeries(series); } catch(e){} });
-    patternPriceLines = [];
-    patternSeries = [];
-  };
-
-  const onPointerMove = event => {
-    if (event.pointerType === 'mouse') showPatterns();
-  };
-  const onPointerLeave = () => hidePatterns();
-  const onDocumentPointerMove = event => {
-    if (event.pointerType === 'mouse' && patternsVisible && !priceEl.contains(event.target)) {
-      hidePatterns();
-    }
-  };
-  const onPointerDown = event => {
-    if (event.pointerType !== 'mouse') {
-      activeTouchPointer = event.pointerId;
-      clearTimeout(touchHideTimer);
-      showPatterns();
-    }
-  };
-  const onPointerUp = event => {
-    if (activeTouchPointer == null || event.pointerId !== activeTouchPointer) return;
-    activeTouchPointer = null;
-    clearTimeout(touchHideTimer);
-    touchHideTimer = setTimeout(hidePatterns, 450);
-  };
-  const onPointerCancel = event => {
-    if (activeTouchPointer == null || event.pointerId !== activeTouchPointer) return;
-    activeTouchPointer = null;
-    clearTimeout(touchHideTimer);
-    hidePatterns();
-  };
-
-  priceEl.dataset.patternInteraction = 'hover-touch';
-  priceEl.dataset.patternsVisible = 'false';
-  priceEl.addEventListener('pointermove', onPointerMove);
-  priceEl.addEventListener('pointerleave', onPointerLeave);
-  priceEl.addEventListener('pointerdown', onPointerDown);
-  document.addEventListener('pointermove', onDocumentPointerMove);
-  document.addEventListener('pointerup', onPointerUp);
-  document.addEventListener('pointercancel', onPointerCancel);
-
-  return () => {
-    clearTimeout(touchHideTimer);
-    hidePatterns();
-    priceEl.removeEventListener('pointermove', onPointerMove);
-    priceEl.removeEventListener('pointerleave', onPointerLeave);
-    priceEl.removeEventListener('pointerdown', onPointerDown);
-    document.removeEventListener('pointermove', onDocumentPointerMove);
-    document.removeEventListener('pointerup', onPointerUp);
-    document.removeEventListener('pointercancel', onPointerCancel);
-    delete priceEl.dataset.patternInteraction;
-    delete priceEl.dataset.patternsVisible;
-  };
-}
+function destroyCharts() { _ivDispose(); }
 
 // ── 🚦 돌파·이탈 매매 분석 ─────────────────────────────────────────
 // 서버(market_briefing/trade_signals.py)가 계산한 값만 보여 준다. 화면에서 다시 계산하지 않는다.
-
-function _tradeAutoscale(original) {
-  const info = original();
-  if (!info || !info.priceRange || !_tradeOverlayOn || !_tradeChart) return info;
-  let low = info.priceRange.minValue, high = info.priceRange.maxValue;
-  const floor = low * 0.88, ceil = high * 1.12;   // 너무 먼 선은 차트를 납작하게 만들어 제외
-  _tradeChart.prices.forEach(p => {
-    if (p >= floor && p <= ceil) { low = Math.min(low, p); high = Math.max(high, p); }
-  });
-  return Object.assign({}, info, { priceRange: { minValue: low, maxValue: high } });
-}
 
 // 표식 글자는 화면의 실제 간격으로 솎는다(확대하면 다시 보인다). 빠진 사건은 예측 탭의 기록 표에 남는다.
 // rank 가 작은 것(같으면 최근 것)부터 남기고, 현재 신호 옆의 돌파·이탈은 글자를 합친다.
@@ -27917,54 +27590,22 @@ function _thinTradeMarkers(markers, xOf) {
   return kept.map(k => k.marker).sort((a, b) => String(a.time).localeCompare(String(b.time)));
 }
 
-function _setTradeMarkers() {
-  const ref = _tradeChart;
-  if (!ref || typeof ref.candle.setMarkers !== 'function') return;
-  const scale = ref.chart && ref.chart.timeScale();
-  const measurable = !!(scale && scale.width && scale.width() > 0);
-  const index = new Map(ref.volData.map((v, i) => [v.time, i]));   // 숨은 상태에서는 봉 간격 2.5px 로 가정
-  ref.candle.setMarkers(_thinTradeMarkers(ref.markers || [], time => measurable
-    ? scale.timeToCoordinate(time) : (index.has(time) ? index.get(time) * 2.5 : null)));
+// 시간축을 숨긴 차트는 timeScale().width() 가 0 이라 그림 영역 폭을 가격축 폭으로 구한다.
+function _ivPlotWidth(chart, el) {
+  return Math.max(0, el.clientWidth - chart.priceScale('right').width());
 }
 
-// 가격선 이름표가 최근 봉의 표식을 가리지 않도록 오른쪽에 빈 칸을 둔다.
-function _tradeLabelRoom(chart, bars) {
+function _setTradeMarkers(chart, series, markers, byTime, plotWidth) {
+  if (typeof series.setMarkers !== 'function') return;
   const scale = chart.timeScale();
-  const width = scale.width ? scale.width() : 0;
-  const room = 100;
-  if (!(width > 3 * room) || !bars) return;
-  scale.setVisibleLogicalRange({ from: -0.5, to: bars - 0.5 + bars * room / (width - room) });
-}
-
-function _applyTradeOverlay(d) {
-  const ref = _tradeChart;
-  if (!ref) return;
-  ref.lines.forEach(line => { try { ref.candle.removePriceLine(line); } catch (e) {} });
-  ref.lines = [];
-  ref.prices = [];
-  const chart = (d && d.trade_signal && d.trade_signal.chart) || null;
-  const show = _tradeOverlayOn && chart;
-  const highlight = {};
-  if (show) (chart.volume_highlights || []).forEach(h => { highlight[h.time] = h.color; });
-  ref.volume.setData(ref.volData.map(v => highlight[v.time] ? Object.assign({}, v, { color: highlight[v.time] }) : v));
-  ref.markers = show ? (chart.markers || []) : [];
-  _setTradeMarkers();
-  if (!show) return;
-  const styles = { solid: 0, dotted: 1, dashed: 2 };
-  (chart.lines || []).forEach(l => {
-    const price = Number(l.price);
-    if (!Number.isFinite(price) || price <= 0) return;
-    ref.prices.push(price);
-    ref.lines.push(ref.candle.createPriceLine({
-      price, color: l.color, lineWidth: 1, lineStyle: styles[l.style] || 0,
-      axisLabelVisible: l.label !== false, title: l.label !== false ? _chartTitle(l.title) : '',
-    }));
-  });
+  const measurable = plotWidth > 0;   // 숨은 상태에서는 봉 간격 2.5px 로 가정
+  series.setMarkers(_thinTradeMarkers(markers, time => measurable
+    ? scale.timeToCoordinate(time) : (byTime.has(String(time)) ? byTime.get(String(time)) * 2.5 : null)));
 }
 
 function _toggleTradeOverlay(checked) {
   _tradeOverlayOn = !!checked;
-  _applyTradeOverlay(currentData);
+  _ivDraw();
 }
 
 // 예측 탭 통합 위치: ① 핵심 판단(종합) ② 조건부 시나리오 ③ 진입 전략 안의 돌파·이탈 분석
@@ -28027,213 +27668,19 @@ function _fxBreakoutHtml(ts, h) {
     + `</div>`;
 }
 
-// 차트 도구는 첫 화면을 막지 않도록 defer 로 받는다. 아직 못 받았으면 받은 뒤 그린다.
-function _renderChartsWhenReady(d, isKrx) {
-  const priceEl = document.getElementById('price-chart');
-  const failed = () => {
-    if (priceEl) priceEl.innerHTML = '<p class="home-status warn" style="padding:16px">차트 도구를 불러오지 못했습니다. 연결을 확인한 뒤 페이지를 새로고침해 주세요.</p>';
-  };
-  const library = document.getElementById('chart-lib');
-  if (window.__chartLibFailed || !library) { failed(); return; }
-  library.addEventListener('load', () => { if (currentData === d) renderCharts(d, isKrx); }, {once: true});
-  library.addEventListener('error', failed, {once: true});
-}
-
-function renderCharts(d, isKrx) {
-  const cd = d.chart_data;
-  const n = cd.dates.length;
-  if (n < 2) return;
-  if (typeof LightweightCharts === 'undefined') { _renderChartsWhenReady(d, isKrx); return; }
-  const upClr = isKrx ? _cssColor('var(--red)') : _cssColor('var(--green)');
-  const dnClr = isKrx ? _cssColor('var(--blue)') : _cssColor('var(--red)');
-  // \uac70\ub798\ub7c9 \ubc14 rgba (hex\ub97c \uc9c1\uc811 replace \ud558\uba74 \uc548 \ub428)
-  const volUpClr = isKrx ? 'rgba(248,81,73,0.4)' : 'rgba(63,185,80,0.4)';
-  const volDnClr = isKrx ? 'rgba(56,139,253,0.4)' : 'rgba(248,81,73,0.4)';
-
-  // ── 가격 차트 ──
-  const priceEl = document.getElementById('price-chart');
-  if (priceEl && !chartInstances['price']) {
-    const chart = LightweightCharts.createChart(priceEl, {
-      autoSize: true,
-      layout: { background: { color: _cssColor('var(--surface)') }, textColor: _cssColor('var(--muted)') },
-      grid: { vertLines: { color: _cssColor('var(--surface-3)') }, horzLines: { color: _cssColor('var(--surface-3)') } },
-      rightPriceScale: { borderColor: _cssColor('var(--line)') },
-      timeScale: { borderColor: _cssColor('var(--line)'), timeVisible: true },
-      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-    });
-    chartInstances['price'] = chart;
-
-    // 캔들
-    const candleSeries = chart.addCandlestickSeries({
-      upColor: upClr, downColor: dnClr,
-      borderUpColor: upClr, borderDownColor: dnClr,
-      wickUpColor: upClr, wickDownColor: dnClr,
-    });
-    const _positiveCloses = (cd.close || []).filter(v => v != null && Number(v) > 0).map(Number);
-    const _pricePrecision = isKrx ? 0 : ((_positiveCloses.length && Math.min(..._positiveCloses) < 1) ? 4 : 2);
-    candleSeries.applyOptions({ priceFormat: { type: 'price', precision: _pricePrecision, minMove: isKrx ? 1 : Math.pow(10, -_pricePrecision) } });
-    const candleData = [];
-    for (let i = 0; i < n; i++) {
-      if (cd.open[i] != null && cd.high[i] != null && cd.low[i] != null && cd.close[i] != null) {
-        candleData.push({ time: cd.dates[i], open: cd.open[i], high: cd.high[i], low: cd.low[i], close: cd.close[i] });
-      }
-    }
-    candleSeries.setData(candleData);
-    const boxZones = cd.box_range || {};
-    ['support', 'resistance'].forEach(key => {
-      const zone = boxZones[key];
-      if (!zone) return;
-      [zone.low, zone.high].forEach(price => {
-        if (Number.isFinite(price) && price > 0) candleSeries.createPriceLine({price, color: key === 'support' ? _cssColor('var(--green)') : _cssColor('var(--red)'), lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: key === 'support' ? '박스 지지' : '박스 저항'});
-      });
-    });
-
-    // 반응 기반 수평선(2회 이상 반응). 서술용 참고선이며 매수·매도 신호가 아니다 — 실측 근거는 아래 안내에 표시한다.
-    const srPayload = cd.sr_levels || {};
-    (Array.isArray(srPayload.levels) ? srPayload.levels : []).forEach(lv => {
-      if (!Number.isFinite(lv.price) || lv.price <= 0) return;
-      candleSeries.createPriceLine({
-        price: lv.price,
-        color: lv.role === 'support' ? 'rgba(63,185,80,0.8)' : 'rgba(248,81,73,0.8)',
-        lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: true,
-        title: _chartTitle(String(lv.label || '')),
-      });
-    });
-    const srNoteEl = document.getElementById('sr-level-note');
-    if (srNoteEl) {
-      const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-      const parts = [];
-      if (srPayload.warning) {
-        parts.push(`<div class="sr-level-warning">⚠️ ${esc(srPayload.warning.text)} · ${esc(srPayload.warning.evidence_text)}</div>`);
-      }
-      if (srPayload.note) parts.push(`<div>${esc(srPayload.note)}</div>`);
-      srNoteEl.innerHTML = parts.join('');
-      srNoteEl.style.display = parts.length ? 'block' : 'none';
-    }
-
-    // 패턴은 기본적으로 숨기고 차트에 마우스를 올리거나 터치한 동안만 표시한다.
-    const overlayOptions = cd.pattern_overlay_options || {};
-    const patternOverlays = Array.isArray(cd.pattern_overlays) ? cd.pattern_overlays : [];
-    chartCleanupHandlers['price-patterns'] = _bindInteractivePatternOverlays(
-      priceEl, chart, candleSeries, cd, overlayOptions, patternOverlays
-    );
-
-    // MA20
-    const ma20 = chart.addLineSeries({ color: _cssColor('var(--orange)'), lineWidth: 1, title: _chartTitle('MA20') });
-    ma20.setData(cd.ma20.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-
-    // MA60
-    const ma60 = chart.addLineSeries({ color: _cssColor('var(--violet)'), lineWidth: 1, title: _chartTitle('MA60') });
-    ma60.setData(cd.ma60.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-
-    // MA120 — 국내 투자자가 장기 추세선으로 보는 120일선. 봉이 120개 미만이라 값이 없으면 그리지 않는다.
-    if (Array.isArray(cd.ma120) && cd.ma120.some(v => v != null)) {
-      const ma120 = chart.addLineSeries({ color: _cssColor('var(--teal)'), lineWidth: 1, title: _chartTitle('MA120') });
-      ma120.setData(cd.ma120.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-    }
-
-    // BB
-    const bbU = chart.addLineSeries({ color: 'rgba(59,130,246,0.5)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed });
-    bbU.setData(cd.bb_upper.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-    const bbL = chart.addLineSeries({ color: 'rgba(59,130,246,0.5)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed });
-    bbL.setData(cd.bb_lower.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-
-    // 거래량
-    const volSeries = chart.addHistogramSeries({
-      priceFormat: { type: 'volume' },
-      priceScaleId: 'vol',
-    });
-    chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
-    const volData = [];
-    for (let i = 0; i < n; i++) {
-      if (cd.volume[i] != null) {
-        const isBull = (cd.close[i] || 0) >= (cd.open[i] || 0);
-        volData.push({ time: cd.dates[i], value: cd.volume[i], color: isBull ? volUpClr : volDnClr });
-      }
-    }
-    volSeries.setData(volData);
-    _tradeChart = { chart, candle: candleSeries, volume: volSeries, volData, lines: [], prices: [], markers: [] };
-    candleSeries.applyOptions({ autoscaleInfoProvider: original => _tradeAutoscale(original) });
-    _applyTradeOverlay(d);
-    chart.timeScale().subscribeVisibleLogicalRangeChange(() => _setTradeMarkers());
-    if (chart.timeScale().subscribeSizeChange) chart.timeScale().subscribeSizeChange(() => _setTradeMarkers());
-    chart.timeScale().fitContent();
-    if (_tradeOverlayOn && d.trade_signal && d.trade_signal.chart) requestAnimationFrame(() => _tradeLabelRoom(chart, volData.length));
-  }
-
-  // ── RSI 차트 ──
-  const rsiEl = document.getElementById('rsi-chart');
-  if (rsiEl && !chartInstances['rsi']) {
-    const chart = LightweightCharts.createChart(rsiEl, {
-      autoSize: true,
-      layout: { background: { color: _cssColor('var(--surface)') }, textColor: _cssColor('var(--muted)') },
-      grid: { vertLines: { color: _cssColor('var(--surface-3)') }, horzLines: { color: _cssColor('var(--surface-3)') } },
-      rightPriceScale: { borderColor: _cssColor('var(--line)') },
-      timeScale: { borderColor: _cssColor('var(--line)'), timeVisible: true },
-    });
-    chartInstances['rsi'] = chart;
-    const rsiSeries = chart.addLineSeries({ color: _cssColor('var(--yellow-2)'), lineWidth: 1.5 });
-    rsiSeries.setData(cd.rsi.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-    const drsiUpperData = Array.isArray(cd.dynamic_rsi_upper) ? cd.dynamic_rsi_upper : [];
-    const drsiLowerData = Array.isArray(cd.dynamic_rsi_lower) ? cd.dynamic_rsi_lower : [];
-    if (drsiUpperData.length === n && drsiLowerData.length === n) {
-      const drsiUpper = chart.addLineSeries({ color: 'rgba(248,81,73,0.9)', lineWidth: 2, title: _chartTitle('동적 상단') });
-      drsiUpper.setData(drsiUpperData.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-      const drsiLower = chart.addLineSeries({ color: 'rgba(63,185,80,0.9)', lineWidth: 2, title: _chartTitle('동적 하단') });
-      drsiLower.setData(drsiLowerData.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-      const drsiCenter = chart.addLineSeries({ color: 'rgba(201,209,217,0.55)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, title: _chartTitle('50 중심선') });
-      drsiCenter.setData([{ time: cd.dates[0], value: 50 }, { time: cd.dates[n-1], value: 50 }]);
-    }
-    // 70/30 기준선 (버그 수정: cd.dates[20] → 데이터 부족 시 IndexError 방지)
-    const rsiStartIdx = Math.min(20, Math.max(0, n - 2));
-    if (rsiStartIdx < n - 1) {
-      const l70 = chart.addLineSeries({ color: 'rgba(248,81,73,0.5)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed });
-      l70.setData([{ time: cd.dates[0], value: 70 }, { time: cd.dates[n-1], value: 70 }]);
-      const l30 = chart.addLineSeries({ color: 'rgba(56,139,253,0.5)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed });
-      l30.setData([{ time: cd.dates[0], value: 30 }, { time: cd.dates[n-1], value: 30 }]);
-    }
-    chart.timeScale().fitContent();
-  }
-
-  // ── MACD 차트 ──
-  const macdEl = document.getElementById('macd-chart');
-  if (macdEl && !chartInstances['macd']) {
-    const chart = LightweightCharts.createChart(macdEl, {
-      autoSize: true,
-      layout: { background: { color: _cssColor('var(--surface)') }, textColor: _cssColor('var(--muted)') },
-      grid: { vertLines: { color: _cssColor('var(--surface-3)') }, horzLines: { color: _cssColor('var(--surface-3)') } },
-      rightPriceScale: { borderColor: _cssColor('var(--line)') },
-      timeScale: { borderColor: _cssColor('var(--line)'), timeVisible: true },
-    });
-    chartInstances['macd'] = chart;
-    const macdSeries = chart.addLineSeries({ color: _cssColor('var(--green)'), lineWidth: 1.5, title: _chartTitle('MACD') });
-    macdSeries.setData(cd.macd.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-    const sigSeries = chart.addLineSeries({ color: _cssColor('var(--orange)'), lineWidth: 1.5, title: _chartTitle('Signal') });
-    sigSeries.setData(cd.signal_line.map((v,i) => ({ time: cd.dates[i], value: v })).filter(p => p.value != null));
-    const histSeries = chart.addHistogramSeries({ color: _cssColor('var(--green)'), priceScaleId: 'macd_hist' });
-    chart.priceScale('macd_hist').applyOptions({ scaleMargins: { top: 0.7, bottom: 0 } });
-    const histData = [];
-    for (let i = 0; i < n; i++) {
-      if (cd.macd[i] != null && cd.signal_line[i] != null) {
-        const diff = cd.macd[i] - cd.signal_line[i];
-        histData.push({ time: cd.dates[i], value: diff, color: diff >= 0 ? 'rgba(63,185,80,0.5)' : 'rgba(248,81,73,0.5)' });
-      }
-    }
-    histSeries.setData(histData);
-    chart.timeScale().fitContent();
-  }
-}
-
 // ── 탭 전환 ──
 // ── 세션별 시세 차트(분봉·일·주·월) + 지지·저항 구간 ─────────────────────────
-// 봉·세션·VWAP·매물대는 /api/chart 가 계산한다. 화면은 받은 값만 그리고, 거래가 없는 시간에는 다시 조회하지 않는다.
+// 봉·세션·지표(이동평균·볼린저·VWAP·RSI·MACD)·매물대는 /api/chart 가 계산한다. 돌파·이탈 표식과 가격선은
+// 분석 응답의 trade_signal 값이다. 화면은 받은 값만 그리고, 거래가 없는 시간에는 다시 조회하지 않는다.
 const _IV_INTERVALS = [['1m','1분'],['5m','5분'],['15m','15분'],['30m','30분'],['60m','60분'],['1d','일'],['1wk','주'],['1mo','월']];
-const _IV_COLORS = {ma20:'#d95926', ma60:'#9085e9', vwap:'#199e70'};
+const _IV_COLORS = {ma20:'#d95926', ma60:'#9085e9', ma120:'#2aa79b', bb:'#3b82f6', vwap:'#d2a8ff'};
 const _IV_SESSIONS = {pre_market:['프리마켓','rgba(88,166,255,.10)'], after_market:['애프터마켓','rgba(188,140,255,.10)'],
   single_price:['시간외 단일가','rgba(188,140,255,.10)'], closing_price:['시간외 종가','rgba(188,140,255,.10)'],
   overnight:['오버나이트','rgba(139,148,158,.12)'], regular:['정규장','rgba(0,0,0,0)']};
-const _iv = {interval:'5m', style:'candle', session:'all', overlays:{ma:true, vwap:true, profile:true, zones:true},
-             symbol:null, data:null, chart:null, timer:null, generation:0, controller:null, fitKey:null};
+const _IV_AXIS_WIDTH = 72;   // 본 차트와 보조 차트의 가격축 폭을 같게 해 세로줄을 맞춘다.
+const _iv = {interval:'1d', style:'candle', session:'all',
+             overlays:{ma:true, bb:false, vwap:true, profile:true, zones:true, pivot:true, rsi:true, macd:true},
+             symbol:null, data:null, chart:null, panes:[], timer:null, generation:0, controller:null, fitKey:null};
 
 function _ivStop() {
   ++_iv.generation;
@@ -28243,12 +27690,20 @@ function _ivStop() {
   _iv.controller = null;
 }
 
+function _ivRemoveCharts() {
+  [_iv.chart, ..._iv.panes].forEach(chart => { if (chart) { try { chart.remove(); } catch(e) {} } });
+  _iv.chart = null;
+  _iv.panes = [];
+}
+
 function _ivDispose() {
   _ivStop();
-  if (_iv.chart) { try { _iv.chart.remove(); } catch(e) {} }
-  Object.assign(_iv, {chart:null, data:null, symbol:null, fitKey:null});
-  ['iv-status','iv-readout','iv-summary','iv-note','iv-profile','zone-table','zone-note'].forEach(id => {
-    const el = document.getElementById(id); if (el) el.textContent = '';
+  _ivRemoveCharts();
+  Object.assign(_iv, {data:null, symbol:null, fitKey:null});
+  ['rsi', 'macd'].forEach(key => { const pane = document.getElementById(`iv-${key}-pane`); if (pane) pane.hidden = true; });
+  ['iv-status','iv-readout','iv-summary','iv-note','iv-profile','iv-marker-note','sr-level-note','zone-table','zone-note'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = '';
   });
 }
 
@@ -28276,9 +27731,10 @@ function _ivControls() {
   if (!overlays) return;
   overlays.textContent = '';
   const intraday = !['1d','1wk','1mo'].includes(_iv.interval);
-  [['ma','이동평균 20·60', [_IV_COLORS.ma20, _IV_COLORS.ma60]], ['vwap','VWAP(거래일마다)', [_IV_COLORS.vwap]],
-   ['profile','매물대', []], ['zones','지지·저항 구간', []]].forEach(([key, label, colors]) => {
-    if (key === 'vwap' && !intraday) return;
+  [['ma','이동평균 20·60·120', [_IV_COLORS.ma20, _IV_COLORS.ma60, _IV_COLORS.ma120]], ['bb','볼린저', [_IV_COLORS.bb]],
+   ['vwap','VWAP(거래일마다)', [_IV_COLORS.vwap]], ['profile','매물대', []], ['zones','지지·저항', []], ['pivot','피봇선', []],
+   ['rsi','RSI', []], ['macd','MACD', []]].forEach(([key, label, colors]) => {
+    if ((key === 'vwap' || key === 'pivot') && !intraday) return;
     const wrap = document.createElement('label');
     wrap.className = 'ts-toggle'; wrap.style.fontSize = '11px'; wrap.style.color = 'var(--muted)';
     const input = document.createElement('input');
@@ -28376,52 +27832,204 @@ function _ivSessionStatus(session) {
   }
 }
 
+// 일봉 신호(YYYY-MM-DD)를 지금 보는 봉의 시각으로 옮긴다. 분봉은 그날 마지막 정규장 봉, 주·월봉은 그 날짜가 든 봉.
+// 일봉은 같은 날짜가 있을 때만 그린다(다른 날에 붙이지 않는다).
+function _ivSignalPlacer(bars, interval) {
+  if (typeof bars[0].time === 'number') {
+    const close = new Map();
+    bars.forEach(bar => { if (bar.session === 'regular') close.set(new Date(bar.time * 1000).toISOString().slice(0, 10), bar.time); });
+    return date => close.get(date);
+  }
+  if (interval === '1d') { const days = new Set(bars.map(bar => bar.time)); return date => days.has(date) ? date : undefined; }
+  return date => { let found; for (const bar of bars) { if (bar.time > date) break; found = bar.time; } return found; };
+}
+
+// 가까운 매매 가격선은 세로 범위에 넣는다. 너무 먼 선은 봉을 납작하게 만들어 제외한다.
+function _ivAutoscale(info, prices) {
+  if (!info || !info.priceRange) return info;
+  let low = info.priceRange.minValue, high = info.priceRange.maxValue;
+  const floor = low * 0.88, ceil = high * 1.12;
+  prices.forEach(price => { if (price >= floor && price <= ceil) { low = Math.min(low, price); high = Math.max(high, price); } });
+  return Object.assign({}, info, {priceRange: {minValue: low, maxValue: high}});
+}
+
+// 마지막 거래일은 분석과 같은 값을 쓴다. 분석은 정규장 현재가로 마지막 일봉을 바로잡는데, 차트 원본(Yahoo 일봉)은
+// 그 값과 어긋날 수 있어 화면 상단 가격·지표 요약과 달라진다. 주·월봉은 종가·고가·저가만 맞춘다.
+function _ivAlignLastBar(data) {
+  const cd = currentData && currentData.chart_data, bars = data.bars || [];
+  if (!cd || !bars.length || !['1d', '1wk', '1mo'].includes(data.interval)) return data;
+  const n = (cd.dates || []).length - 1, last = bars[bars.length - 1], date = String((cd.dates || [])[n] || '').slice(0, 10);
+  if (![cd.open, cd.high, cd.low, cd.close].every(values => values && _isFiniteNumber(values[n]))) return data;
+  const daily = data.interval === '1d';
+  if (daily ? date !== last.time : date < last.time) return data;
+  const aligned = daily
+    ? {open:Number(cd.open[n]), high:Number(cd.high[n]), low:Number(cd.low[n]), close:Number(cd.close[n])}
+    : {close:Number(cd.close[n]), high:Math.max(last.high, Number(cd.high[n])), low:Math.min(last.low, Number(cd.low[n]))};
+  const lines = Object.assign({}, data.lines);
+  if (daily) [['ma20','ma20'], ['ma60','ma60'], ['ma120','ma120'], ['bb_upper','bb_upper'], ['bb_lower','bb_lower'],
+              ['rsi','rsi'], ['macd','macd'], ['macd_signal','signal_line']].forEach(([key, source]) => {
+    const value = (cd[source] || [])[n];
+    if (!Array.isArray(lines[key]) || !_isFiniteNumber(value)) return;
+    lines[key] = lines[key].slice(0, -1).concat(Number(value));
+  });
+  return Object.assign({}, data, {bars: bars.slice(0, -1).concat(Object.assign({}, last, aligned)), lines});
+}
+
+function _ivLevelNote(levels, linesShown) {
+  const box = document.getElementById('sr-level-note');
+  if (!box) return;
+  const parts = [];
+  if (levels.warning) parts.push(`<div class="sr-level-warning">⚠️ ${_escPrediction(levels.warning.text)} · ${_escPrediction(levels.warning.evidence_text)}</div>`);
+  if (linesShown && levels.note) parts.push(`<div>${_escPrediction(levels.note)}</div>`);
+  box.innerHTML = parts.join('');
+  box.style.display = parts.length ? 'block' : 'none';
+}
+
+// RSI·MACD 보조 차트. 본 차트와 같은 봉 순서를 써서 세로줄이 맞고, 이동·확대는 본 차트를 따라간다.
+function _ivPanes(bars, lines, show, isKrx) {
+  const timeVisible = typeof bars[0].time === 'number';
+  const points = values => values.map((v, i) => v == null ? {time: bars[i].time} : {time: bars[i].time, value: v});
+  const panes = [];
+  const add = (key, build) => {
+    const wrap = document.getElementById(`iv-${key}-pane`), el = document.getElementById(`iv-${key}`);
+    if (!wrap || !el) return;
+    wrap.hidden = !show[key];
+    wrap.classList.remove('axis');
+    if (!show[key]) return;
+    const chart = LightweightCharts.createChart(el, {
+      autoSize: true, layout: {background:{color:_cssColor('var(--surface)')}, textColor:_cssColor('var(--muted)')},
+      grid: {vertLines:{color:_cssColor('var(--surface-2)')}, horzLines:{color:_cssColor('var(--surface-3)')}},
+      rightPriceScale: {borderColor:_cssColor('var(--line)'), minimumWidth:_IV_AXIS_WIDTH, scaleMargins:{top:.16, bottom:.06}},
+      timeScale: {borderColor:_cssColor('var(--line)'), visible:false, timeVisible, secondsVisible:false},
+      handleScroll: false, handleScale: false, crosshair: {mode: LightweightCharts.CrosshairMode.Normal},
+    });
+    panes.push(Object.assign({key, wrap, chart}, build(chart)));
+  };
+  add('rsi', chart => {
+    const series = chart.addLineSeries({color:_cssColor('var(--yellow-2)'), lineWidth:1.5, priceLineVisible:false,
+      priceFormat:{type:'price', precision:1, minMove:.1},
+      autoscaleInfoProvider: () => ({priceRange:{minValue:0, maxValue:100}})});
+    series.setData(points(lines.rsi));
+    [[70, 'rgba(248,81,73,.55)'], [30, 'rgba(56,139,253,.55)']].forEach(([price, color]) =>
+      series.createPriceLine({price, color, lineWidth:1, lineStyle:2, axisLabelVisible:true, title:''}));
+    return {series, values: lines.rsi};
+  });
+  add('macd', chart => {
+    const priceFormat = {type:'price', precision: isKrx ? 0 : 3, minMove: isKrx ? 1 : .001};
+    const quiet = {priceFormat, priceLineVisible:false, lastValueVisible:false};
+    chart.addHistogramSeries(quiet).setData(bars.map((bar, i) => {
+      const m = lines.macd[i], s = lines.macd_signal[i];
+      return m == null || s == null ? {time: bar.time} : {time: bar.time, value: m - s, color: m >= s ? 'rgba(63,185,80,.45)' : 'rgba(248,81,73,.45)'};
+    }));
+    const series = chart.addLineSeries({color:_cssColor('var(--link)'), lineWidth:1.5, priceFormat, priceLineVisible:false});
+    series.setData(points(lines.macd));
+    chart.addLineSeries(Object.assign({color:_cssColor('var(--orange)'), lineWidth:1.5}, quiet)).setData(points(lines.macd_signal));
+    return {series, values: lines.macd};
+  });
+  // 시간축은 맨 아래 차트에만 둔다.
+  const bottom = panes[panes.length - 1];
+  if (bottom) { bottom.wrap.classList.add('axis'); bottom.chart.applyOptions({timeScale:{visible:true}}); }
+  return panes;
+}
+
 function _ivDraw() {
-  const data = _iv.data, el = document.getElementById('iv-chart');
-  if (!el || !data) return;
+  const el = document.getElementById('iv-chart');
+  if (!el || !_iv.data) return;
+  const data = _ivAlignLastBar(_iv.data);
   if (typeof LightweightCharts === 'undefined') {
     const library = document.getElementById('chart-lib');
     if (library && !window.__chartLibFailed) library.addEventListener('load', _ivDraw, {once:true});
-    else _ivMessage('차트 도구를 불러오지 못했습니다.');
+    else _ivMessage('차트 도구를 불러오지 못했습니다. 연결을 확인한 뒤 페이지를 새로고침해 주세요.');
     return;
   }
-  const isKrx = data.market === 'KRX', bars = data.bars || [];
+  const isKrx = data.market === 'KRX', bars = data.bars || [], lines = data.lines || {};
   const fitKey = [data.symbol, data.interval, data.session_filter].join('|');
   const range = _iv.chart && _iv.fitKey === fitKey ? _iv.chart.timeScale().getVisibleLogicalRange() : null;
-  if (_iv.chart) { try { _iv.chart.remove(); } catch(e) {} _iv.chart = null; }
+  _ivRemoveCharts();
   _ivSummary(data); _ivNote(data);
   const readout = document.getElementById('iv-readout'), profileEl = document.getElementById('iv-profile');
+  const markerNote = document.getElementById('iv-marker-note');
   if (profileEl) profileEl.textContent = '';
-  if (!bars.length) { if (readout) readout.textContent = ''; return; }
+  if (markerNote) markerNote.textContent = '';
+  if (!bars.length) {
+    if (readout) readout.textContent = '';
+    ['rsi', 'macd'].forEach(key => { const pane = document.getElementById(`iv-${key}-pane`); if (pane) pane.hidden = true; });
+    return;
+  }
   const up = isKrx ? _cssColor('var(--red)') : _cssColor('var(--green)'), down = isKrx ? _cssColor('var(--blue)') : _cssColor('var(--red)');
   const upSoft = isKrx ? 'rgba(248,81,73,.4)' : 'rgba(63,185,80,.4)', downSoft = isKrx ? 'rgba(56,139,253,.4)' : 'rgba(248,81,73,.4)';
   const last = bars[bars.length - 1], precision = isKrx ? 0 : (last.close < 1 ? 4 : 2);
   const priceFormat = {type:'price', precision, minMove: isKrx ? 1 : Math.pow(10, -precision)};
+  const intraday = typeof last.time === 'number';
+  const show = {rsi: _iv.overlays.rsi && Array.isArray(lines.rsi), macd: _iv.overlays.macd && Array.isArray(lines.macd)};
   const chart = _iv.chart = LightweightCharts.createChart(el, {
     autoSize: true, layout: {background:{color:_cssColor('var(--surface)')}, textColor:_cssColor('var(--muted)')},
     grid: {vertLines:{color:_cssColor('var(--surface-2)')}, horzLines:{color:_cssColor('var(--surface-3)')}},
-    rightPriceScale: {borderColor:_cssColor('var(--line)'), scaleMargins:{top:.06, bottom:.22}},
-    timeScale: {borderColor:_cssColor('var(--line)'), timeVisible: typeof last.time === 'number', secondsVisible:false},
+    rightPriceScale: {borderColor:_cssColor('var(--line)'), minimumWidth:_IV_AXIS_WIDTH, scaleMargins:{top:.08, bottom:.22}},
+    timeScale: {borderColor:_cssColor('var(--line)'), visible: !(show.rsi || show.macd), timeVisible: intraday, secondsVisible:false},
     crosshair: {mode: LightweightCharts.CrosshairMode.Normal},
   });
   const main = _iv.style === 'line'
     ? chart.addLineSeries({color:_cssColor('var(--link)'), lineWidth:2, priceFormat})
     : chart.addCandlestickSeries({upColor:up, downColor:down, borderUpColor:up, borderDownColor:down, wickUpColor:up, wickDownColor:down, priceFormat});
   main.setData(_iv.style === 'line' ? bars.map(b => ({time:b.time, value:b.close})) : bars);
-  const line = (key, title) => {
-    const values = (data.lines || {})[key];
+  const line = (key, options) => {
+    const values = lines[key];
     if (!Array.isArray(values)) return;
-    const series = chart.addLineSeries({color:_IV_COLORS[key], lineWidth:2, title, priceFormat, priceLineVisible:false, crosshairMarkerVisible:false});
+    const series = chart.addLineSeries(Object.assign({lineWidth:1.5, priceFormat, priceLineVisible:false, crosshairMarkerVisible:false}, options));
     series.setData(values.map((v, i) => v == null ? {time:bars[i].time} : {time:bars[i].time, value:v}));
   };
-  if (_iv.overlays.ma) { line('ma20', 'MA20'); line('ma60', 'MA60'); }
-  if (_iv.overlays.vwap) line('vwap', 'VWAP');
+  if (_iv.overlays.ma) ['ma20', 'ma60', 'ma120'].forEach(key => line(key, {color:_IV_COLORS[key], title:_chartTitle(key.toUpperCase())}));
+  if (_iv.overlays.bb) ['bb_upper', 'bb_lower'].forEach(key => line(key, {color:'rgba(59,130,246,.6)', lineWidth:1, lineStyle:2, lastValueVisible:false}));
+  if (_iv.overlays.vwap) line('vwap', {color:_IV_COLORS.vwap, lineWidth:2, title:_chartTitle('VWAP')});
+
+  // 돌파·이탈 표식·가격선(예측 탭의 매매 분석과 같은 값)
+  const trade = (_tradeOverlayOn && currentData && currentData.trade_signal && currentData.trade_signal.chart) || null;
+  const tradeLines = trade ? (trade.lines || []).filter(l => Number(l.price) > 0) : [];
+  tradeLines.forEach(l => {
+    main.createPriceLine({price:Number(l.price), color: l.color === '#c9d1d9' ? _cssColor('var(--text-2)') : l.color,
+      lineWidth:1, lineStyle: ({solid:0, dotted:1, dashed:2})[l.style] || 0,
+      axisLabelVisible: l.label !== false, title: l.label !== false ? _chartTitle(l.title) : ''});
+  });
+  if (!intraday && tradeLines.length) main.applyOptions({autoscaleInfoProvider: original => _ivAutoscale(original(), tradeLines.map(l => Number(l.price)))});
+  if (markerNote && trade && data.interval !== '1d') {
+    markerNote.textContent = intraday ? '(일봉 신호를 그날 정규장 마지막 봉에 표시)' : '(일봉 신호를 그 날짜가 든 봉에 표시)';
+  }
+  // 반응 기반 수평선은 일봉 사건 연구가 근거라 일·주봉에만 긋는다.
+  const srLevels = (currentData && currentData.chart_data && currentData.chart_data.sr_levels) || {};
+  const showLevels = _iv.overlays.zones && (data.interval === '1d' || data.interval === '1wk');
+  if (showLevels) (srLevels.levels || []).forEach(level => {
+    if (!(Number(level.price) > 0)) return;
+    main.createPriceLine({price:Number(level.price), color: level.role === 'support' ? 'rgba(63,185,80,.8)' : 'rgba(248,81,73,.8)',
+      lineWidth:1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible:true, title:_chartTitle(String(level.label || ''))});
+  });
+  _ivLevelNote(srLevels, showLevels && (srLevels.levels || []).length > 0);
+  // 피봇은 하루 단위 가격대라 분봉에서만 긋는다.
+  if (intraday && _iv.overlays.pivot) {
+    const near = _pivotNear(currentData);
+    const drawn = new Set();
+    [[near.support, 'var(--green)'], [near.resistance, 'var(--red)'], [near.pivot == null ? null : {key:'Pivot', value:near.pivot}, 'var(--muted)']]
+      .forEach(([level, color]) => {
+        if (!level || drawn.has(level.key)) return;
+        drawn.add(level.key);
+        main.createPriceLine({price:level.value, color:_cssColor(color), lineWidth:1, lineStyle:2, axisLabelVisible:true, title:_chartTitle(level.key)});
+      });
+  }
+
   if (bars.some(b => b.volume != null)) {
     const volume = chart.addHistogramSeries({priceFormat:{type:'volume'}, priceScaleId:'vol', priceLineVisible:false, lastValueVisible:false});
     chart.priceScale('vol').applyOptions({scaleMargins:{top:.82, bottom:0}});
-    volume.setData(bars.filter(b => b.volume != null).map(b => ({time:b.time, value:b.volume, color:b.close >= b.open ? upSoft : downSoft})));
+    const highlight = new Map(trade && data.interval === '1d' ? (trade.volume_highlights || []).map(h => [h.time, h.color]) : []);
+    volume.setData(bars.filter(b => b.volume != null).map(b => ({time:b.time, value:b.volume,
+      color: highlight.get(b.time) || (b.close >= b.open ? upSoft : downSoft)})));
   }
-  const byTime = new Map(bars.map((b, i) => [String(typeof b.time === 'object' ? JSON.stringify(b.time) : b.time), i]));
+  const byTime = new Map(bars.map((b, i) => [String(b.time), i]));
+  const place = _ivSignalPlacer(bars, data.interval);
+  const markers = trade ? (trade.markers || []).map(m => Object.assign({}, m, {time: place(m.time)})).filter(m => m.time !== undefined) : [];
+  const setMarkers = () => { if (_iv.chart === chart) _setTradeMarkers(chart, main, markers, byTime, _ivPlotWidth(chart, el)); };
+
+  const panes = _ivPanes(bars, lines, show, isKrx);
+  _iv.panes = panes.map(pane => pane.chart);
   const showBar = index => {
     if (!readout) return;
     const b = bars[index]; readout.textContent = '';
@@ -28430,18 +28038,33 @@ function _ivDraw() {
     const add = (label, value) => { const strong = document.createElement('b'); strong.textContent = value; readout.append(` ${label} `, strong); };
     add('시', fmt(b.open, isKrx)); add('고', fmt(b.high, isKrx)); add('저', fmt(b.low, isKrx)); add('종', fmt(b.close, isKrx));
     add('거래량', b.volume == null ? '미제공' : Number(b.volume).toLocaleString());
-    const vwap = (data.lines || {}).vwap;
-    if (_iv.overlays.vwap && vwap && vwap[index] != null) add('VWAP', fmt(vwap[index], isKrx));
+    if (_iv.overlays.vwap && lines.vwap && lines.vwap[index] != null) add('VWAP', fmt(lines.vwap[index], isKrx));
+    if (show.rsi && lines.rsi[index] != null) add('RSI', Number(lines.rsi[index]).toFixed(1));
+    if (show.macd && lines.macd[index] != null) add('MACD', Number(lines.macd[index]).toLocaleString('ko-KR', {maximumFractionDigits: isKrx ? 0 : 3}));
+    const day = typeof b.time === 'number' ? '' : b.time;
+    const marks = day ? markers.filter(m => m.time === day).map(m => m.text) : [];
+    if (marks.length) add('신호', marks.join('·'));
   };
   showBar(bars.length - 1);
+  const indexOf = param => param && param.time != null ? byTime.get(String(param.time)) : undefined;
   chart.subscribeCrosshairMove(param => {
-    const index = param && param.time != null ? byTime.get(String(typeof param.time === 'object' ? JSON.stringify(param.time) : param.time)) : undefined;
+    const index = indexOf(param);
     showBar(index === undefined ? bars.length - 1 : index);
+    panes.forEach(pane => {
+      const value = index === undefined ? null : pane.values[index];
+      if (value == null) pane.chart.clearCrosshairPosition();
+      else pane.chart.setCrosshairPosition(value, bars[index].time, pane.series);
+    });
   });
+  panes.forEach(pane => pane.chart.subscribeCrosshairMove(param => {
+    const index = indexOf(param);
+    if (index !== undefined) showBar(index);
+  }));
   // 세션 배경·지지저항 구간·매물대는 가격 계열이 아니라 배경이므로 차트 위에 겹친 HTML 로 그린다.
   const drawOverlay = () => {
     if (!profileEl || _iv.chart !== chart) return;
-    const scale = chart.timeScale(), width = scale.width(), height = el.clientHeight - scale.height();
+    const scale = chart.timeScale(), width = _ivPlotWidth(chart, el);
+    const height = el.clientHeight - (show.rsi || show.macd ? 0 : scale.height());
     profileEl.textContent = '';
     profileEl.style.width = `${width}px`; profileEl.style.height = `${height}px`;
     const box = (className, styles, text) => {
@@ -28450,7 +28073,7 @@ function _ivDraw() {
       if (text) node.textContent = text;
       profileEl.appendChild(node);
     };
-    if (bars.some(b => b.session !== 'regular') && typeof bars[0].time === 'number') {
+    if (bars.some(b => b.session !== 'regular') && intraday) {
       const half = scale.options().barSpacing / 2;
       for (let i = 0, start = 0; i < bars.length; i += 1) {
         const next = bars[i + 1];
@@ -28482,11 +28105,23 @@ function _ivDraw() {
       });
     }
   };
+  // 가격선 이름표가 최근 봉의 표식을 가리지 않도록 넓은 화면에서는 오른쪽에 빈 칸을 둔다.
   if (range) chart.timeScale().setVisibleLogicalRange(range);
-  else chart.timeScale().setVisibleLogicalRange({from: Math.max(-1, bars.length - (el.clientWidth < 500 ? 70 : 160)), to: bars.length + 3});
+  else {
+    const visible = Math.min(bars.length, el.clientWidth < 500 ? 70 : 160), plot = el.clientWidth - _IV_AXIS_WIDTH;
+    const room = (tradeLines.length || showLevels) && plot > 400 ? Math.ceil(visible * 90 / (plot - 90)) : 3;
+    chart.timeScale().setVisibleLogicalRange({from: Math.max(-1, bars.length - visible), to: bars.length - 1 + room});
+  }
   _iv.fitKey = fitKey;
-  chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(drawOverlay));
-  requestAnimationFrame(() => requestAnimationFrame(drawOverlay));
+  const follow = () => {
+    const visibleRange = _iv.chart === chart && chart.timeScale().getVisibleLogicalRange();
+    if (visibleRange) panes.forEach(pane => pane.chart.timeScale().setVisibleLogicalRange(visibleRange));
+  };
+  const redraw = () => { follow(); setMarkers(); drawOverlay(); };
+  setMarkers();
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(redraw));
+  chart.timeScale().subscribeSizeChange(() => requestAnimationFrame(redraw));
+  requestAnimationFrame(() => requestAnimationFrame(redraw));
 }
 
 function _ivTable(box, head, rows) {
@@ -32597,14 +32232,6 @@ function _buildImmuneHtml(d, cfg, core) {
   }
   // 캔버스·차트는 그릴 때 색을 읽으므로 테마가 바뀌면 이미 받은 데이터로 다시 그린다.
   function repaintCharts() {
-    if (currentData && Object.keys(chartInstances).length) {
-      Object.values(chartCleanupHandlers).forEach(cleanup => { try { cleanup(); } catch (e) {} });
-      chartCleanupHandlers = {};
-      Object.values(chartInstances).forEach(chart => { try { chart.remove(); } catch (e) {} });
-      chartInstances = {};
-      _tradeChart = null;
-      renderCharts(currentData, currentData.currency === 'KRW' || currentData.market === 'KRX');
-    }
     if (typeof _ivDraw === 'function') _ivDraw();
     if (typeof window._redrawRadar === 'function') window._redrawRadar();
   }

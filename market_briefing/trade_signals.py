@@ -1217,7 +1217,7 @@ def chart_payload(result: bs.ScanResult, t: int, analysis: dict, *, market: str,
         line(stop, "손절·추적" if trail == stop else "손절", "sell", "solid", "stop")
         if trail != stop:
             line(trail, "추적손절", "sell", "dashed", "trail")
-    # 지지·저항선은 가격 차트의 기존 수평선(sr_levels)이 이미 그리므로 여기서 겹쳐 긋지 않는다.
+    # 지지·저항선은 세션 차트의 기존 수평선(sr_levels)이 이미 그리므로 여기서 겹쳐 긋지 않는다.
     return {"markers": markers[-30:], "lines": lines, "volume_highlights": highlights}
 
 

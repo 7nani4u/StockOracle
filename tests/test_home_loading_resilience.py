@@ -637,4 +637,6 @@ console.log(JSON.stringify(elements['core-news'].innerHTML));
 
 def test_chart_library_does_not_block_the_first_screen():
     assert '<script defer id="chart-lib" src="https://cdn.jsdelivr.net/npm/lightweight-charts' in index.HTML
-    assert "if (typeof LightweightCharts === 'undefined') { _renderChartsWhenReady(d, isKrx); return; }" in index.HTML
+    draw = index.HTML.split("function _ivDraw()", 1)[1].split("function _ivTable", 1)[0]
+    assert "if (typeof LightweightCharts === 'undefined') {" in draw        # 아직 못 받았으면 받은 뒤 그린다
+    assert "library.addEventListener('load', _ivDraw, {once:true})" in draw and "window.__chartLibFailed" in draw
