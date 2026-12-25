@@ -13,6 +13,7 @@ import datetime as _dt
 import math
 from typing import Any, Iterable, Sequence
 
+from . import ichimoku as ichi
 from . import market_sessions as ms
 
 VERSION = "2026-12-25.chart-v2"
@@ -316,6 +317,19 @@ def _round(value: float | None, digits: int) -> float | None:
     return None if value is None else round(value, digits)
 
 
+def ichimoku_block(bars: Sequence[dict], tail: int, digits: int) -> dict[str, Any]:
+    """일목균형표 선(마지막 ``tail`` 봉)과 마지막 봉 뒤의 구름, 최신 상태 요약. 계산은 전체 봉으로 한다."""
+    high, low, close = [b["h"] for b in bars], [b["l"] for b in bars], [b["c"] for b in bars]
+    lines = ichi.plot_lines(high, low)
+    future = [{"step": p["step"], "span_a": _round(p["span_a"], digits + 2), "span_b": _round(p["span_b"], digits + 2)}
+              for p in lines.pop("future")]
+    block: dict[str, Any] = {name: [_round(v, digits + 2) for v in series[len(series) - tail:]]
+                             for name, series in lines.items()}
+    block["future"] = future
+    block["status"] = ichi.status(high, low, close)
+    return block
+
+
 def build_payload(bars: Sequence[dict], market: str, interval: str, *, source: str, received_at: _dt.datetime,
                   stats: dict | None = None, session_filter: str = "all", delay_note: str = "") -> dict[str, Any]:
     """화면이 그대로 그릴 수 있는 응답. 데이터가 없으면 bars 가 비고 reason 이 있다."""
@@ -326,6 +340,7 @@ def build_payload(bars: Sequence[dict], market: str, interval: str, *, source: s
     summary = day_summary(shown, key) if intraday else None
     # 지표는 자르기 전 전체 봉으로 계산한 뒤 화면에 보내는 구간만 남긴다(앞부분이 비거나 값이 달라지지 않게).
     lines = indicator_lines(shown, intraday, digits)
+    cloud = ichimoku_block(shown, min(len(shown), MAX_BARS[interval]), digits) if shown else None
     shown = shown[-MAX_BARS[interval]:]
     lines = {name: series[len(series) - len(shown):] for name, series in lines.items()}
     profile = volume_profile(shown)
@@ -348,7 +363,7 @@ def build_payload(bars: Sequence[dict], market: str, interval: str, *, source: s
         "bars": [{"time": _epoch(b["t"]) if intraday else b["t"].isoformat(), "open": _round(b["o"], digits),
                   "high": _round(b["h"], digits), "low": _round(b["l"], digits), "close": _round(b["c"], digits),
                   "volume": None if b["v"] is None else int(b["v"]), "session": b["session"]} for b in shown],
-        "lines": lines, "volume_profile": profile, "summary": summary, "quality": dict(stats or {}),
+        "lines": lines, "ichimoku": cloud, "volume_profile": profile, "summary": summary, "quality": dict(stats or {}),
         "session": status, "poll_seconds": status.get("poll_seconds", 0) if intraday else 0,
         "reason": None if shown else "이 구간에 받은 봉이 없습니다.",
     }

@@ -354,6 +354,16 @@ def test_scan_route_reports_stage_counts_and_unknown_quality(offline_scan):
     assert set(quality["timings_s"]) >= {"benchmark_s", "bulk_s", "history_s", "info_s", "engine_s", "total_s"}
 
 
+def test_scan_route_reports_volume_price_divergence_for_every_collected_stock(offline_scan):
+    index, names = offline_scan
+    response = _scan(index)
+    info = response["volume_price_divergence"]
+    assert info["evaluated"] + info["unavailable_count"] == response["coverage"]["collected"]
+    assert info["criteria"]["min_volume_ratio"] == 3.0
+    for item in info["candidates"]:
+        assert item["volume_ratio"] >= 3.0 and abs(item["price_change_pct"]) <= 3.0
+
+
 def test_scan_route_orders_by_composite_without_multiplying_quality(offline_scan, monkeypatch):
     index, names = offline_scan
     monkeypatch.delenv("STOCKORACLE_SCAN_NCS_QMJ_ADJUST", raising=False)

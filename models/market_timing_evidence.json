@@ -1,0 +1,432 @@
+{
+ "rule_version": "2026-12-25.market-timing-v1",
+ "horizon_sessions": 20,
+ "adverse_threshold_pct": -5.0,
+ "note": "지수 일봉에 고정 규칙을 적용한 과거 빈도. 차이의 95% 구간이 0 을 포함하면 우연과 구분되지 않는다.",
+ "indices": {
+  "KOSPI": {
+   "period": [
+    "2012-12-28",
+    "2026-11-26"
+   ],
+   "all": {
+    "n": 3410,
+    "up_rate_pct": 55.5,
+    "mean_return_pct": 0.76,
+    "adverse_5pct_rate_pct": 24.1
+   },
+   "by_pressure": {
+    "elevated": {
+     "n": 1113,
+     "up_rate_pct": 50.0,
+     "mean_return_pct": 0.1,
+     "adverse_5pct_rate_pct": 26.2,
+     "months": 136,
+     "diff_up_rate_ci95": [
+      -10.7,
+      -0.62
+     ],
+     "diff_adverse_rate_ci95": [
+      -2.42,
+      7.07
+     ]
+    },
+    "high": {
+     "n": 1230,
+     "up_rate_pct": 56.6,
+     "mean_return_pct": 0.45,
+     "adverse_5pct_rate_pct": 25.8,
+     "months": 109,
+     "diff_up_rate_ci95": [
+      -4.45,
+      6.06
+     ],
+     "diff_adverse_rate_ci95": [
+      -3.73,
+      7.27
+     ]
+    },
+    "low": {
+     "n": 1067,
+     "up_rate_pct": 60.1,
+     "mean_return_pct": 1.8,
+     "adverse_5pct_rate_pct": 19.9,
+     "months": 104,
+     "diff_up_rate_ci95": [
+      -1.98,
+      10.27
+     ],
+     "diff_adverse_rate_ci95": [
+      -9.95,
+      1.43
+     ]
+    }
+   },
+   "by_trend": {
+    "downtrend": {
+     "n": 741,
+     "up_rate_pct": 59.0,
+     "mean_return_pct": 0.99,
+     "adverse_5pct_rate_pct": 26.9,
+     "months": 58,
+     "diff_up_rate_ci95": [
+      -5.52,
+      12.5
+     ],
+     "diff_adverse_rate_ci95": [
+      -5.27,
+      11.14
+     ]
+    },
+    "mixed": {
+     "n": 1383,
+     "up_rate_pct": 54.6,
+     "mean_return_pct": 0.26,
+     "adverse_5pct_rate_pct": 24.2,
+     "months": 126,
+     "diff_up_rate_ci95": [
+      -6.14,
+      4.24
+     ],
+     "diff_adverse_rate_ci95": [
+      -4.49,
+      4.92
+     ]
+    },
+    "uptrend": {
+     "n": 1286,
+     "up_rate_pct": 54.6,
+     "mean_return_pct": 1.16,
+     "adverse_5pct_rate_pct": 22.4,
+     "months": 98,
+     "diff_up_rate_ci95": [
+      -7.32,
+      4.81
+     ],
+     "diff_adverse_rate_ci95": [
+      -7.14,
+      3.54
+     ]
+    }
+   }
+  },
+  "KOSDAQ": {
+   "period": [
+    "2012-12-28",
+    "2026-11-26"
+   ],
+   "all": {
+    "n": 3410,
+    "up_rate_pct": 56.2,
+    "mean_return_pct": 0.45,
+    "adverse_5pct_rate_pct": 40.3
+   },
+   "by_pressure": {
+    "elevated": {
+     "n": 1016,
+     "up_rate_pct": 51.5,
+     "mean_return_pct": -0.52,
+     "adverse_5pct_rate_pct": 40.4,
+     "months": 141,
+     "diff_up_rate_ci95": [
+      -9.86,
+      0.77
+     ],
+     "diff_adverse_rate_ci95": [
+      -5.13,
+      5.47
+     ]
+    },
+    "high": {
+     "n": 1462,
+     "up_rate_pct": 59.5,
+     "mean_return_pct": 1.21,
+     "adverse_5pct_rate_pct": 38.5,
+     "months": 128,
+     "diff_up_rate_ci95": [
+      -1.6,
+      8.39
+     ],
+     "diff_adverse_rate_ci95": [
+      -6.76,
+      3.14
+     ]
+    },
+    "low": {
+     "n": 932,
+     "up_rate_pct": 56.2,
+     "mean_return_pct": 0.33,
+     "adverse_5pct_rate_pct": 43.1,
+     "months": 95,
+     "diff_up_rate_ci95": [
+      -7.08,
+      7.34
+     ],
+     "diff_adverse_rate_ci95": [
+      -4.46,
+      9.95
+     ]
+    }
+   },
+   "by_trend": {
+    "downtrend": {
+     "n": 755,
+     "up_rate_pct": 61.2,
+     "mean_return_pct": 1.47,
+     "adverse_5pct_rate_pct": 42.5,
+     "months": 63,
+     "diff_up_rate_ci95": [
+      -4.03,
+      13.82
+     ],
+     "diff_adverse_rate_ci95": [
+      -6.49,
+      10.99
+     ]
+    },
+    "mixed": {
+     "n": 1465,
+     "up_rate_pct": 54.9,
+     "mean_return_pct": -0.15,
+     "adverse_5pct_rate_pct": 36.2,
+     "months": 128,
+     "diff_up_rate_ci95": [
+      -6.79,
+      4.04
+     ],
+     "diff_adverse_rate_ci95": [
+      -9.27,
+      1.12
+     ]
+    },
+    "uptrend": {
+     "n": 1190,
+     "up_rate_pct": 54.6,
+     "mean_return_pct": 0.55,
+     "adverse_5pct_rate_pct": 43.9,
+     "months": 89,
+     "diff_up_rate_ci95": [
+      -8.04,
+      5.03
+     ],
+     "diff_adverse_rate_ci95": [
+      -3.07,
+      10.59
+     ]
+    }
+   }
+  },
+  "SP500": {
+   "period": [
+    "2012-12-27",
+    "2026-11-25"
+   ],
+   "all": {
+    "n": 3500,
+    "up_rate_pct": 67.4,
+    "mean_return_pct": 1.0,
+    "adverse_5pct_rate_pct": 17.7
+   },
+   "by_pressure": {
+    "elevated": {
+     "n": 1210,
+     "up_rate_pct": 69.4,
+     "mean_return_pct": 0.79,
+     "adverse_5pct_rate_pct": 14.0,
+     "months": 144,
+     "diff_up_rate_ci95": [
+      -2.59,
+      6.4
+     ],
+     "diff_adverse_rate_ci95": [
+      -7.31,
+      0.1
+     ]
+    },
+    "high": {
+     "n": 1499,
+     "up_rate_pct": 68.9,
+     "mean_return_pct": 1.42,
+     "adverse_5pct_rate_pct": 20.9,
+     "months": 127,
+     "diff_up_rate_ci95": [
+      -3.28,
+      6.2
+     ],
+     "diff_adverse_rate_ci95": [
+      -0.89,
+      7.15
+     ]
+    },
+    "low": {
+     "n": 791,
+     "up_rate_pct": 61.3,
+     "mean_return_pct": 0.54,
+     "adverse_5pct_rate_pct": 17.1,
+     "months": 91,
+     "diff_up_rate_ci95": [
+      -14.19,
+      2.1
+     ],
+     "diff_adverse_rate_ci95": [
+      -6.25,
+      5.67
+     ]
+    }
+   },
+   "by_trend": {
+    "downtrend": {
+     "n": 250,
+     "up_rate_pct": 70.0,
+     "mean_return_pct": 2.62,
+     "adverse_5pct_rate_pct": 36.0,
+     "months": 22,
+     "diff_up_rate_ci95": [
+      -12.15,
+      17.37
+     ],
+     "diff_adverse_rate_ci95": [
+      3.94,
+      34.17
+     ]
+    },
+    "mixed": {
+     "n": 1033,
+     "up_rate_pct": 67.5,
+     "mean_return_pct": 1.3,
+     "adverse_5pct_rate_pct": 25.0,
+     "months": 111,
+     "diff_up_rate_ci95": [
+      -6.79,
+      6.62
+     ],
+     "diff_adverse_rate_ci95": [
+      1.97,
+      13.16
+     ]
+    },
+    "uptrend": {
+     "n": 2217,
+     "up_rate_pct": 67.0,
+     "mean_return_pct": 0.68,
+     "adverse_5pct_rate_pct": 12.2,
+     "months": 134,
+     "diff_up_rate_ci95": [
+      -3.61,
+      3.12
+     ],
+     "diff_adverse_rate_ci95": [
+      -8.98,
+      -2.45
+     ]
+    }
+   }
+  },
+  "NASDAQ": {
+   "period": [
+    "2012-12-27",
+    "2026-11-25"
+   ],
+   "all": {
+    "n": 3500,
+    "up_rate_pct": 66.6,
+    "mean_return_pct": 1.32,
+    "adverse_5pct_rate_pct": 26.5
+   },
+   "by_pressure": {
+    "elevated": {
+     "n": 1129,
+     "up_rate_pct": 68.5,
+     "mean_return_pct": 1.37,
+     "adverse_5pct_rate_pct": 23.2,
+     "months": 135,
+     "diff_up_rate_ci95": [
+      -3.16,
+      6.66
+     ],
+     "diff_adverse_rate_ci95": [
+      -7.93,
+      1.39
+     ]
+    },
+    "high": {
+     "n": 1332,
+     "up_rate_pct": 66.9,
+     "mean_return_pct": 1.6,
+     "adverse_5pct_rate_pct": 30.8,
+     "months": 116,
+     "diff_up_rate_ci95": [
+      -5.2,
+      5.55
+     ],
+     "diff_adverse_rate_ci95": [
+      -0.86,
+      9.76
+     ]
+    },
+    "low": {
+     "n": 1039,
+     "up_rate_pct": 64.1,
+     "mean_return_pct": 0.89,
+     "adverse_5pct_rate_pct": 24.7,
+     "months": 107,
+     "diff_up_rate_ci95": [
+      -9.44,
+      4.33
+     ],
+     "diff_adverse_rate_ci95": [
+      -7.86,
+      4.06
+     ]
+    }
+   },
+   "by_trend": {
+    "downtrend": {
+     "n": 259,
+     "up_rate_pct": 68.0,
+     "mean_return_pct": 2.93,
+     "adverse_5pct_rate_pct": 47.1,
+     "months": 25,
+     "diff_up_rate_ci95": [
+      -14.05,
+      17.4
+     ],
+     "diff_adverse_rate_ci95": [
+      4.26,
+      36.6
+     ]
+    },
+    "mixed": {
+     "n": 1045,
+     "up_rate_pct": 65.6,
+     "mean_return_pct": 1.65,
+     "adverse_5pct_rate_pct": 34.1,
+     "months": 110,
+     "diff_up_rate_ci95": [
+      -8.16,
+      6.4
+     ],
+     "diff_adverse_rate_ci95": [
+      0.96,
+      14.31
+     ]
+    },
+    "uptrend": {
+     "n": 2196,
+     "up_rate_pct": 66.9,
+     "mean_return_pct": 0.96,
+     "adverse_5pct_rate_pct": 20.5,
+     "months": 135,
+     "diff_up_rate_ci95": [
+      -3.05,
+      3.98
+     ],
+     "diff_adverse_rate_ci95": [
+      -9.9,
+      -2.48
+     ]
+    }
+   }
+  }
+ }
+}

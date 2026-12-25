@@ -549,15 +549,15 @@ def _finbert(texts: List[str], model_url: str) -> Optional[List[Dict]]:
 
     쿨다운은 모델별로 분리 — 한 모델 실패가 다른 모델을 막지 않음.
     """
-    if requests is None or not texts:
+    tok = _hf_token()
+    # 토큰이 없으면 부르지 않는다. 익명 요청은 결과를 주지 않으면서 뉴스 제목을 밖으로 보내고, 실패를 기다리는
+    # 시간(최대 15초)이 분석 응답에 더해졌다.
+    if requests is None or not texts or not tok:
         return None
     ck = f"hf_cooldown|{model_url}"
     if _cache_get(ck):                   # 직전 실패 → 10분 쿨다운
         return None
-    headers = {"Content-Type": "application/json"}
-    tok = _hf_token()
-    if tok:
-        headers["Authorization"] = f"Bearer {tok}"
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {tok}"}
     try:
         res = requests.post(model_url, headers=headers,
                             json={"inputs": texts}, timeout=15)

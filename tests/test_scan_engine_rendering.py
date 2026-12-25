@@ -226,7 +226,8 @@ def _candidate(ticker, name, price, trigger, bqs, category, plan):
 
 
 def test_table_headers_follow_the_investment_flow_order():
-    headers = [h.strip() for h in re.findall(r"<th(?:\s[^>]*)?>(.*?)</th>", _scan_markup(), flags=re.S)]
+    main_table = _scan_markup().split('id="scan-table"', 1)[1].split("</table>", 1)[0]   # 아래 괴리 표의 머리글은 별개
+    headers = [h.strip() for h in re.findall(r"<th(?:\s[^>]*)?>(.*?)</th>", main_table, flags=re.S)]
     assert headers == HEADERS
     assert "예상 대기 시간" not in _scan_markup()
 
@@ -310,3 +311,45 @@ def test_third_target_missing_is_stated_not_invented():
     assert all(len(r) == len(HEADERS) for r in rows)
     assert "수익률 +21%" in _render({"total_scanned": 1, "good_count": 1, "candidates": [
         _candidate("AAA", "Alpha", 10.0, 11.0, 70.0, "Technology", BOX_PLAN)]})   # 툴팁에 TP2 범위·수익률
+
+
+# ── 거래량-가격 괴리 영역 ────────────────────────────────────────────────────────
+
+def test_divergence_area_has_the_evidence_columns():
+    markup = _scan_markup()
+    assert 'id="scan-vpd"' in markup and 'id="scan-vpd-tbody"' in markup
+    for header in ("최근 20일 평균 거래량", "직전 60일 평균 거래량", "거래량 배수", "20일 가격 변동"):
+        assert header in markup, header
+
+
+def test_divergence_candidates_show_ratio_and_price_change():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is needed for the scan renderer regression check")
+    info = {"criteria": {"recent_days": 20, "baseline_days": 60, "min_volume_ratio": 3.0, "max_abs_price_change_pct": 3.0},
+            "evaluated": 40, "unavailable_count": 2,
+            "candidates": [{"ticker": "VOL", "name": "<b>Quiet</b>", "price": 10.0, "volume_ratio": 3.25,
+                            "price_change_pct": -1.5, "recent_avg_volume": 325000.0, "baseline_avg_volume": 100000.0}]}
+    script = """
+const vm = require('vm');
+const elements = {};
+const sandbox = {
+  document: {getElementById(id) { return elements[id] ||= {innerHTML:'', textContent:''}; }},
+  fmtPrice(v) { return '$' + Number(v).toFixed(2); },
+  fmtSymbol(v) { return String(v); },
+  openStockDetail() {},
+};
+vm.createContext(sandbox);
+vm.runInContext(SOURCE, sandbox);
+sandbox.renderScanResult({total_scanned: 40, candidates: [], volume_price_divergence: DATA}, 'US');
+console.log(JSON.stringify({body: elements['scan-vpd-tbody'].innerHTML, note: elements['scan-vpd-note'].textContent,
+  hidden: elements['scan-vpd'].hidden}));
+""".replace("SOURCE", json.dumps(_renderer_source(), ensure_ascii=False)).replace(
+        "DATA", json.dumps(info, ensure_ascii=False))
+    out = json.loads(subprocess.run([node, "-"], input=script, text=True, encoding="utf-8",
+                                    capture_output=True, check=True, timeout=20).stdout)
+    assert out["hidden"] is False
+    for text in ("3.25배", "-1.50%", "325,000", "100,000", "&lt;b&gt;Quiet"):
+        assert text in out["body"], text
+    assert "<b>Quiet" not in out["body"]
+    assert "판정 40종목" in out["note"] and "자료 부족 2" in out["note"] and "매수를 권하는 신호가 아닙니다" in out["note"]

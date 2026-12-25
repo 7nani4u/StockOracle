@@ -376,6 +376,88 @@ def apply_vcp_promotion(
     return {"promoted": promoted}
 
 
+# ── 거래량-가격 괴리 (매집 후보 보조 신호, 점수·순위 미반영) ────────────────
+# 설계: docs/volume_price_divergence_scan_20260930.md
+VPD_RECENT_DAYS = 20                 # 최근 구간(거래일)
+VPD_BASELINE_DAYS = 60               # 최근 구간과 겹치지 않는 직전 기준 구간
+VPD_MIN_VOLUME_RATIO = 3.0           # 최근 일평균 / 기준 일평균
+VPD_MAX_ABS_PRICE_CHANGE_PCT = 3.0   # 최근 구간 시작 직전 종가 대비 순변동
+
+
+def detect_volume_price_divergence(closes: List[float], volumes: List[float]) -> Dict[str, Any]:
+    """거래량은 크게 늘었는데 가격은 제자리인지 판정한다. 자료가 모자라면 추정하지 않고 ``available=False``.
+
+    종가·거래량이 빠진 날은 그 행을 통째로 빼서 두 값의 날짜가 어긋나지 않게 한다.
+    """
+    result: Dict[str, Any] = {
+        "available": False, "is_match": False, "reason": "",
+        "recent_days": VPD_RECENT_DAYS, "baseline_days": VPD_BASELINE_DAYS,
+        "min_volume_ratio": VPD_MIN_VOLUME_RATIO, "max_abs_price_change_pct": VPD_MAX_ABS_PRICE_CHANGE_PCT,
+    }
+    need = VPD_RECENT_DAYS + VPD_BASELINE_DAYS
+    if len(closes or []) != len(volumes or []):
+        result["reason"] = "가격과 거래량의 길이가 다릅니다"
+        return result
+    rows = []
+    for close, volume in zip(closes or [], volumes or []):
+        try:
+            c, v = float(close), float(volume)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(c) and math.isfinite(v) and c > 0 and v >= 0:
+            rows.append((c, v))
+    if len(rows) < need:
+        result["reason"] = f"최소 {need}거래일 자료가 필요합니다(현재 {len(rows)}일)"
+        return result
+    recent = sum(v for _, v in rows[-VPD_RECENT_DAYS:]) / VPD_RECENT_DAYS
+    baseline = sum(v for _, v in rows[-need:-VPD_RECENT_DAYS]) / VPD_BASELINE_DAYS
+    if baseline <= 0:
+        result["reason"] = "기준 구간 거래량이 없습니다"
+        return result
+    # 부동소수점 오차(103/100 → 3.0000000000000027%)로 경계값이 뒤집히지 않게 반올림해 비교한다.
+    ratio = round(recent / baseline, 6)
+    change = round((rows[-1][0] / rows[-VPD_RECENT_DAYS - 1][0] - 1.0) * 100.0, 6)
+    volume_ok = ratio >= VPD_MIN_VOLUME_RATIO
+    price_ok = abs(change) <= VPD_MAX_ABS_PRICE_CHANGE_PCT
+    if volume_ok and price_ok:
+        reason = "거래량·가격 기준 충족"
+    elif volume_ok:
+        reason = "가격 변동폭 기준 미충족"
+    elif price_ok:
+        reason = "거래량 배수 기준 미충족"
+    else:
+        reason = "거래량·가격 기준 미충족"
+    result.update(
+        available=True, is_match=volume_ok and price_ok, reason=reason,
+        volume_condition=volume_ok, price_condition=price_ok,
+        recent_avg_volume=round(recent, 2), baseline_avg_volume=round(baseline, 2),
+        volume_ratio=round(ratio, 2), price_change_pct=round(change, 2),
+    )
+    return result
+
+
+def summarize_volume_price_divergence(snapshots: Dict[str, Any], names: Dict[str, str]) -> Dict[str, Any]:
+    """수집한 전 종목에서 일치 후보만 거래량 배수가 큰 순서로 모은다(품질·추세 필터와 무관)."""
+    evaluated, unavailable, candidates = 0, 0, []
+    for ticker, snap in snapshots.items():
+        signal = getattr(snap, "volume_price_divergence", None) or {}
+        if not signal.get("available"):
+            unavailable += 1
+            continue
+        evaluated += 1
+        if signal.get("is_match"):
+            candidates.append({
+                "ticker": ticker, "name": names.get(ticker) or ticker, "price": getattr(snap, "current_price", None),
+                **{key: signal[key] for key in ("volume_ratio", "price_change_pct", "recent_avg_volume", "baseline_avg_volume")},
+            })
+    candidates.sort(key=lambda item: (-item["volume_ratio"], item["ticker"]))
+    return {
+        "criteria": {"recent_days": VPD_RECENT_DAYS, "baseline_days": VPD_BASELINE_DAYS,
+                     "min_volume_ratio": VPD_MIN_VOLUME_RATIO, "max_abs_price_change_pct": VPD_MAX_ABS_PRICE_CHANGE_PCT},
+        "evaluated": evaluated, "unavailable_count": unavailable, "candidates": candidates,
+    }
+
+
 # ── 데이터 구조 ───────────────────────────────────────────────────────────────
 
 @dataclass
@@ -414,6 +496,8 @@ class TechnicalSnapshot:
     hybrid_signal: Dict[str, Any] = field(default_factory=dict)
     # 마지막 막대가 장중 진행 중인가 — 기법 게이트의 맥락 조건(거래량·추세)을 확정 막대 기준으로 계산할 때 쓴다.
     bar_in_progress: bool = False
+    # 거래량-가격 괴리 판정(보조 신호). 장중이면 확정 막대만으로 계산한다.
+    volume_price_divergence: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -1231,9 +1315,13 @@ def build_snapshot_from_ohlcv(
         TechnicalSnapshot
     """
     n = len(closes)
+    # 진행 중인 막대의 거래량은 누적 중이라 괴리 판정에서 뺀다.
+    done = -1 if volume_in_progress else None
+    divergence = detect_volume_price_divergence(list(closes)[:done], list(volumes)[:done])
     if n < 20:
         logger.warning("[Snapshot] %s: 데이터 부족 (%d봉)", ticker, n)
-        return TechnicalSnapshot(ticker=ticker, closes=closes, highs=highs, lows=lows, volumes=volumes)
+        return TechnicalSnapshot(ticker=ticker, closes=closes, highs=highs, lows=lows, volumes=volumes,
+                                 volume_price_divergence=divergence)
 
     # 허스트(수익률 R/S)는 한 번만 계산해 hybrid 점수에도 넘긴다 — 같은 입력으로 두 번 돌리면 스냅샷 비용의 약 40%가 낭비된다.
     hurst = calc_hurst_v2(closes) if n >= 50 else None
@@ -1342,6 +1430,7 @@ def build_snapshot_from_ohlcv(
         atr_spiking     = atr_spiking,
         atr_collapsing  = atr_collapsing,
         bar_in_progress = bool(volume_in_progress),
+        volume_price_divergence = divergence,
     )
 
 

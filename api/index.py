@@ -54,7 +54,7 @@ import certifi
 import ssl
 from typing import Optional, Dict, Any, List, Tuple
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs, quote
+from urllib.parse import urlparse, parse_qs, quote, unquote
 
 # 환경에 따른 SSL 문제 해결용 (curl_cffi 관련 오류 회피)
 os.environ["YFINANCE_DISABLE_HTTP2"] = "1"
@@ -177,6 +177,10 @@ try:
     YF_COOKIE_REUSE = bool(_enable_yf_cookie_reuse())
 except Exception:
     YF_COOKIE_REUSE = False
+from market_briefing import market_timing as _market_timing
+from market_briefing import singleflight as _singleflight
+from market_briefing import watch_quotes as _watch_quotes
+from market_briefing import web_assets as _web_assets
 from market_briefing.prediction_contract import (
     apply_prediction_price_contract,
     build_price_anchor,
@@ -681,6 +685,23 @@ except ImportError:
 # TTL 캐시 (st.cache_data 대체)
 # =============================================================================
 _CACHE: Dict[str, Tuple[Any, float]] = {}
+_CACHE_LOCK = threading.Lock()      # 여러 요청 스레드가 저장·정리를 함께 하면 순회 중 크기 변경 오류가 난다.
+_CACHE_FLIGHT = _singleflight.Group()
+
+def _cache_store(key: str, value: Any, stored_at: float) -> None:
+    """저장 후 500개를 넘으면 하루 지난 항목, 그래도 넘으면 오래된 순으로 지운다."""
+    with _CACHE_LOCK:
+        _CACHE[key] = (value, stored_at)
+        if len(_CACHE) <= 500:
+            return
+        now = time.time()
+        for k in [k for k, (_, t) in _CACHE.items() if now - t > 86400]:
+            _CACHE.pop(k, None)
+        excess = len(_CACHE) - 500
+        if excess > 0:
+            for k, _ in sorted(_CACHE.items(), key=lambda kv: kv[1][1])[:excess]:
+                _CACHE.pop(k, None)
+
 
 def ttl_cache(ttl: int):
     def deco(fn):
@@ -696,9 +717,17 @@ def ttl_cache(ttl: int):
                     key = raw_key
             except Exception:
                 key = f"{fn.__name__}|{hashlib.md5(str(args).encode()).hexdigest()}"
+            hit = _CACHE.get(key)
+            if hit is not None and time.time() - hit[1] < ttl:
+                return hit[0]
+            # 같은 키를 이미 받고 있는 요청이 있으면 그 결과를 함께 쓴다(원본 제공처 중복 호출 방지).
+            return _CACHE_FLIGHT.do(key, lambda: compute(key, args, kwargs))
+
+        def compute(key, args, kwargs):
+            hit = _CACHE.get(key)
+            if hit is not None and time.time() - hit[1] < ttl:
+                return hit[0]
             now = time.time()
-            if key in _CACHE and now - _CACHE[key][1] < ttl:
-                return _CACHE[key][0]
             r = fn(*args, **kwargs)
             # 실패 결과는 짧게(15초)만 캐시하거나 캐시하지 않아 일시적 네트워크 장애를 빠르게 복구
             should_cache = True
@@ -728,21 +757,7 @@ def ttl_cache(ttl: int):
                 pass
             if should_cache:
                 # 만료 시각이 now + min(ttl, 15초) 가 되도록 저장 시각을 앞당긴다.
-                _CACHE[key] = (r, now - ttl + min(ttl, 15) if _short_ttl else now)
-            # ── 만료 키 정리: 캐시 항목이 500개 초과 시 만료 키 우선 삭제,
-            #    만료 키가 없으면 가장 오래된 키를 LRU 방식으로 제거해 메모리 누수 방지 ──
-            if len(_CACHE) > 500:
-                expired = [k for k, (_, t) in list(_CACHE.items()) if now - t > 86400]
-                if expired:
-                    for k in expired:
-                        _CACHE.pop(k, None)
-                # 만료 키가 없거나 여전히 500 초과면 오래된 순으로 강제 제거
-                if len(_CACHE) > 500:
-                    # 오래된 순 정렬 후 초과분 제거
-                    sorted_items = sorted(_CACHE.items(), key=lambda kv: kv[1][1])
-                    excess = len(_CACHE) - 500
-                    for k, _ in sorted_items[:excess]:
-                        _CACHE.pop(k, None)
+                _cache_store(key, r, now - ttl + min(ttl, 15) if _short_ttl else now)
             return r
         return wrapper
     return deco
@@ -3669,7 +3684,6 @@ def fetch_arty_daily_data(ticker: str, market: str) -> Dict | None:
     except Exception:
         return None
 
-@ttl_cache(10)  # 10초 — 재분석 시 현재가 실시간 반영용 경량 캐시
 def _parse_naver_number(value: Any) -> float | None:
     """네이버 응답의 '1,234', '-9,500', '+3,130', '11.64배', '46.71%' 문자열을 유한 실수로 변환한다."""
     if value is None or isinstance(value, bool):
@@ -3687,6 +3701,7 @@ def _parse_naver_number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+@ttl_cache(10)  # 10초 — 재분석 시 현재가 실시간 반영용 경량 캐시
 def fetch_naver_realtime(code: str):
     """KRX 현재가·전일종가만 조회하는 경량 함수 (HTML 파싱 없음).
 
@@ -20362,6 +20377,7 @@ def route(path: str, params: Dict) -> Dict:
                 SCAN_US_MAX_PRICE, SCAN_COLLECT_CAP_US_FULL, SCAN_COLLECT_CAP_US_LITE,
                 is_scan_price_eligible, apply_leader_promotion,
                 apply_momentum_promotion, apply_vcp_promotion, stale_quote_tickers,
+                summarize_volume_price_divergence,
             )
             from market_briefing.scan_box_plan import attach_box_plans, apply_target3_gate, INCOMPLETE_REASONS
             from market_briefing.quality_filter import get_quality_score_from_info
@@ -21244,6 +21260,8 @@ def route(path: str, params: Dict) -> Dict:
                 "yf_cookie_reuse": bool(YF_COOKIE_REUSE),
                 "timings_s": {**_phase, "total_s": round(time.time() - _collect_start, 1)},
             }
+            # 거래량-가격 괴리(보조 신호): QMJ·추세 필터와 무관하게 수집한 전 종목을 본다. 순위에는 쓰지 않는다.
+            _vpd = summarize_volume_price_divergence(snap_map, {_u.ticker: _u.name for _u in universe})
             _resp = {
                 "regime":          result.regime,
                 "vol_regime":      result.vol_regime,
@@ -21317,6 +21335,7 @@ def route(path: str, params: Dict) -> Dict:
                 } if _vcp_on else None),
                 "stage_funnel":    _stage_funnel,
                 "data_quality":    _data_quality,
+                "volume_price_divergence": _vpd,
                 "candidates":      selected,
                 "generated_at":    result.generated_at,
             }
@@ -21472,6 +21491,13 @@ def route(path: str, params: Dict) -> Dict:
         except Exception as e:
             return {"error": f"교차 참조 실패: {e}"}
 
+    if path == "/api/market/timing":
+        return market_timing_payload()
+
+    if path == "/api/quotes":
+        # 관심 종목·가격 알림용 일괄 시세(국내+미국). ?symbols=005930.KS,AAPL (최대 30개)
+        return watch_quotes_payload(params.get("symbols", ""))
+
     if path == "/api/alert/quote":
         # 알림 모니터용 — 등록된 KRX 종목들의 현재가 + 등락률 일괄 조회
         # ?codes=005930,035720,...  (최대 20종목, 6자리 숫자 코드만)
@@ -21506,8 +21532,8 @@ HTML = r"""<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>주식 AI 예측 시스템 (KRX/US)</title>
-<script defer id="chart-lib" src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" onerror="window.__chartLibFailed=true"></script>
-<script>(function(){var t='';try{t=localStorage.getItem('so_theme')||''}catch(e){}document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark')})();</script>
+<script defer id="chart-lib" src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous" onerror="window.__chartLibFailed=true"></script>
+<script>(function(){var t='',l='';try{t=localStorage.getItem('so_theme')||'';l=localStorage.getItem('so_layout')||''}catch(e){}var q=/[?&]layout=([a-z]+)/.exec(location.search);if(q)l=q[1];if(['classic','terminal','meridian','horizon'].indexOf(l)<0)l='horizon';var h=document.documentElement;h.setAttribute('data-layout',l);h.setAttribute('data-theme',t==='light'||(!t&&l==='meridian')?'light':'dark')})();</script>
 <style>
 /* ── 디자인 토큰 ─ 화면 색상은 여기서만 정의한다. ─────────────────────── */
 :root{color-scheme:dark;
@@ -21873,6 +21899,13 @@ input::placeholder{color:var(--fainter)}
 .iv-chart.loading{opacity:.45}
 .iv-profile{position:absolute;left:0;top:0;pointer-events:none;z-index:2;overflow:hidden}
 .iv-profile div{position:absolute}
+.iv-profile svg{position:absolute;left:0;top:0}
+.iv-profile .ich-up{fill:var(--ich-up);stroke:none}
+.iv-profile .ich-down{fill:var(--ich-down);stroke:none}
+.iv-profile .ich-a{fill:none;stroke:var(--ich-up-line);stroke-width:1}
+.iv-profile .ich-b{fill:none;stroke:var(--ich-down-line);stroke-width:1}
+:root{--ich-tenkan:#3987e5;--ich-kijun:#e8590c;--ich-up:rgba(47,158,68,.16);--ich-down:rgba(224,49,49,.14);
+  --ich-up-line:rgba(47,158,68,.75);--ich-down-line:rgba(224,49,49,.7)}
 .iv-profile .vp{left:0;border-radius:0 3px 3px 0;background:rgba(139,148,158,.22)}
 .iv-profile .vp.poc{background:rgba(139,148,158,.5)}
 .iv-profile .seg{top:0;bottom:0;font-size:11px;color:var(--muted);text-align:center;overflow:hidden;white-space:nowrap;padding-top:2px}
@@ -22935,6 +22968,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 #page-scan thead th{position:sticky;top:0;background:var(--surface);z-index:2}
 #page-scan tbody td:nth-child(2),#page-scan thead th:nth-child(2){position:sticky;left:0;background:var(--surface);z-index:1}
 #page-scan thead th:nth-child(2){z-index:3}
+#page-scan #scan-vpd :is(th,td){position:static}
 #page-scan tbody tr:hover td{background:var(--surface-3)}
 #page-scan tbody td:nth-child(10){white-space:normal;word-break:keep-all;min-width:128px}
 
@@ -22998,6 +23032,8 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
   .card[data-anchor]{scroll-margin-top:120px}
 }
 </style>
+<link rel="stylesheet" href="/assets/ui.css?v=__UI_VERSION__">
+<script defer src="/assets/ui.js?v=__UI_VERSION__"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">본문으로 바로가기</a>
@@ -23031,10 +23067,10 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
         </span>
       </button>
       <div id="nav-reco-submenu" style="display:none;flex-direction:column;gap:2px;padding-left:10px">
-        <button class="mkt-btn nav-subbtn" id="nav-kr-longterm" onclick="showPage('kr-longterm')">🇰🇷 국내 장기 투자 추천</button>
-        <button class="mkt-btn nav-subbtn" id="nav-kr-surge"     onclick="showPage('kr-surge')">🇰🇷 국내 개장 급등 추천</button>
-        <button class="mkt-btn nav-subbtn" id="nav-us-longterm" onclick="showPage('us-longterm')">🇺🇸 미국 장기 투자 추천</button>
-        <button class="mkt-btn nav-subbtn" id="nav-us-surge"    onclick="showPage('us-surge')">🇺🇸 미국 개장 급등 추천</button>
+        <button class="mkt-btn nav-subbtn" id="nav-kr-longterm" onclick="showPage('kr-longterm')"><span class="so-emoji" aria-hidden="true">🇰🇷 </span>국내 장기 투자 추천</button>
+        <button class="mkt-btn nav-subbtn" id="nav-kr-surge"     onclick="showPage('kr-surge')"><span class="so-emoji" aria-hidden="true">🇰🇷 </span>국내 개장 급등 추천</button>
+        <button class="mkt-btn nav-subbtn" id="nav-us-longterm" onclick="showPage('us-longterm')"><span class="so-emoji" aria-hidden="true">🇺🇸 </span>미국 장기 투자 추천</button>
+        <button class="mkt-btn nav-subbtn" id="nav-us-surge"    onclick="showPage('us-surge')"><span class="so-emoji" aria-hidden="true">🇺🇸 </span>미국 개장 급등 추천</button>
       </div>
       <button class="mkt-btn" style="text-align:left;padding:10px 12px" id="nav-risk" type="button" onclick="closeSidebar();openMarketDrawer('KR')"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.500-7-5.500-7-10V6z"/></svg>시장 위험 진단</button>
     </div>
@@ -23088,14 +23124,14 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
         <div id="core-content" style="display:none">
           <div class="core-header">
             <div class="core-header-left">
-              <span class="core-title">📊 시장 현황</span>
+              <span class="core-title"><span class="so-emoji" aria-hidden="true">📊 </span>시장 현황</span>
               <button type="button" id="core-mood-badge-kr" class="mood-badge mood-neutral market-mood-btn" onclick="openMarketDrawer('KR')" aria-label="한국 시장 위험 면역 상세 보기" title="클릭 — 한국 시장 위험 면역 시스템">🇰🇷 한국 —</button>
               <button type="button" id="core-mood-badge-us" class="mood-badge mood-neutral market-mood-btn" onclick="openMarketDrawer('US')" aria-label="미국 시장 위험 면역 상세 보기" title="클릭 — 미국 시장 위험 면역 시스템">🇺🇸 미국 —</button>
               <span id="core-vix-badge" style="display:none;font-size:11px;padding:2px 7px;border-radius:10px;background:var(--tint-red);color:var(--red);border:1px solid var(--line-red)"></span>
               <span id="core-status" class="home-status" role="status"></span>
             </div>
             <button class="header-alert-btn" onclick="openAlertsSheet()" aria-label="알림 관리">
-              🔔 알림 관리
+              <span class="so-emoji" aria-hidden="true">🔔 </span>알림 관리
               <span class="header-alert-count" id="header-alert-count"></span>
             </button>
           </div>
@@ -23112,12 +23148,12 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
       <section id="weekly-forecast" class="home-section" aria-labelledby="wf-title">
         <div class="wf-header">
           <div class="wf-head-left">
-            <span class="wf-title" id="wf-title">📅 코스피·코스닥 주간 예측</span>
+            <span class="wf-title" id="wf-title"><span class="so-emoji" aria-hidden="true">📅 </span>코스피·코스닥 주간 예측</span>
             <span class="wf-phase" id="wf-phase" hidden></span>
             <span class="wf-stale-badge" id="wf-stale-badge" hidden></span>
             <div class="wf-head-meta" id="wf-head-meta"></div>
           </div>
-          <button type="button" id="wf-refresh-btn" onclick="loadWeeklyForecast(true)" class="home-section-refresh" title="최신 데이터로 다시 계산">🔄 새로고침</button>
+          <button type="button" id="wf-refresh-btn" onclick="loadWeeklyForecast(true)" class="home-section-refresh" title="최신 데이터로 다시 계산"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
         </div>
         <div id="wf-loading" class="wf-state">
           <div class="spinner" style="margin:0 auto 8px;width:22px;height:22px;border-width:3px"></div>
@@ -23147,10 +23183,10 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
         <div id="sector-flow-content" style="display:none">
           <div class="sector-flow-header">
             <div style="min-width:0">
-              <span class="sector-flow-title">🏭 업종별 흐름</span>
+              <span class="sector-flow-title"><span class="so-emoji" aria-hidden="true">🏭 </span>업종별 흐름</span>
               <span id="sector-flow-status" style="margin-left:7px;font-size:11px;color:var(--faint)"></span>
             </div>
-            <button onclick="loadSectorFlow(true)" class="home-section-refresh" title="새로고침">🔄 새로고침</button>
+            <button onclick="loadSectorFlow(true)" class="home-section-refresh" title="새로고침"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
           </div>
           <div class="sector-cards" id="sector-cards"></div>
         </div>
@@ -23163,7 +23199,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
       <!-- 3. 📰 주요 뉴스 (배경·원인) -->
       <div id="market-news" class="home-section" style="display:none">
         <div class="home-section-header">
-          <span class="home-section-title">📰 주요 뉴스</span>
+          <span class="home-section-title"><span class="so-emoji" aria-hidden="true">📰 </span>주요 뉴스</span>
           <span style="font-size:11px;color:var(--fainter)">시장에 영향을 주는 오늘의 이슈</span>
         </div>
         <div id="core-news"></div>
@@ -23189,7 +23225,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
               <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221l-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.446 1.394c-.14.18-.357.295-.6.295-.002 0-.003 0-.005 0l.213-3.054 5.56-5.022c.24-.213-.054-.334-.373-.121l-6.869 4.326-2.96-.924c-.64-.203-.658-.64.135-.954l11.566-4.458c.538-.196 1.006.128.832.94z"/></svg>
               텔레그램 전송
             </button>
-            <button id="result-alert-btn" class="alert-result-btn" onclick="openAlertModal(_currentAlertSymbol, _currentAlertPrice)">🔔 알림 설정</button>
+            <button id="result-alert-btn" class="alert-result-btn" onclick="openAlertModal(_currentAlertSymbol, _currentAlertPrice)"><span class="so-emoji" aria-hidden="true">🔔 </span>알림 설정</button>
           </div>
         </div>
         <p id="r-subtitle"></p>
@@ -23217,13 +23253,13 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
         </div>
       </div>
       <div class="tabs" id="result-tabs">
-        <button class="tab-btn active" onclick="switchTab('chart')">📊 차트</button>
-        <button class="tab-btn" onclick="switchTab('ai')" id="tab-ai-btn">🧠 규칙 기반 진단<span class="tab-badge" id="investor-badge" title="투자자 수급 데이터 있음"></span></button>
+        <button class="tab-btn active" onclick="switchTab('chart')"><span class="so-emoji" aria-hidden="true">📊 </span>차트</button>
+        <button class="tab-btn" onclick="switchTab('ai')" id="tab-ai-btn"><span class="so-emoji" aria-hidden="true">🧠 </span>규칙 기반 진단<span class="tab-badge" id="investor-badge" title="투자자 수급 데이터 있음"></span></button>
         <button class="tab-btn" onclick="switchTab('report')" style="display:none">📝 단계별 리포트</button>
-        <button class="tab-btn" onclick="switchTab('forecast')">🔮 예측</button>
-        <button class="tab-btn" onclick="switchTab('news')">📰 뉴스</button>
-        <button class="tab-btn" id="tab-company-btn" onclick="switchTab('company')">🏢 기업정보</button>
-        <button class="tab-btn" id="tab-evening-btn" onclick="switchTab('evening')" style="display:none">🏭 동종업계 전망</button>
+        <button class="tab-btn" onclick="switchTab('forecast')"><span class="so-emoji" aria-hidden="true">🔮 </span>예측</button>
+        <button class="tab-btn" onclick="switchTab('news')"><span class="so-emoji" aria-hidden="true">📰 </span>뉴스</button>
+        <button class="tab-btn" id="tab-company-btn" onclick="switchTab('company')"><span class="so-emoji" aria-hidden="true">🏢 </span>기업정보</button>
+        <button class="tab-btn" id="tab-evening-btn" onclick="switchTab('evening')" style="display:none"><span class="so-emoji" aria-hidden="true">🏭 </span>동종업계 전망</button>
       </div>
 
       <!-- 차트 탭 -->
@@ -23245,12 +23281,12 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
           <div id="sr-level-note" class="sr-level-note" style="display:none"></div>
           <div class="iv-signal" id="indicator-signals-section"></div>
           <div class="iv-signal" id="pivot-points-section"></div>
-          <div class="iv-table-wrap" id="iv-summary"></div>
+          <div class="iv-table-wrap" id="iv-summary" tabindex="0" role="region" aria-label="투자 지표 요약 표"></div>
           <div class="co-note" id="iv-note"></div>
         </div>
         <div class="card" id="zone-card" style="display:none">
           <div class="card-title">지지·저항 구간</div>
-          <div class="iv-table-wrap" id="zone-table"></div>
+          <div class="iv-table-wrap" id="zone-table" tabindex="0" role="region" aria-label="지지·저항 구간 표"></div>
           <div class="co-note" id="zone-note"></div>
         </div>
       </div>
@@ -23425,7 +23461,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
           <option value="asc">오름차순 ↑</option>
         </select>
         <button onclick="loadScreener(document.getElementById('scrn-sort-by').value, document.getElementById('scrn-sort-order').value)"
-          style="background:var(--surface-3);border:1px solid var(--line);border-radius:8px;padding:8px 14px;color:var(--muted);font-size:13px;cursor:pointer;white-space:nowrap;">🔄 새로고침</button>
+          style="background:var(--surface-3);border:1px solid var(--line);border-radius:8px;padding:8px 14px;color:var(--muted);font-size:13px;cursor:pointer;white-space:nowrap;"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
       </div>
     </div>
     <div class="tabs">
@@ -23471,7 +23507,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
       <div id="kr-lt-content" style="display:none">
         <div class="us-reco-header">
           <span class="us-reco-title">🇰🇷 국내 장기 투자 추천 <span style="font-size:11px;color:var(--fainter);font-weight:400">100점 종합 스코어링 Top 10</span></span>
-          <button onclick="loadKrLongterm(true)" class="home-section-refresh" title="새로고침">🔄 새로고침</button>
+          <button onclick="loadKrLongterm(true)" class="home-section-refresh" title="새로고침"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
         </div>
         <div class="us-reco-cards" id="kr-lt-cards"></div>
       </div>
@@ -23498,7 +23534,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
       <div id="us-lt-content" style="display:none">
         <div class="us-reco-header">
           <span class="us-reco-title">🇺🇸 미국 장기 투자 추천 <span style="font-size:11px;color:var(--fainter);font-weight:400">기술·수급 통합 스코어링 Top 10</span></span>
-          <button onclick="loadUsLongterm(true)" class="home-section-refresh" title="새로고침">🔄 새로고침</button>
+          <button onclick="loadUsLongterm(true)" class="home-section-refresh" title="새로고침"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
         </div>
         <div class="us-reco-cards" id="us-lt-cards"></div>
       </div>
@@ -23577,6 +23613,20 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
           <tbody id="scan-tbody"></tbody>
         </table>
       </div>
+      <div class="card scan-scroll" id="scan-vpd" style="margin-top:14px" hidden>
+        <div class="card-title">거래량-가격 괴리 · 매집 후보 보조 신호</div>
+        <div id="scan-vpd-note" style="font-size:12px;color:var(--muted);margin-bottom:8px;white-space:normal"></div>
+        <table class="screener-table" style="white-space:nowrap">
+          <thead><tr>
+            <th>종목</th>
+            <th style="text-align:right">최근 20일 평균 거래량</th>
+            <th style="text-align:right">직전 60일 평균 거래량</th>
+            <th style="text-align:right">거래량 배수</th>
+            <th style="text-align:right">20일 가격 변동</th>
+          </tr></thead>
+          <tbody id="scan-vpd-tbody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -23593,7 +23643,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
           <option value="^KS200">KOSPI 200</option>
           <option value="QQQ">NASDAQ 100 (QQQ)</option>
         </select>
-        <button onclick="loadImmuneFull(true)" style="background:var(--surface-3);border:1px solid var(--line);border-radius:8px;padding:8px 14px;color:var(--muted);font-size:13px;cursor:pointer">🔄 새로고침</button>
+        <button onclick="loadImmuneFull(true)" style="background:var(--surface-3);border:1px solid var(--line);border-radius:8px;padding:8px 14px;color:var(--muted);font-size:13px;cursor:pointer"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
       </div>
     </div>
     <div id="immune-loading" style="text-align:center;padding:40px;color:var(--muted)">
@@ -23633,7 +23683,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
           <span class="us-reco-title">🇰🇷 국내 개장 급등 추천
             <span id="kr-surge-session-label" style="font-size:11px;color:var(--muted);font-weight:400;margin-left:6px"></span>
           </span>
-          <button onclick="loadKrSurge(true)" class="home-section-refresh" title="국내 개장 급등 다시 분석">🔄 새로고침</button>
+          <button onclick="loadKrSurge(true)" class="home-section-refresh" title="국내 개장 급등 다시 분석"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
         </div>
         <div class="kr-surge-summary" aria-label="스캔 범위와 조건">
           <div class="kr-surge-summary-item"><div class="kr-surge-summary-label">기준 시각</div><div class="kr-surge-summary-value" id="kr-surge-asof">-</div></div>
@@ -23682,7 +23732,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
             <span style="font-size:11px;color:var(--fainter);font-weight:400">$20 미만 · PM RVOL·ATR 기반 Top 10</span>
             <span id="us-surge-session-label" style="font-size:11px;color:var(--muted);font-weight:400;margin-left:6px"></span>
           </span>
-          <button onclick="loadUsSurge(true)" class="home-section-refresh" title="새로고침">🔄 새로고침</button>
+          <button onclick="loadUsSurge(true)" class="home-section-refresh" title="새로고침"><span class="so-emoji" aria-hidden="true">🔄 </span>새로고침</button>
         </div>
         <div class="us-reco-cards" id="us-surge-cards"></div>
       </div>
@@ -23806,6 +23856,7 @@ function showPage(page) {
   });
 
   closeSidebar();   // 모바일: 페이지 전환 시 사이드바 닫기
+  document.dispatchEvent(new CustomEvent('so:page', {detail: page}));
 }
 
 // ── 모바일 사이드바 토글 ──
@@ -24048,12 +24099,27 @@ function shareToTelegram() {
     btn.innerHTML = '⏳ 전송 중…';
   }
 
-  fetch('/api/telegram/send', {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body:    JSON.stringify({ text: text })
-  })
-    .then(r => r.json().catch(() => ({ ok: false, error: '서버 응답을 해석할 수 없습니다.' })))
+  // 서버에 TELEGRAM_SEND_SECRET 이 있으면 암호가 필요하다. 한 번 입력하면 이 브라우저에 저장한다.
+  const send = () => {
+    const headers = { 'Content-Type': 'application/json' };
+    try {
+      const key = localStorage.getItem('so_tg_key');
+      if (key) headers['X-Send-Key'] = encodeURIComponent(key);
+    } catch (e) { /* 저장소를 쓸 수 없으면 암호 없이 보낸다 */ }
+    return fetch('/api/telegram/send', { method: 'POST', headers: headers, body: JSON.stringify({ text: text }) })
+      .then(r => r.json().catch(() => ({ ok: false, error: '서버 응답을 해석할 수 없습니다.' })));
+  };
+  send()
+    .then(res => {
+      if (!res || !res.need_key) return res;
+      const key = window.prompt('텔레그램 전송 암호를 입력하세요.');
+      if (!key) return res;
+      try { localStorage.setItem('so_tg_key', key); } catch (e) { return res; }
+      return send().then(retry => {
+        if (retry && retry.need_key) { try { localStorage.removeItem('so_tg_key'); } catch (e) { /* 무시 */ } }
+        return retry;
+      });
+    })
     .then(res => {
       if (res && res.ok) {
         alert('텔레그램으로 분석 결과를 전송했습니다.');
@@ -24733,13 +24799,13 @@ function renderResult(d) {
   const clr = isKrx ? (up ? 'var(--red)' : 'var(--blue)') : (up ? 'var(--green)' : 'var(--red)');
   renderScalpPeriodRecommendation(d.scalp_period_recommendation || null);
 
-  // 🔔 알림 버튼 연동 (KRX 전용)
-  _currentAlertSymbol = isKrx ? d.symbol : null;
-  _currentAlertPrice  = isKrx ? d.last_close : null;
+  // 🔔 알림 버튼 연동 (국내·미국 공통)
+  _currentAlertSymbol = d.symbol || null;
+  _currentAlertPrice  = d.last_close ?? null;
   const alertBtn = document.getElementById('result-alert-btn');
   if (alertBtn) {
-    alertBtn.style.display = isKrx ? 'flex' : 'none';
-    if (isKrx) _alertResultBtnUpdate(d.symbol);
+    alertBtn.style.display = d.symbol ? 'flex' : 'none';
+    if (d.symbol) _alertResultBtnUpdate(d.symbol);
   }
 
   document.getElementById('r-title').innerHTML =
@@ -24868,6 +24934,7 @@ function renderResult(d) {
   // 차트는 탭 전환 후 렌더(숨은 상태에서는 크기를 알 수 없다)
   const chartRequestId = _analysisRequestId;
   setTimeout(() => { if (currentData === d && chartRequestId === _analysisRequestId) { initSessionChart(d); } }, 50);
+  document.dispatchEvent(new CustomEvent('so:result', {detail: d}));
 }
 
 function renderAI(d, isKrx) {
@@ -27035,7 +27102,7 @@ const _IV_SESSIONS = {pre_market:['프리마켓','rgba(88,166,255,.10)'], after_
   overnight:['오버나이트','rgba(139,148,158,.12)'], regular:['정규장','rgba(0,0,0,0)']};
 const _IV_AXIS_WIDTH = 72;   // 본 차트와 보조 차트의 가격축 폭을 같게 해 세로줄을 맞춘다.
 const _iv = {interval:'1d', style:'candle', session:'all',
-             overlays:{ma:true, bb:false, vwap:true, profile:true, zones:true, pivot:true, rsi:true, macd:true},
+             overlays:{ma:true, bb:false, ichimoku:false, vwap:true, profile:true, zones:true, pivot:true, rsi:true, macd:true},
              symbol:null, data:null, chart:null, panes:[], timer:null, generation:0, controller:null, fitKey:null};
 
 function _ivStop() {
@@ -27088,6 +27155,7 @@ function _ivControls() {
   overlays.textContent = '';
   const intraday = !['1d','1wk','1mo'].includes(_iv.interval);
   [['ma','이동평균 20·60·120', [_IV_COLORS.ma20, _IV_COLORS.ma60, _IV_COLORS.ma120]], ['bb','볼린저', [_IV_COLORS.bb]],
+   ['ichimoku','일목균형표', ['var(--ich-tenkan)', 'var(--ich-kijun)']],
    ['vwap','VWAP(거래일마다)', [_IV_COLORS.vwap]], ['profile','매물대', []], ['zones','지지·저항', []], ['pivot','피봇선', []],
    ['rsi','RSI', []], ['macd','MACD', []]].forEach(([key, label, colors]) => {
     if ((key === 'vwap' || key === 'pivot') && !intraday) return;
@@ -27288,6 +27356,50 @@ function _ivPanes(bars, lines, show, isKrx) {
   return panes;
 }
 
+// 일목 구름: 선행스팬 두 선 사이를 채운다. 마지막 봉 뒤 25칸은 아직 봉이 없어 논리 위치(logical index)로 찍는다.
+function _ivDrawCloud(host, cloud, count, scale, series, width, height) {
+  const points = [];
+  const push = (index, a, b) => {
+    const x = scale.logicalToCoordinate(index);
+    const ya = a == null ? null : series.priceToCoordinate(a), yb = b == null ? null : series.priceToCoordinate(b);
+    if (x == null || ya == null || yb == null) points.push(null);
+    else points.push({x, ya, yb});
+  };
+  (cloud.span_a || []).forEach((a, i) => push(i, a, (cloud.span_b || [])[i]));
+  (cloud.future || []).forEach(point => push(count - 1 + point.step, point.span_a, point.span_b));
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', width); svg.setAttribute('height', height); svg.setAttribute('aria-hidden', 'true');
+  const add = (tag, attrs) => {
+    const node = document.createElementNS(ns, tag);
+    Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+    svg.appendChild(node);
+  };
+  const fill = (cls, list) => add('polygon', {class: cls, points: list.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')});
+  for (let i = 1; i < points.length; i += 1) {
+    const p = points[i - 1], q = points[i];
+    if (!p || !q || q.x < 0 || p.x > width) continue;
+    // 화면 좌표는 아래로 갈수록 커진다: ya <= yb 이면 선행스팬1이 위(상승 구름).
+    const d0 = p.yb - p.ya, d1 = q.yb - q.ya;
+    if (d0 * d1 < 0) {
+      const t = d0 / (d0 - d1), x = p.x + (q.x - p.x) * t, y = p.ya + (q.ya - p.ya) * t;
+      fill(d0 > 0 ? 'ich-up' : 'ich-down', [[p.x, p.ya], [x, y], [p.x, p.yb]]);
+      fill(d1 > 0 ? 'ich-up' : 'ich-down', [[x, y], [q.x, q.ya], [q.x, q.yb]]);
+    } else {
+      fill(d0 + d1 >= 0 ? 'ich-up' : 'ich-down', [[p.x, p.ya], [q.x, q.ya], [q.x, q.yb], [p.x, p.yb]]);
+    }
+  }
+  ['ya', 'yb'].forEach(key => {
+    let run = [];
+    const flush = () => {
+      if (run.length > 1) add('polyline', {class: key === 'ya' ? 'ich-a' : 'ich-b', points: run.join(' ')});
+      run = [];
+    };
+    points.forEach(p => { if (p) run.push(`${p.x.toFixed(1)},${p[key].toFixed(1)}`); else flush(); });
+    flush();
+  });
+  host.appendChild(svg);
+}
+
 function _ivDraw() {
   const el = document.getElementById('iv-chart');
   if (!el || !_iv.data) return;
@@ -27299,7 +27411,8 @@ function _ivDraw() {
     return;
   }
   const isKrx = data.market === 'KRX', bars = data.bars || [], lines = data.lines || {};
-  const fitKey = [data.symbol, data.interval, data.session_filter].join('|');
+  const cloud = _iv.overlays.ichimoku ? data.ichimoku || null : null;
+  const fitKey = [data.symbol, data.interval, data.session_filter, cloud ? 'ich' : ''].join('|');
   const range = _iv.chart && _iv.fitKey === fitKey ? _iv.chart.timeScale().getVisibleLogicalRange() : null;
   _ivRemoveCharts();
   _ivSummary(data); _ivNote(data);
@@ -27335,17 +27448,34 @@ function _ivDraw() {
     const series = chart.addLineSeries(Object.assign({lineWidth:1.5, priceFormat, priceLineVisible:false, crosshairMarkerVisible:false}, options));
     series.setData(values.map((v, i) => v == null ? {time:bars[i].time} : {time:bars[i].time, value:v}));
   };
-  if (_iv.overlays.ma) ['ma20', 'ma60', 'ma120'].forEach(key => line(key, {color:_IV_COLORS[key], title:_chartTitle(key.toUpperCase())}));
+  // 이동평균 값은 가격축 이름표 대신 차트 위 값 줄에 적는다(이름표가 겹쳐 읽을 수 없었다).
+  if (_iv.overlays.ma) ['ma20', 'ma60', 'ma120'].forEach(key => line(key, {color:_IV_COLORS[key], lastValueVisible:false}));
   if (_iv.overlays.bb) ['bb_upper', 'bb_lower'].forEach(key => line(key, {color:'rgba(59,130,246,.6)', lineWidth:1, lineStyle:2, lastValueVisible:false}));
-  if (_iv.overlays.vwap) line('vwap', {color:_IV_COLORS.vwap, lineWidth:2, title:_chartTitle('VWAP')});
+  if (_iv.overlays.vwap) line('vwap', {color:_IV_COLORS.vwap, lineWidth:2, lastValueVisible:false});
+  if (cloud) [['tenkan', '--ich-tenkan'], ['kijun', '--ich-kijun']].forEach(([key, token]) => {
+    const series = chart.addLineSeries({color:_cssColor(`var(${token})`), lineWidth:1.5, priceFormat, priceLineVisible:false,
+      lastValueVisible:false, crosshairMarkerVisible:false});
+    series.setData((cloud[key] || []).map((v, i) => v == null ? {time:bars[i].time} : {time:bars[i].time, value:v}));
+  });
+  // 가격축 이름표가 겹치지 않게, 화면에 보이는 가격 폭의 4.5%(이름표 한 줄 높이) 안에 있으면 먼저 그은 것만 남긴다
+  // (현재가 → 매매선 → 지지·저항 → 피봇 순). 선은 모두 그린다.
+  const recent = bars.slice(-160);
+  const gapMin = (Math.max(...recent.map(b => b.high)) - Math.min(...recent.map(b => b.low))) * 0.045;
+  const labelled = [Number(last.close)];
+  const claim = price => {
+    if (labelled.some(other => Math.abs(other - price) < gapMin)) return false;
+    labelled.push(price);
+    return true;
+  };
 
   // 돌파·이탈 표식·가격선(예측 탭의 매매 분석과 같은 값)
   const trade = (_tradeOverlayOn && currentData && currentData.trade_signal && currentData.trade_signal.chart) || null;
   const tradeLines = trade ? (trade.lines || []).filter(l => Number(l.price) > 0) : [];
   tradeLines.forEach(l => {
+    const labelledHere = l.label !== false && claim(Number(l.price));
     main.createPriceLine({price:Number(l.price), color: l.color === '#c9d1d9' ? _cssColor('var(--text-2)') : l.color,
       lineWidth:1, lineStyle: ({solid:0, dotted:1, dashed:2})[l.style] || 0,
-      axisLabelVisible: l.label !== false, title: l.label !== false ? _chartTitle(l.title) : ''});
+      axisLabelVisible: labelledHere, title: labelledHere ? _chartTitle(l.title) : ''});
   });
   if (!intraday && tradeLines.length) main.applyOptions({autoscaleInfoProvider: original => _ivAutoscale(original(), tradeLines.map(l => Number(l.price)))});
   if (markerNote && trade && data.interval !== '1d') {
@@ -27356,8 +27486,10 @@ function _ivDraw() {
   const showLevels = _iv.overlays.zones && (data.interval === '1d' || data.interval === '1wk');
   if (showLevels) (srLevels.levels || []).forEach(level => {
     if (!(Number(level.price) > 0)) return;
+    const labelledHere = claim(Number(level.price));
     main.createPriceLine({price:Number(level.price), color: level.role === 'support' ? 'rgba(63,185,80,.8)' : 'rgba(248,81,73,.8)',
-      lineWidth:1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible:true, title:_chartTitle(String(level.label || ''))});
+      lineWidth:1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible:labelledHere,
+      title: labelledHere ? _chartTitle(String(level.label || '')) : ''});
   });
   _ivLevelNote(srLevels, showLevels && (srLevels.levels || []).length > 0);
   // 피봇은 하루 단위 가격대라 분봉에서만 긋는다.
@@ -27368,7 +27500,9 @@ function _ivDraw() {
       .forEach(([level, color]) => {
         if (!level || drawn.has(level.key)) return;
         drawn.add(level.key);
-        main.createPriceLine({price:level.value, color:_cssColor(color), lineWidth:1, lineStyle:2, axisLabelVisible:true, title:_chartTitle(level.key)});
+        const labelledHere = claim(Number(level.value));
+        main.createPriceLine({price:level.value, color:_cssColor(color), lineWidth:1, lineStyle:2, axisLabelVisible:labelledHere,
+          title: labelledHere ? _chartTitle(level.key) : ''});
       });
   }
 
@@ -27394,6 +27528,12 @@ function _ivDraw() {
     const add = (label, value) => { const strong = document.createElement('b'); strong.textContent = value; readout.append(` ${label} `, strong); };
     add('시', fmt(b.open, isKrx)); add('고', fmt(b.high, isKrx)); add('저', fmt(b.low, isKrx)); add('종', fmt(b.close, isKrx));
     add('거래량', b.volume == null ? '미제공' : Number(b.volume).toLocaleString());
+    if (_iv.overlays.ma) ['ma20', 'ma60', 'ma120'].forEach(key => {
+      if (lines[key] && lines[key][index] != null) add(key.toUpperCase(), fmt(lines[key][index], isKrx));
+    });
+    if (cloud) [['전환', 'tenkan'], ['기준', 'kijun']].forEach(([label, key]) => {
+      if (cloud[key] && cloud[key][index] != null) add(label, fmt(cloud[key][index], isKrx));
+    });
     if (_iv.overlays.vwap && lines.vwap && lines.vwap[index] != null) add('VWAP', fmt(lines.vwap[index], isKrx));
     if (show.rsi && lines.rsi[index] != null) add('RSI', Number(lines.rsi[index]).toFixed(1));
     if (show.macd && lines.macd[index] != null) add('MACD', Number(lines.macd[index]).toLocaleString('ko-KR', {maximumFractionDigits: isKrx ? 0 : 3}));
@@ -27429,6 +27569,7 @@ function _ivDraw() {
       if (text) node.textContent = text;
       profileEl.appendChild(node);
     };
+    if (cloud) _ivDrawCloud(profileEl, cloud, bars.length, scale, main, width, height);
     if (bars.some(b => b.session !== 'regular') && intraday) {
       const half = scale.options().barSpacing / 2;
       for (let i = 0, start = 0; i < bars.length; i += 1) {
@@ -27465,7 +27606,8 @@ function _ivDraw() {
   if (range) chart.timeScale().setVisibleLogicalRange(range);
   else {
     const visible = Math.min(bars.length, el.clientWidth < 500 ? 70 : 160), plot = el.clientWidth - _IV_AXIS_WIDTH;
-    const room = (tradeLines.length || showLevels) && plot > 400 ? Math.ceil(visible * 90 / (plot - 90)) : 3;
+    const labelRoom = (tradeLines.length || showLevels) && plot > 400 ? Math.ceil(visible * 90 / (plot - 90)) : 3;
+    const room = cloud ? Math.max(labelRoom, (cloud.future || []).length + 1) : labelRoom;
     chart.timeScale().setVisibleLogicalRange({from: Math.max(-1, bars.length - visible), to: bars.length - 1 + room});
   }
   _iv.fitKey = fitKey;
@@ -27516,6 +27658,13 @@ function _ivNote(data) {
   const lines = [parts.join(' · ')];
   if (gap && Math.abs(gap.pct) >= .3) lines.push(`${data.summary.date} 시가 갭 ${gap.pct > 0 ? '+' : ''}${gap.pct.toFixed(2)}% · ${gap.filled ? '장중에 메워짐' : '아직 메워지지 않음'}`);
   if (data.volume_profile) lines.push(`매물대: ${data.volume_profile.basis} · 최다 거래 가격대 ${fmt(data.volume_profile.poc, data.market === 'KRX')}`);
+  const cloudStatus = _iv.overlays.ichimoku && data.ichimoku ? data.ichimoku.status || {} : null;
+  if (cloudStatus) {
+    const facts = [{above:'가격이 구름 위', inside:'가격이 구름 안', below:'가격이 구름 아래'}[cloudStatus.cloud_position],
+      {tenkan_above:'전환선이 기준선 위', tenkan_below:'전환선이 기준선 아래', equal:'전환선과 기준선 같음'}[cloudStatus.cross]].filter(Boolean);
+    [20, 60].forEach(w => { const v = cloudStatus[`disparity${w}`]; if (_isFiniteNumber(v)) facts.push(`${w}봉 이격도 ${Number(v).toFixed(1)}%`); });
+    if (facts.length) lines.push(`일목균형표: ${facts.join(' · ')} (참고 지표 · 점수와 예측에는 반영하지 않음)`);
+  }
   if (data.reason) lines.push(data.reason);
   if (data.delay_note && typeof ((data.bars || [])[0] || {}).time === 'number') lines.push(data.delay_note);
   box.textContent = '';
@@ -29678,14 +29827,25 @@ function _alertBellUpdate() {
 var _currentAlertSymbol = null;
 var _currentAlertPrice  = null;
 
+// 저장된 심볼은 "005930.KS" 형식이다(과거 저장분은 6자리 코드만 있을 수 있다).
+function _alertIsKrx(symbol) { return /^[0-9][0-9A-Z]{5}(\.(KS|KQ))?$/.test(String(symbol)); }
+function _alertQuoteSymbol(symbol) { return /^[0-9][0-9A-Z]{5}$/.test(String(symbol)) ? symbol + '.KS' : String(symbol); }
+function _alertMoney(value, symbol) {
+  return _alertIsKrx(symbol) ? Math.round(value).toLocaleString() + '원'
+    : '$' + Number(value).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
 function openAlertModal(symbol, price) {
   if (!symbol) return;
   _currentAlertSymbol = symbol;
   _currentAlertPrice  = price;
   const ex = AlertsStore.get(symbol);
   document.getElementById('am-symbol').textContent    = symbol + ' 알림 설정';
-  document.getElementById('am-cur-price').textContent = price ? '현재가 ' + Math.round(price).toLocaleString() + '원' : '';
-  document.getElementById('am-target').value          = ex && ex.targetPrice != null ? Math.round(ex.targetPrice) : '';
+  document.getElementById('am-cur-price').textContent = price ? '현재가 ' + _alertMoney(price, symbol) : '';
+  const targetInput = document.getElementById('am-target');
+  targetInput.value       = ex && ex.targetPrice != null ? ex.targetPrice : '';
+  targetInput.step        = _alertIsKrx(symbol) ? '1' : '0.01';
+  targetInput.placeholder = price ? '예: ' + (_alertIsKrx(symbol) ? Math.round(price * 1.05) : (price * 1.05).toFixed(2)) : '';
   const surgeChk  = document.getElementById('am-surge-chk');
   const plungeChk = document.getElementById('am-plunge-chk');
   surgeChk.checked  = !!(ex && ex.surgeEnabled);
@@ -29833,7 +29993,7 @@ function _renderSheetBody() {
       var tags = [];
       if (a.targetPrice != null) {
         var dir = a.targetDirection === 'above' ? '↑' : a.targetDirection === 'below' ? '↓' : '';
-        tags.push('<span class="alert-cfg-tag alert-cfg-tag-target">목표가 ' + Math.round(a.targetPrice).toLocaleString() + '원 ' + dir + '</span>');
+        tags.push('<span class="alert-cfg-tag alert-cfg-tag-target">목표가 ' + _alertMoney(a.targetPrice, a.symbol) + ' ' + dir + '</span>');
       }
       if (a.surgeEnabled)  tags.push('<span class="alert-cfg-tag alert-cfg-tag-surge">급등 +' + a.surgeThreshold + '%</span>');
       if (a.plungeEnabled) tags.push('<span class="alert-cfg-tag alert-cfg-tag-plunge">급락 -' + a.plungeThreshold + '%</span>');
@@ -29847,7 +30007,7 @@ function _renderSheetBody() {
 }
 
 function _alertNotifLabel(n) {
-  var price = Math.round(n.price).toLocaleString() + '원';
+  var price = _alertMoney(n.price, n.symbol);
   if (n.type === 'target_above') return '목표가 도달 ↑  ' + price;
   if (n.type === 'target_below') return '목표가 도달 ↓  ' + price;
   if (n.type === 'surge')        return '급등 +' + (n.changePercent || 0).toFixed(2) + '%  (' + price + ')';
@@ -29904,15 +30064,19 @@ var AlertMonitor = {
   _check: async function() {
     var alerts = AlertsStore.getAll();
     if (!alerts.length) return;
-    var codes = alerts.map(function(a) { return a.symbol; }).filter(function(s) { return /^\d{6}$/.test(s); });
-    if (!codes.length) return;
+    var symbols = alerts.map(function(a) { return _alertQuoteSymbol(a.symbol); });
     try {
-      var r    = await fetch('/api/alert/quote?codes=' + codes.join(','));
-      var data = await r.json();
-      var qs   = data.quotes || {};
+      // 한 번에 30종목까지만 받으므로 나눠 요청한다.
+      var qs = {};
+      for (var i = 0; i < symbols.length; i += 30) {
+        var r    = await fetch('/api/quotes?symbols=' + encodeURIComponent(symbols.slice(i, i + 30).join(',')));
+        var data = await r.json();
+        Object.assign(qs, data.quotes || {});
+      }
       alerts.forEach(function(alert) {
-        var q = qs[alert.symbol];
-        if (!q) return;
+        var q = qs[_alertQuoteSymbol(alert.symbol)];
+        // 실시간 조회에 실패해 일봉 종가로 대신한 값(stale)으로는 알림을 울리지 않는다.
+        if (!q || !q.ok || q.stale) return;
         var price = q.price, chg = q.change_pct;
         // 목표가
         if (alert.targetPrice != null && alert.targetDirection != null) {
@@ -31063,6 +31227,30 @@ function renderScanResult(d, market) {
       (ts ? '<span style="color:var(--fainter);font-size:11px;margin-left:auto">생성: ' + ts + '</span>' : '');
   }
 
+  // 거래량-가격 괴리: 점수·순위와 무관한 보조 탐지. 일치 종목만 보여 준다.
+  (function(info) {
+    var box = document.getElementById('scan-vpd');
+    var note = document.getElementById('scan-vpd-note');
+    var body = document.getElementById('scan-vpd-tbody');
+    if (!box || !note || !body) return;
+    box.hidden = !info;
+    if (!info) { body.innerHTML = ''; return; }
+    var c = info.criteria || {}, rows = info.candidates || [];
+    note.textContent = '최근 ' + c.recent_days + '거래일 평균 거래량이 직전 ' + c.baseline_days + '거래일의 ' + c.min_volume_ratio +
+      '배 이상이고 가격 변동이 ±' + c.max_abs_price_change_pct + '% 이내인 종목 ' + rows.length + '개 (판정 ' + info.evaluated + '종목' +
+      (info.unavailable_count ? ' · 자료 부족 ' + info.unavailable_count : '') + '). 매집을 확정하거나 매수를 권하는 신호가 아닙니다.';
+    var num = function(v) { return v == null ? '—' : Math.round(v).toLocaleString('ko-KR'); };
+    body.innerHTML = rows.length ? rows.map(function(r) {
+      var pct = Number(r.price_change_pct);
+      return '<tr onclick="openStockDetail(\'' + String(r.ticker || '').replace(/[^A-Za-z0-9.^=_-]/g, '') + '\', \'' + (isKrx ? 'KRX' : 'US') + '\')" style="cursor:pointer">' +
+        '<td><div style="font-weight:700">' + _scanEsc(r.name) + '</div><div style="font-size:11px;color:var(--fainter)">' + _scanEsc(r.ticker) + '</div></td>' +
+        '<td style="text-align:right">' + num(r.recent_avg_volume) + '</td>' +
+        '<td style="text-align:right">' + num(r.baseline_avg_volume) + '</td>' +
+        '<td style="text-align:right;font-weight:700">' + Number(r.volume_ratio).toFixed(2) + '배</td>' +
+        '<td style="text-align:right">' + (pct > 0 ? '+' : '') + pct.toFixed(2) + '%</td></tr>';
+    }).join('') : '<tr><td colspan="5" style="text-align:center;padding:16px;color:var(--fainter)">조건을 모두 충족한 종목이 없습니다.</td></tr>';
+  })(d.volume_price_divergence);
+
   // 후보 테이블
   var tbody = document.getElementById('scan-tbody');
   if (!tbody) return;
@@ -31982,6 +32170,7 @@ function _buildImmuneHtml(d, cfg, core) {
 </script>
 </body>
 </html>"""
+HTML = HTML.replace("__UI_VERSION__", _web_assets.version())
 
 
 # =============================================================================
@@ -32040,6 +32229,62 @@ def _chart_source_rows(frame) -> List[Dict[str, Any]]:
 # 분봉 하나당 받을 기간. 1분봉은 Yahoo 가 최근 며칠만 준다. 60분봉은 30분봉을 합쳐 정규장 시작(9:30 등)에 맞춘다.
 _CHART_INTRADAY_FETCH = {"1m": ("1m", "2d"), "5m": ("5m", "5d"), "15m": ("15m", "1mo"), "30m": ("30m", "1mo"),
                          "60m": ("30m", "60d")}
+@ttl_cache(600)
+def _recent_daily(symbol: str, period: str) -> Dict[str, list]:
+    """관심 종목 흐름·지수 국면용 최근 일봉. 빈 응답은 예외로 처리해 캐시에 남지 않게 한다."""
+    frame = yf.Ticker(symbol).history(period=period, interval="1d", auto_adjust=False, actions=False, timeout=8)
+    if frame is None or frame.empty:
+        raise ValueError("empty daily history")
+    out = {"date": [t.date().isoformat() for t in frame.index]}
+    for column in ("High", "Low", "Close", "Volume"):
+        out[column.lower()] = [None if pd.isna(x) else float(x) for x in frame[column]]
+    return out
+
+
+def market_timing_payload() -> Dict[str, Any]:
+    """코스피·코스닥·S&P 500·나스닥의 분산일·추세·반등 확인. 확정 봉만 쓰며 종목 점수에는 섞지 않는다."""
+    evidence = _market_timing.load_evidence()
+
+    def one(spec):
+        try:
+            data = _recent_daily(spec["symbol"], "2y")
+            rows = _market_timing.clean_rows(data["date"], data["high"], data["low"], data["close"], data["volume"])
+            return _market_timing.evaluate(spec, _market_timing.drop_unfinished(rows, spec["market"]), evidence)
+        except Exception as exc:
+            _log_route_issue(spec["symbol"], "market_timing", exc)
+            return {"key": spec["key"], "label": spec["label"], "market": spec["market"], "available": False,
+                    "reason": "지수 일봉을 받지 못했습니다."}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        indices = list(pool.map(one, _market_timing.INDICES))
+    return {"indices": indices, "rule_version": _market_timing.VERSION,
+            "sessions": {key: _market_session_status(key) for key in ("KRX", "US")}}
+
+
+def _watch_kr_quote(code: str) -> Dict[str, Any]:
+    quote_data = fetch_naver_realtime(code)
+    if not quote_data or not quote_data.get("price"):
+        return {}
+    return {**quote_data, "session_name": _krx_session_label()}
+
+
+def _watch_us_quote(symbol: str) -> Optional[Dict[str, Any]]:
+    fetcher = _get_us_price_fetcher()
+    result = fetcher.fetch(symbol) if fetcher is not None else None
+    if not result or not result.price or result.price <= 0:
+        return None
+    return {"price": result.price, "prev_close": result.prev_close, "source": result.source,
+            "price_time": result.price_time.isoformat() if result.price_time else None,
+            "session_name": _PRICE_TYPE_LABEL.get(result.price_type, "정규장")}
+
+
+def watch_quotes_payload(raw_symbols: str) -> Dict[str, Any]:
+    symbols = _watch_quotes.parse_symbols(raw_symbols)
+    quotes = _watch_quotes.build_quotes(symbols, kr_quote=_watch_kr_quote, us_quote=_watch_us_quote,
+                                        history=lambda symbol: _recent_daily(symbol, "3mo"))
+    return {"quotes": quotes, "server_time": dt.now(datetime.timezone.utc).isoformat()}
+
+
 _CHART_CACHE: Dict[tuple, tuple] = {}
 
 
@@ -32133,7 +32378,8 @@ def _degraded_cache_control(path: str, data: Any, request_path: str) -> Optional
     return None
 
 
-def _send(handler_self, data: Any, status: int = 200, content_type: str = "application/json"):
+def _send(handler_self, data: Any, status: int = 200, content_type: str = "application/json",
+          cache_override: Optional[str] = None):
     path = getattr(handler_self, 'path', '/').split('?')[0].rstrip('/') or '/'
 
     if content_type == "application/json":
@@ -32146,7 +32392,7 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
     compressed = (
         len(body) >= 1024
         and "gzip" in accept_encoding.lower()
-        and content_type in {"application/json", "text/html"}
+        and content_type in {"application/json", "text/html", "text/css", "application/javascript"}
     )
     if compressed:
         body = gzip.compress(body, compresslevel=5)
@@ -32242,6 +32488,14 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
         elif path == "/api/session":
             cache_control = "public, max-age=0, s-maxage=15"
 
+        elif path == "/api/quotes":
+            cache_control = "no-store"
+
+        elif path == "/api/market/timing" and isinstance(data, dict):
+            # 확정 일봉 기준이라 자주 바뀌지 않는다. 지수 하나라도 못 받았으면 CDN 에 남기지 않는다.
+            complete = all(item.get("available") for item in data.get("indices") or [])
+            cache_control = "public, s-maxage=600, stale-while-revalidate=1800" if complete else "no-store"
+
         elif path == "/api/chart" and isinstance(data, dict) and not data.get("error"):
             # 거래 중에는 20초, 거래가 없는 시간에는 10분. 여러 사람이 같은 종목을 봐도 원본 호출은 한 번이다.
             _swr = 20 if (data.get("session") or {}).get("can_trade") else 600
@@ -32260,13 +32514,13 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
         if degraded_policy:
             cache_control = degraded_policy
 
-    handler_self.send_header("Cache-Control", cache_control)
+    handler_self.send_header("Cache-Control", cache_override or cache_control)
 
     # Security Headers
     handler_self.send_header("X-Content-Type-Options", "nosniff")
     handler_self.send_header("X-Frame-Options", "DENY")
     handler_self.send_header("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
-    handler_self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://finance.naver.com https://query1.finance.yahoo.com https://query2.finance.yahoo.com;")
+    handler_self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://finance.naver.com https://query1.finance.yahoo.com https://query2.finance.yahoo.com;")
     handler_self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
 
     handler_self.end_headers()
@@ -32358,6 +32612,19 @@ def _tg_rate_limited(ip: str) -> bool:
         _TG_RATE_HITS[ip] = hits
         return False
 
+def _tg_key_ok(handler_self) -> bool:
+    """TELEGRAM_SEND_SECRET 이 설정돼 있으면 ``X-Send-Key``(URL 인코딩) 가 같아야 보낸다.
+
+    Origin 검사는 브라우저 밖에서 헤더를 꾸며 우회할 수 있어, 채널 글쓰기를 막으려면 이 값이 필요하다.
+    설정하지 않으면 이전과 같이 동작한다(기존 배포가 멈추지 않게).
+    """
+    secret = (os.getenv("TELEGRAM_SEND_SECRET", "") or "").strip()
+    if not secret:
+        return True
+    sent = unquote(str(handler_self.headers.get("X-Send-Key") or ""))
+    return hmac.compare_digest(sent.encode("utf-8"), secret.encode("utf-8"))
+
+
 def _tg_same_origin(handler_self) -> bool:
     host = (handler_self.headers.get("Host") or "").strip().lower()
     src  = (handler_self.headers.get("Origin")
@@ -32383,6 +32650,14 @@ def _cron_authorized(handler_self) -> bool:
         return True
     sent = str(handler_self.headers.get("Authorization") or "")
     return hmac.compare_digest(sent.encode("utf-8"), f"Bearer {secret}".encode("utf-8"))
+
+
+def _serve_asset(handler_self, name: str, requested_version: Optional[str]) -> None:
+    found = _web_assets.load(name)
+    if found is None:
+        return _send(handler_self, {"error": "Not Found"}, status=404)
+    body, content_type = found
+    _send(handler_self, body, 200, content_type, cache_override=_web_assets.cache_control(requested_version))
 
 
 class handler(BaseHTTPRequestHandler):
@@ -32415,6 +32690,8 @@ class handler(BaseHTTPRequestHandler):
                      or (self.client_address[0] if self.client_address else "?")
                 if _tg_rate_limited(ip):
                     return _send(self, {"ok": False, "error": "요청이 너무 잦습니다. 잠시 후 다시 시도해주세요."}, status=429)
+                if not _tg_key_ok(self):
+                    return _send(self, {"ok": False, "need_key": True, "error": "전송 암호가 필요합니다."}, status=401)
                 text = (payload.get("text") or "").strip()
                 if not text:
                     # 클라이언트 입력 오류 → 400 (게이트웨이 오류 502가 아님)
@@ -32423,15 +32700,17 @@ class handler(BaseHTTPRequestHandler):
                 return _send(self, result, status=200 if result.get("ok") else 502)
 
             return _send(self, {"ok": False, "error": "Not Found"}, status=404)
-        except Exception as e:
+        except Exception:
             traceback.print_exc()
-            return _send(self, {"ok": False, "error": str(e)}, status=500)
+            return _send(self, {"ok": False, "error": "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요."}, status=500)
 
     def do_GET(self):
         try:
             parsed = urlparse(self.path)
             params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
             path = parsed.path.rstrip("/") or "/"
+            if path.startswith("/assets/"):
+                return _serve_asset(self, path[len("/assets/"):], params.get("v"))
             if path in ("/", "/index.html", "/api/stock"):
                 _start_toss_prewarm_once()
 
@@ -32467,6 +32746,6 @@ class handler(BaseHTTPRequestHandler):
             tb = traceback.format_exc()
             print(f"Server Error: {str(e)}\n{tb}")
             # 스톡 분석 경로는 500 대신 200+error JSON으로 반환해 프론트가 오류 메시지를 렌더하도록 함
-            err_msg = str(e)[:300] if str(e) else "알 수 없는 오류"
-            # 민감 정보(서버 파일 경로·코드 줄)가 담긴 traceback 은 위 서버 로그에만 남기고 응답에는 넣지 않는다.
-            _send(self, {"error": f"분석 중 오류가 발생했습니다: {err_msg}", "error_code": "INTERNAL_ERROR"}, 200)
+            # 예외 원문·traceback 에는 서버 파일 경로·요청 주소가 담길 수 있어 서버 로그에만 남긴다.
+            _send(self, {"error": f"분석 중 오류가 발생했습니다({type(e).__name__}). 잠시 후 다시 시도해 주세요.",
+                         "error_code": "INTERNAL_ERROR"}, 200)
