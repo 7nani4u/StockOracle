@@ -3034,7 +3034,7 @@ def _build_market_calendar_year(market: str, year: int) -> Dict:
     else:
         try:
             import holidays as country_holidays
-            for date_value, name in country_holidays.KR(years=[year]).items():
+            for date_value, name in country_holidays.KR(years=[year], language="ko").items():
                 full_holidays[date_value.isoformat()] = str(name)
         except Exception as exc:
             warnings_list.append(f"대한민국 공휴일 라이브러리 미사용: {exc}")
@@ -19994,6 +19994,14 @@ def route(path: str, params: Dict) -> Dict:
         except Exception as e:
             return {"error": f"거시 요약 조회 실패: {e}"}
 
+    if path == "/api/market/us-news":
+        # 상단 전광판의 미국 증시 소식. 국내 소식은 /api/market/summary 의 top_news 를 쓴다.
+        try:
+            from market_briefing.data_fetcher import fetch_us_news_context
+            return fetch_us_news_context(force=str(params.get("refresh") or "") == "1")
+        except Exception as e:
+            return {"error": f"미국 증시 소식 조회 실패: {e}"}
+
     if path == "/api/market/sectors":
         # ?codes=005930,000660,...  &markets=KOSPI,KOSPI,...
         # &proxies=^SOX:005930,NVDA:000660,...  (선택)
@@ -21609,7 +21617,6 @@ input::placeholder{color:var(--fainter)}
 .iv-readout b{color:var(--text);font-weight:700}
 .iv-key{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:4px}
 .iv-table-wrap{overflow-x:auto;margin-top:8px}
-#model-status-table th,#model-status-table td{white-space:pre-line;text-align:left;vertical-align:top;line-height:1.5}
 .zone-role{font-weight:700;color:var(--text)}
 .zone-role i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
 .ts-toggle{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer}
@@ -22747,15 +22754,25 @@ input:focus-visible,select:focus-visible{outline-offset:0}
 .search-kbd{position:absolute;right:10px;top:9px;font:600 11px/1 ui-monospace,Menlo,Consolas,monospace;color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:4px 7px;pointer-events:none}
 #ticker-input:focus ~ .search-kbd{display:none}
 .topbar #analyze-btn{width:auto;margin:0;height:40px;padding:0 18px;font-size:14px;border-radius:10px;white-space:nowrap}
-.topbar-spacer{flex:1}
-.market-switch{display:inline-flex;gap:2px;background:var(--surface-3);border-radius:10px;padding:3px;flex-shrink:0}
-.market-switch button{border:0;background:transparent;color:var(--muted);font-size:13px;font-weight:600;border-radius:8px;padding:0 12px;height:34px;cursor:pointer;white-space:nowrap}
-.market-switch button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.18)}
-.session-pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:400px}
-.session-pill::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--faint);flex-shrink:0}
-.session-pill.open::before{background:var(--green)}
-.session-pill.extended::before{background:var(--amber)}
-.session-pill b{font-weight:700;color:var(--text)}
+/* 상단 전광판: 한국·미국 장 상태, 지수, 뉴스가 옆으로 흐른다 */
+.ticker{flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:38px;padding:0 4px 0 6px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}
+.ticker-window{flex:1;min-width:0;overflow:hidden;white-space:nowrap;-webkit-mask-image:linear-gradient(90deg,transparent,#000 18px,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(90deg,transparent,#000 18px,#000 calc(100% - 18px),transparent)}
+.ticker-track,.ticker-set{display:inline-flex;align-items:center;vertical-align:top;height:36px}
+.ticker-item{display:inline-flex;align-items:center;gap:7px;padding:0 22px;font-size:13px;color:var(--text);text-decoration:none;white-space:nowrap}
+a.ticker-item:hover .ticker-title,a.ticker-item:focus-visible .ticker-title{text-decoration:underline}
+a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px;border-radius:6px}
+.ticker-tag{font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;background:color-mix(in srgb,var(--primary) 18%,transparent);color:var(--link)}
+.ticker-tag.us{background:color-mix(in srgb,var(--amber) 20%,transparent);color:var(--text)}
+.ticker-dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex-shrink:0}
+.ticker-dot.open{background:var(--green)}
+.ticker-dot.extended{background:var(--amber)}
+.ticker-meta{font-size:11px;color:var(--muted)}
+.ticker-toggle{flex-shrink:0;width:30px;height:30px;border:0;border-radius:50%;background:var(--surface-3);color:var(--muted);font-size:10px;cursor:pointer}
+.ticker-toggle:hover{color:var(--text)}
+/* '동작 줄이기' 설정에서는 흐르지 않고 한 건씩 바꿔 보여 준다 */
+.ticker.still .ticker-track{display:flex;min-width:0}
+.ticker.still .ticker-item{min-width:0;max-width:100%;overflow:hidden;padding:0 18px}
+.ticker.still .ticker-title{overflow:hidden;text-overflow:ellipsis}
 .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--text-3);cursor:pointer;flex-shrink:0}
 .icon-btn:hover{border-color:var(--primary);color:var(--text)}
 #theme-toggle .icon-sun{display:none}
@@ -22816,14 +22833,6 @@ input:focus-visible,select:focus-visible{outline-offset:0}
 .quick-start li b{display:block;font-size:13px;color:var(--text)}
 .quick-start li b::before{content:counter(qs);display:inline-flex;width:18px;height:18px;margin-right:6px;border-radius:50%;background:color-mix(in srgb,var(--primary) 20%,transparent);color:var(--link);font-size:11px;align-items:center;justify-content:center;vertical-align:-3px}
 .quick-start .quick-close{border:0;background:transparent;color:var(--muted);font-size:20px;line-height:1;cursor:pointer;min-width:32px;min-height:32px}
-.us-home{display:none;border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:16px;margin-top:16px}
-.us-home h3{font-size:14px;margin-bottom:4px}
-.us-home p{font-size:12px;color:var(--muted);line-height:1.55;margin-bottom:12px}
-.us-home-actions{display:flex;flex-wrap:wrap;gap:8px}
-.us-home-actions button{border:1px solid var(--line);background:var(--surface-2);color:var(--text);border-radius:10px;padding:0 14px;min-height:40px;font-size:13px;font-weight:600;cursor:pointer}
-.us-home-actions button:hover{border-color:var(--primary)}
-body.market-us #weekly-forecast,body.market-us #sector-flow{display:none!important}
-body.market-us .us-home{display:block}
 
 /* 글자 크기를 키운 만큼 좁아지는 칸의 줄바꿈·넘침 방지 */
 .wf-hit,.wf-miss{white-space:nowrap}
@@ -22848,15 +22857,13 @@ body.market-us .us-home{display:block}
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
 
-@media(min-width:1025px) and (max-width:1180px){ .session-pill{display:none} }
-/* 태블릿: 사이드바를 좁히고 상단바를 두 줄로 — 1행 검색, 2행 시장 전환·장 상태·테마 */
+/* 태블릿: 사이드바를 좁히고 상단바를 두 줄로 — 1행 검색, 2행 전광판·테마 */
 @media(min-width:769px) and (max-width:1024px){
   #sidebar{width:212px}
   #main{padding-left:18px;padding-right:18px}
   .topbar{flex-wrap:wrap;margin:0 -18px 16px;padding:10px 18px}
   .topbar .stock-search-wrap{flex:1 1 calc(100% - 100px);max-width:none}
-  .topbar .topbar-spacer{display:none}
-  .topbar .session-pill{flex:1;min-width:0;max-width:none}
+  .topbar .ticker{flex:1 1 calc(100% - 60px)}
   .tabs{flex-wrap:wrap;top:116px}
   .card[data-anchor]{scroll-margin-top:210px}
 }
@@ -22865,14 +22872,12 @@ body.market-us .us-home{display:block}
   .topbar{flex-wrap:wrap;margin:0 -14px 14px;padding:10px 14px;gap:8px}
   #hamburger{display:inline-flex;position:static;width:40px;height:40px;padding:0;align-items:center;justify-content:center;flex-shrink:0;box-shadow:none;background:var(--surface);border:1px solid var(--line);color:var(--text);border-radius:10px}
   #hamburger:hover{background:var(--surface-3)}
-  /* 1행: 메뉴·검색·테마 / 2행: 시장 전환·장 상태 */
+  /* 1행: 메뉴·검색·테마 / 2행: 전광판 */
   .topbar .stock-search-wrap{order:1;flex:1 1 calc(100% - 96px);min-width:0;max-width:none}
   .topbar #hamburger{order:0}
   .topbar #theme-toggle{order:2}
-  .topbar .topbar-spacer{display:none}
-  .topbar .market-switch{order:3}
-  .topbar .session-pill{order:4;display:block;flex:1;max-width:none;min-width:0;height:auto;min-height:34px;white-space:normal;line-height:1.3;padding:3px 12px;border-radius:12px;font-size:11px}
-  .session-pill::before{display:inline-block;margin-right:6px}
+  .topbar .ticker{order:3;flex:1 1 100%}
+  .ticker-item{font-size:12px;padding:0 16px}
   .topbar #analyze-btn{display:none}
   .search-kbd{display:none}
   .topbar #ticker-input{font-size:16px;padding-right:12px}
@@ -22901,8 +22906,6 @@ body.market-us .us-home{display:block}
   .tabs{position:static;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;overflow:visible}
   .card[data-anchor]{scroll-margin-top:120px}
 }
-body.market-us .core-indices{grid-template-columns:repeat(4,minmax(0,1fr))}
-@media(max-width:768px){body.market-us .core-indices{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -22942,7 +22945,7 @@ body.market-us .core-indices{grid-template-columns:repeat(4,minmax(0,1fr))}
         <button class="mkt-btn nav-subbtn" id="nav-us-longterm" onclick="showPage('us-longterm')">🇺🇸 미국 장기 투자 추천</button>
         <button class="mkt-btn nav-subbtn" id="nav-us-surge"    onclick="showPage('us-surge')">🇺🇸 미국 개장 급등 추천</button>
       </div>
-      <button class="mkt-btn" style="text-align:left;padding:10px 12px" id="nav-risk" type="button" onclick="closeSidebar();openMarketDrawer(document.body.classList.contains('market-us')?'US':'KR')"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.500-7-5.500-7-10V6z"/></svg>시장 위험 진단</button>
+      <button class="mkt-btn" style="text-align:left;padding:10px 12px" id="nav-risk" type="button" onclick="closeSidebar();openMarketDrawer('KR')"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.500-7-5.500-7-10V6z"/></svg>시장 위험 진단</button>
     </div>
   </div>
 
@@ -22971,12 +22974,10 @@ body.market-us .core-indices{grid-template-columns:repeat(4,minmax(0,1fr))}
       <div id="ticker-suggestions" class="stock-suggestions" role="listbox" aria-label="종목 검색 결과"></div>
     </div>
     <button id="analyze-btn" type="button" onclick="analyze()">분석</button>
-    <span class="topbar-spacer"></span>
-    <div class="market-switch" role="group" aria-label="보는 시장 선택">
-      <button type="button" data-market="KR" aria-pressed="true">🇰🇷 국내</button>
-      <button type="button" data-market="US" aria-pressed="false">🇺🇸 미국</button>
+    <div class="ticker" id="market-ticker" role="region" aria-label="한국·미국 시장 소식 전광판">
+      <div class="ticker-window" id="ticker-window"><div class="ticker-track" id="ticker-track"><span class="ticker-item">시장 소식을 불러오는 중입니다</span></div></div>
+      <button type="button" class="ticker-toggle" id="ticker-toggle" aria-pressed="false" aria-label="전광판 멈추기">❚❚</button>
     </div>
-    <div class="session-pill" id="session-pill" role="status">장 상태 확인 중</div>
     <button type="button" class="icon-btn" id="theme-toggle" aria-label="라이트 모드로 전환"><svg class="ui-icon icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z"/></svg><svg class="ui-icon icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
   </header>
   <!-- 분석 페이지 -->
@@ -23021,17 +23022,6 @@ body.market-us .core-indices{grid-template-columns:repeat(4,minmax(0,1fr))}
         </div>
       </div>
 
-      <section class="us-home home-section" aria-labelledby="us-home-title">
-        <h3 id="us-home-title">🇺🇸 미국 시장 바로가기</h3>
-        <p>주간 예측과 업종별 흐름은 국내 시장 전용입니다. 미국 종목은 아래 화면이나 상단 검색창(예: AAPL)으로 확인하세요.</p>
-        <div class="us-home-actions">
-          <button type="button" onclick="showPage('us-longterm')">장기 투자 추천</button>
-          <button type="button" onclick="showPage('us-surge')">개장 급등 추천</button>
-          <button type="button" onclick="document.getElementById('scan-market').value='US';showPage('scan')">7단계 스캔</button>
-          <button type="button" onclick="openMarketDrawer('US')">시장 위험 진단</button>
-        </div>
-      </section>
-
       <!-- 1.5 📅 코스피·코스닥 주간 예측 (시장 현황과 업종별 흐름 사이) -->
       <section id="weekly-forecast" class="home-section" aria-labelledby="wf-title">
         <div class="wf-header">
@@ -23060,11 +23050,6 @@ body.market-us .core-indices{grid-template-columns:repeat(4,minmax(0,1fr))}
           <div class="wf-days" id="wf-days"></div>
           <div class="wf-detail" id="wf-detail" aria-live="polite"></div>
         </div>
-        <details id="model-status" style="margin-top:12px">
-          <summary style="cursor:pointer;font-size:12px;color:var(--muted)">예측 모델별 성적</summary>
-          <div class="iv-table-wrap" id="model-status-table"></div>
-          <div class="co-note" id="model-status-note"></div>
-        </details>
       </section>
 
       <!-- 2. 🏭 업종별 흐름 -->
@@ -28546,31 +28531,6 @@ function _ivNote(data) {
   lines.forEach(text => { const row = document.createElement('div'); row.textContent = text; box.appendChild(row); });
 }
 
-// 모델 성적은 펼칠 때 한 번만 불러온다.
-async function loadModelStatus() {
-  const box = document.getElementById('model-status-table'), note = document.getElementById('model-status-note');
-  if (!box || box.dataset.loaded) return;
-  note.textContent = '불러오는 중입니다.';
-  try {
-    const data = await (await fetch('/api/model-status')).json();
-    if (data.error) throw new Error(data.error);
-    const states = {champion:'사용 중', challenger:'검증 전', retired:'중단'};
-    const number = v => Number(v).toFixed(3);
-    _ivTable(box, ['모델', '검증 성적', '판정'], data.models.map(m => [`${m.label}\n${states[m.status] || m.status} · ${m.version}`,
-      m.metrics.map(x => `${x.name} ${number(x.value)} (기준 ${number(x.baseline)})`).join('\n') || '없음', m.verdict]));
-    const lines = Object.entries(data.live || {}).map(([code, live]) => {
-      const name = (data.live_labels || {})[code] || code;
-      if (live.status === 'insufficient') return `${name} 실시간 예측 기록 ${live.scored}건 · ${data.min_live}건부터 검증 성적과 비교합니다.`;
-      const pct = v => `${(v * 100).toFixed(1)}%`;
-      return `${name} 실시간 적중 ${live.hits}/${live.decided}건(${pct(live.accuracy)}, 95% 구간 ${live.accuracy_ci95.map(pct).join('~')}) · 검증 때 ${pct(live.validated_accuracy)} · ${live.status === 'ok' ? '차이 없음' : live.reasons.join(', ')}`;
-    });
-    note.textContent = '';
-    lines.forEach(text => { const row = document.createElement('div'); row.textContent = text; note.appendChild(row); });
-    box.dataset.loaded = '1';
-  } catch(e) { note.textContent = '모델 성적을 불러오지 못했습니다. 접었다 펼치면 다시 시도합니다.'; }
-}
-document.addEventListener('toggle', event => { if (event.target.id === 'model-status' && event.target.open) loadModelStatus(); }, true);
-
 function renderZoneTable(d) {
   const card = document.getElementById('zone-card'), box = document.getElementById('zone-table'), note = document.getElementById('zone-note');
   const payload = (d.chart_data && d.chart_data.sr_zones) || {};
@@ -29651,11 +29611,11 @@ function _wfRenderDetail() {
   const el = _wfEl('wf-detail');
   if (!el || !_wfData) return;
   const day = (_wfData.days || []).find(x => x.date === _wfSelected);
-  if (!day) { el.innerHTML = ''; return; }
+  // 휴장일은 예측이 없으므로 상세 칸을 만들지 않는다(빈 칸은 CSS 의 :empty 로 숨는다).
+  if (!day || (day.scope !== 'saturday' && !day.trading)) { el.innerHTML = ''; return; }
   let title = `${_wfMD(day.date)} (${day.scope === 'saturday' ? '토 아침 · 주간 결과와 다음 주 전망' : _wfEsc(day.weekday)})${day.is_today ? ' · 오늘' : ''}`;
   let body;
   if (day.scope === 'saturday') body = _wfSaturdayDetail(day);
-  else if (!day.trading) body = `<div class="wf-note">⛔ 휴장 — ${_wfEsc(day.closure_reason || '')}. 거래가 없어 예측을 만들지 않습니다.</div>`;
   else body = `<div class="wf-detail-grid">${_WF_CODES.map(c => `<div class="wf-detail-col">${_wfIndexDetail(c, (day.per_index || {})[c])}</div>`).join('')}</div>`;
   el.innerHTML = `<div class="wf-detail-title"><span>📋 ${title}</span><span class="wf-muted" style="font-weight:400;font-size:11px">카드를 눌러 다른 날 보기</span></div>${body}`;
 }
@@ -32656,97 +32616,185 @@ function _buildImmuneHtml(d, cfg, core) {
     repaintCharts();
   }
 
-  // ── 국내 / 미국 화면 전환 ──
-  let homeMarket = store.get('so_market') === 'US' ? 'US' : 'KR';
+  // ── 상단 전광판: 한국·미국의 장 상태 · 지수 · 뉴스가 돌아가며 흐른다 ──
   let currentPage = 'analysis';
-  const US_INDICES = [['^GSPC', 'S&P 500'], ['^DJI', '다우존스'], ['^IXIC', '나스닥'], ['^VIX', 'VIX · 변동성']];
+  const RECO_PAGES = ['kr-longterm', 'us-longterm', 'kr-surge', 'us-surge'];
+  const US_INDICES = [['^GSPC', 'S&P 500'], ['^DJI', '다우존스'], ['^IXIC', '나스닥'], ['^VIX', 'VIX']];
+  const KR_INDICES = [['KOSPI', '코스피'], ['KOSDAQ', '코스닥'], ['KOSPI200', 'KOSPI 200']];
+  const TICKER_SPEED = 60;   // px/초
+  const ticker = {items: [], html: '', animation: null, stopped: false, held: false, index: 0};
+  const stillMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let sessions = null;
+  let usNews = [];
 
-  function usIndexCards(data) {
-    const received = (data && data.overnight) || [];
-    return US_INDICES.map(([symbol, label]) => {
-      const item = received.find(row => row.symbol === symbol);
-      if (!item || !item.value) {
-        return `<div class="core-index-card"><div class="ci-name">${label}</div>
-          <div class="ci-val" style="color:var(--muted);font-size:13px">데이터 미수신</div>
-          <div class="ci-chg" style="color:var(--fainter)">—</div></div>`;
+  const kstFormat = new Intl.DateTimeFormat('ko-KR', {timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  const kstParts = date => Object.fromEntries(kstFormat.formatToParts(date).map(item => [item.type, item.value]));
+  function kstLabel(date) {
+    const part = kstParts(date);
+    return `${part.month}/${part.day}(${part.weekday}) ${part.hour}:${part.minute} KST`;
+  }
+  // 네이버는 'YYYY-MM-DD HH:MM'(KST), 그 밖에는 ISO·RSS 형식으로 온다. 오늘이면 시각, 아니면 날짜만.
+  function newsTime(value) {
+    const text = String(value || '');
+    const naver = /^\d{4}-\d\d-\d\d \d\d:\d\d/.test(text);
+    const date = new Date(naver ? `${text.slice(0, 10)}T${text.slice(11, 16)}:00+09:00` : text);
+    if (!text || Number.isNaN(date.getTime())) return '';
+    const part = kstParts(date), today = kstParts(new Date());
+    return part.month === today.month && part.day === today.day ? `${part.hour}:${part.minute}` : `${part.month}/${part.day}`;
+  }
+
+  function tickerItem(market, body, link) {
+    const tag = `<span class="ticker-tag${market === 'us' ? ' us' : ''}">${market === 'us' ? '미국' : '국내'}</span>`;
+    return link
+      ? `<a class="ticker-item" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${tag}${body}</a>`
+      : `<span class="ticker-item">${tag}${body}</span>`;
+  }
+  function sessionItem(key, market) {
+    const session = sessions && sessions[key];
+    if (!session) return '';
+    // 미국 달력은 휴일 이름이 없어 '휴장(미국 휴장일)' 로 온다. 시장 이름이 앞에 있으므로 뺀다.
+    const label = String(session.label).replace('(미국 휴장일)', '');
+    const dot = session.can_trade ? (session.kind === 'regular' ? ' open' : ' extended') : '';
+    const start = session.next_session && new Date(session.next_session.start);
+    const next = start && !Number.isNaN(start.getTime()) ? `다음 ${session.next_session.label} ${kstLabel(start)}` : '';
+    return tickerItem(market, `<span class="ticker-dot${dot}"></span><b>${esc(label)}</b>${next ? `<span class="ticker-meta">${esc(next)}</span>` : ''}`);
+  }
+  // 국내는 상승=빨강·하락=파랑, 미국은 상승=초록·하락=빨강
+  function changeText(direction, text, market) {
+    if (!text) return '';
+    const up = direction === 'up', down = direction === 'down';
+    const color = up ? (market === 'us' ? 'var(--green)' : 'var(--red)')
+      : down ? (market === 'us' ? 'var(--red)' : 'var(--blue)') : 'var(--muted)';
+    return `<span style="color:${color}">${up ? '▲' : down ? '▼' : '—'} ${esc(text)}</span>`;
+  }
+  function indexItems(core) {
+    const kr = KR_INDICES.map(([key, label]) => {
+      const row = (core.indices || {})[key];
+      if (!row || row.available === false || !row.value) return '';
+      return tickerItem('kr', `${label} <b>${esc(row.value)}</b>${changeText(row.direction, row.change_pct, 'kr')}`);
+    });
+    const us = US_INDICES.map(([symbol, label]) => {
+      const row = (core.overnight || []).find(item => item.symbol === symbol);
+      if (!row || !row.value) return '';
+      const day = String(row.as_of || '').slice(5, 10).replace('-', '/');
+      return tickerItem('us', `${label} <b>${esc(row.value)}</b>${changeText(row.direction, row.change, 'us')}${day ? `<span class="ticker-meta">${esc(day)} 기준</span>` : ''}`);
+    });
+    return [...kr, ...us];
+  }
+  function newsItems(core) {
+    const item = (market, news) => {
+      const link = /^https?:\/\//i.test(news.link || '') ? news.link : '';
+      const meta = [news.source, newsTime(news.published_at || news.date)].filter(Boolean).join(' · ');
+      return tickerItem(market, `<span class="ticker-title">${esc(news.title)}</span><span class="ticker-meta">${esc(meta)}</span>`, link);
+    };
+    const kr = (core.top_news || []).slice(0, 6), us = usNews.slice(0, 6), out = [];
+    for (let i = 0; i < Math.max(kr.length, us.length); i++) {
+      if (kr[i]) out.push(item('kr', kr[i]));
+      if (us[i]) out.push(item('us', us[i]));
+    }
+    return out;
+  }
+
+  function holdTicker() {
+    if (!ticker.animation) return;
+    if (ticker.stopped || ticker.held) ticker.animation.pause();
+    else ticker.animation.play();
+  }
+  function showOneItem() {
+    $('ticker-track').innerHTML = ticker.items[ticker.index % ticker.items.length] || '';
+  }
+  function paintTicker() {
+    const track = $('ticker-track');
+    if (!track) return;
+    const core = _marketCoreSnapshot || {};
+    const items = [sessionItem('KRX', 'kr'), sessionItem('US', 'us'), ...indexItems(core), ...newsItems(core)].filter(Boolean);
+    const html = items.join('');
+    if (!items.length || html === ticker.html) return;
+    if (track.contains(document.activeElement)) return;   // 키보드로 읽는 중에는 바꾸지 않는다
+    ticker.items = items;
+    ticker.html = html;
+    $('market-ticker').classList.toggle('still', stillMotion.matches);
+    const passed = ticker.animation ? Number(ticker.animation.currentTime) || 0 : 0;
+    if (ticker.animation) { ticker.animation.cancel(); ticker.animation = null; }
+    if (stillMotion.matches) { showOneItem(); return; }
+    // 같은 내용을 두 벌 이어 붙이고 한 벌 길이만큼 옮기면 끊김 없이 돈다. 내용이 짧으면 창을 채울 만큼 되풀이한다.
+    track.innerHTML = `<div class="ticker-set">${html}</div>`;
+    const single = track.firstElementChild.offsetWidth;
+    if (!single) { ticker.html = ''; return; }
+    const set = `<div class="ticker-set">${html.repeat(Math.max(1, Math.ceil($('ticker-window').clientWidth / single)))}</div>`;
+    track.innerHTML = set + set;
+    const copy = track.lastElementChild;
+    copy.setAttribute('aria-hidden', 'true');
+    copy.querySelectorAll('a').forEach(link => { link.tabIndex = -1; });
+    const width = track.firstElementChild.offsetWidth;
+    const duration = width / TICKER_SPEED * 1000;
+    ticker.animation = track.animate([{transform: 'translateX(0)'}, {transform: `translateX(-${width}px)`}], {duration, iterations: Infinity});
+    ticker.animation.currentTime = passed % duration;
+    holdTicker();
+  }
+  function repaintTicker() { ticker.html = ''; paintTicker(); }
+
+  function initTicker() {
+    const area = $('ticker-window'), button = $('ticker-toggle');
+    area.addEventListener('mouseenter', () => { ticker.held = true; holdTicker(); });
+    area.addEventListener('mouseleave', () => { ticker.held = area.contains(document.activeElement); holdTicker(); });
+    area.addEventListener('focusin', event => {
+      ticker.held = true;
+      // 초점이 간 기사가 창 안에 보이도록 그 위치로 옮긴다.
+      if (ticker.animation) {
+        const offset = event.target.getBoundingClientRect().left - $('ticker-track').getBoundingClientRect().left;
+        ticker.animation.currentTime = Math.max(0, offset - 20) / TICKER_SPEED * 1000;
+        holdTicker();
       }
-      const up = item.direction === 'up', down = item.direction === 'down';
-      const color = up ? 'var(--green)' : down ? 'var(--red)' : 'var(--muted)';
-      const change = [item.change_abs, item.change ? `(${item.change})` : ''].filter(Boolean).join(' ');
-      const day = String(item.as_of || '').slice(5, 10).replace('-', '/');
-      return `<div class="core-index-card" title="${esc([item.source, item.as_of].filter(Boolean).join(' · '))}">
-        <div class="ci-name">${label}${day ? ` <span style="color:var(--faint)">· ${esc(day)} 종가</span>` : ''}</div>
-        <div class="ci-val">${esc(item.value)}</div>
-        <div class="ci-chg" style="color:${color}">${up ? '▲' : down ? '▼' : '—'} ${esc(change)}</div></div>`;
-    }).join('');
+      area.scrollLeft = 0;
+    });
+    area.addEventListener('focusout', () => { ticker.held = false; holdTicker(); });
+    button.addEventListener('click', () => {
+      ticker.stopped = !ticker.stopped;
+      button.textContent = ticker.stopped ? '▶' : '❚❚';
+      button.setAttribute('aria-label', ticker.stopped ? '전광판 다시 움직이기' : '전광판 멈추기');
+      holdTicker();
+    });
+    setInterval(() => {
+      if (!stillMotion.matches || ticker.stopped || ticker.held || document.hidden || !ticker.items.length) return;
+      ticker.index += 1;
+      showOneItem();
+    }, 6000);
+    if (stillMotion.addEventListener) stillMotion.addEventListener('change', repaintTicker);
+    let resizing = 0;
+    window.addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(repaintTicker, 250); });
+    paintTicker();
   }
 
   const baseRenderMarketCore = renderMarketCore;
   renderMarketCore = function (data) {
     baseRenderMarketCore(data);
-    if (homeMarket === 'US') $('core-indices').innerHTML = usIndexCards(data);
+    paintTicker();
   };
 
-  const RECO_PAIR = {'kr-longterm': 'us-longterm', 'kr-surge': 'us-surge', 'us-longterm': 'kr-longterm', 'us-surge': 'kr-surge'};
-
-  function setMarket(market, fromUser) {
-    homeMarket = market === 'US' ? 'US' : 'KR';
-    document.body.classList.toggle('market-us', homeMarket === 'US');
-    document.querySelectorAll('.market-switch button').forEach(button => {
-      button.setAttribute('aria-pressed', String(button.dataset.market === homeMarket));
-    });
-    if (_marketCoreSnapshot) renderMarketCore(_marketCoreSnapshot);
-    renderSession();
-    if (!fromUser) return;
-    store.set('so_market', homeMarket);
-    const scanMarket = $('scan-market');
-    if (scanMarket) scanMarket.value = homeMarket === 'US' ? 'US' : 'KRX';
-    // 추천 화면을 보고 있으면 같은 종류의 반대 시장 화면으로 바로 옮긴다.
-    const pair = RECO_PAIR[currentPage];
-    if (pair && currentPage.slice(0, 2) !== homeMarket.toLowerCase()) showPage(pair);
-  }
-
-  // ── 거래 세션 표시 (거래소 달력 기반, 시세 호출 없음) ──
-  let sessions = null;
-  const kstFormat = new Intl.DateTimeFormat('ko-KR', {timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
-  function kstLabel(date) {
-    const part = Object.fromEntries(kstFormat.formatToParts(date).map(item => [item.type, item.value]));
-    return `${part.month}/${part.day}(${part.weekday}) ${part.hour}:${part.minute} KST`;
-  }
-  function renderSession() {
-    const pill = $('session-pill');
-    if (!pill) return;
-    const session = sessions && sessions[homeMarket === 'US' ? 'US' : 'KRX'];
-    const name = homeMarket === 'US' ? '미국' : '국내';
-    pill.textContent = '';
-    if (!session) {
-      pill.className = 'session-pill';
-      pill.textContent = `${name} 장 상태 확인 중`;
-      pill.removeAttribute('title');
-      return;
-    }
-    pill.className = 'session-pill' + (session.can_trade ? (session.kind === 'regular' ? ' open' : ' extended') : '');
-    const start = session.next_session && new Date(session.next_session.start);
-    const next = start && !Number.isNaN(start.getTime()) ? ` · 다음 ${session.next_session.label} ${kstLabel(start)}` : '';
-    const state = document.createElement('b');
-    // 미국 달력은 휴일 이름이 없어 '휴장(미국 휴장일)' 로 온다. 시장 이름을 두 번 쓰지 않는다.
-    const label = String(session.label).replace('(미국 휴장일)', '');
-    state.textContent = `${name} ${label}`;
-    pill.append(state, document.createTextNode(next));
-    pill.title = `${name} ${label}${next}`;
-  }
   async function loadSessions() {
     if (document.visibilityState === 'hidden') return;
     try {
       const response = await fetch('/api/session');
       sessions = (await response.json()).sessions || sessions;
     } catch (e) { /* 다음 차례에 다시 시도한다 */ }
-    renderSession();
+    paintTicker();
+  }
+  let usNewsRetry = 0;
+  async function loadUsNews() {
+    if (document.visibilityState === 'hidden') return;
+    try {
+      const data = await (await fetch('/api/market/us-news')).json();
+      if (data.news && data.news.length) usNews = data.news;
+    } catch (e) { /* 다음 차례에 다시 시도한다 */ }
+    paintTicker();
+    // 첫 수신이 늦으면 5분을 기다리지 않고 두 번까지 다시 묻는다.
+    if (!usNews.length && (usNewsRetry += 1) <= 2) setTimeout(loadUsNews, 15000);
   }
 
   // ── 페이지 전환 ──
   function syncTabbar(page) {
-    const key = page === 'analysis' ? 'home' : page === 'scan' ? 'scan' : RECO_PAIR[page] ? 'reco' : '';
+    const key = page === 'analysis' ? 'home' : page === 'scan' ? 'scan' : RECO_PAGES.includes(page) ? 'reco' : '';
     document.querySelectorAll('.tabbar button').forEach(button => {
       if (button.dataset.tab === key) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
@@ -32905,9 +32953,6 @@ function _buildImmuneHtml(d, cfg, core) {
     }
   });
   $('theme-toggle').addEventListener('click', toggleTheme);
-  document.querySelectorAll('.market-switch button').forEach(button => {
-    button.addEventListener('click', () => setMarket(button.dataset.market, true));
-  });
   document.querySelectorAll('.tabbar button').forEach(button => {
     button.addEventListener('click', () => {
       const key = button.dataset.tab;
@@ -32930,11 +32975,13 @@ function _buildImmuneHtml(d, cfg, core) {
   initTabs();
   initScanTable();
   labelTheme();
-  setMarket(homeMarket, false);
+  initTicker();
   syncTabbar(currentPage);
   loadSessions();
+  loadUsNews();
   setInterval(loadSessions, 60000);
-  document.addEventListener('visibilitychange', loadSessions);
+  setInterval(loadUsNews, 300000);
+  document.addEventListener('visibilitychange', () => { loadSessions(); loadUsNews(); });
 })();
 </script>
 </body>
@@ -33138,6 +33185,11 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
             _smx, _swr = ((120, 300) if _regular_session_open("KRX") else
                           (180, 360) if _regular_session_open("US") else (480, 900))
             cache_control = f"public, s-maxage={_smx}, stale-while-revalidate={_swr}"
+
+        elif path == "/api/market/us-news" and isinstance(data, dict) and not data.get("error"):
+            # 새로 받은 결과만 CDN 에 남긴다. 실패·이전 값은 다음 요청에서 바로 다시 시도한다.
+            cache_control = ("public, s-maxage=300, stale-while-revalidate=900"
+                             if data.get("state") == "fresh" and "refresh=" not in handler_self.path else "no-store")
 
         elif path in ("/api/market/sector-summary", "/api/market/sector-top-stocks"):
             # 업종 흐름/상위 종목 — 장중 5분, 장 외 15분

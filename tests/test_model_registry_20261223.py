@@ -1,7 +1,6 @@
 """모델 목록·일일 평가·승격 기준·영구 저장소."""
 import datetime as dt
 import json
-import re
 from pathlib import Path
 
 import numpy as np
@@ -192,4 +191,5 @@ def test_model_status_route_is_json_safe_and_offline():
     data = app.route("/api/model-status", {})
     json.dumps(data, allow_nan=False)
     assert {m["id"] for m in data["models"]} >= {"stock-direction-22d", "kr-index-preopen"} and set(data["live"]) == {"KOSPI", "KOSDAQ"}
-    assert "fetch('/api/model-status')" in app.HTML and re.search(r'<details id="model-status"', app.HTML)
+    # 화면의 '예측 모델별 성적' 칸은 2026-12-25 요청으로 삭제했다. API 는 그대로 둔다.
+    assert "model-status-table" not in app.HTML and "예측 모델별 성적" not in app.HTML

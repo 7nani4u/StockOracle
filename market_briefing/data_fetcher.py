@@ -30,8 +30,10 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from threading import Lock as _Lock
 from typing import Any
+from urllib.parse import urlparse
 
 from .deadline_cache import Source, SourcePool
+from .news_events import annotate as annotate_news
 
 import math
 
@@ -645,6 +647,50 @@ def fetch_macro_news(limit: int = 15) -> list[dict]:
     if not items:
         print(f"[warn] fetch_macro_news all sources failed — returning empty", file=sys.stderr)
     return items[:limit]
+
+
+# ── 상단 전광판: 미국 증시 소식 ──────────────────────────────────────────────
+_US_NEWS_URL = "https://news.google.com/rss/search"
+_US_NEWS_QUERY = "뉴욕증시 OR 나스닥 OR S&P500 when:3d"   # 주말·휴장에도 비지 않게 3일
+
+
+def fetch_us_market_news(limit: int = 6) -> list[dict]:
+    """미국 증시 소식(국내 언론의 한국어 기사). 최신순이며 같은 사건 보도는 첫 기사 하나만 남긴다.
+
+    실패하면 예외를 낸다(SourcePool 이 이전 정상값을 지키도록).
+    """
+    if not _FEEDPARSER_AVAILABLE or _feedparser is None:
+        raise RuntimeError("feedparser 미설치")
+    response = requests.get(_US_NEWS_URL, params={"q": _US_NEWS_QUERY, "hl": "ko", "gl": "KR", "ceid": "KR:ko"},
+                            headers={"User-Agent": _UA}, timeout=5)
+    response.raise_for_status()
+    rows: list[dict] = []
+    for entry in _feedparser.parse(response.content).entries:
+        raw = str(entry.get("title") or "").strip()
+        published = entry.get("published_parsed")
+        # Google News 제목은 "기사제목 - 언론사" 형태다.
+        title, source = raw.rsplit(" - ", 1) if " - " in raw else (raw, "Google News")
+        if not title or not published:
+            continue
+        if source.startswith("http"):                       # 언론사 이름 대신 주소가 오는 매체
+            source = urlparse(source).netloc.removeprefix("www.") or "Google News"
+        rows.append({
+            "title": title,
+            "link": str(entry.get("link") or ""),
+            "source": source,
+            "published_at": datetime(*published[:6], tzinfo=timezone.utc).astimezone(KST).isoformat(),
+        })
+    leads = [row for row in annotate_news([rows])[0] if not row["follow_up"]]
+    leads.sort(key=lambda row: row["published_at"], reverse=True)
+    return [{key: row[key] for key in ("title", "link", "source", "published_at")} for row in leads[:limit]]
+
+
+def fetch_us_news_context(force: bool = False) -> dict:
+    """전광판용 미국 증시 소식. 다른 거시 지표와 같은 방식으로 저장해 두고 마감 시간 안에 돌려준다."""
+    source = Source(fetch_us_market_news, _macro_ttl_seconds(), 6 * 3600, default=list)
+    item = _MACRO_POOL.collect({"us_news": source}, soft_wait=_MACRO_SOFT_WAIT, hard_wait=_MACRO_HARD_WAIT,
+                               force=force)["us_news"]
+    return {"news": item.value, "state": item.state, "as_of": item.as_of}
 
 
 # 표시 순서와 이름

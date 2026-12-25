@@ -68,10 +68,11 @@ def _library_holidays(year: int) -> dict[_dt.date, str]:
     except Exception:
         return {}
     try:
-        table = _hol.KR(years=[year], categories=("public", "bank"))
+        # language 를 지정하지 않으면 서버의 LANG(Vercel 은 en_US)에 따라 휴일 이름이 영어로 나온다.
+        table = _hol.KR(years=[year], categories=("public", "bank"), language="ko")
     except Exception:
         try:
-            table = _hol.KR(years=[year])
+            table = _hol.KR(years=[year], language="ko")
         except Exception:
             return {}
     return {d: str(name) for d, name in table.items()}
