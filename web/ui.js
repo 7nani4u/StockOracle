@@ -414,7 +414,7 @@
           const t = index - start;
           // 값 줄이 배열이므로 펼쳐 주는 append() 를 쓴다(DOM append 는 배열을 '[object …]' 로 적는다).
           const edgeLine = ([label, edge]) => h('span', {}, `${label} ${money(pathAt(model, edge, t), model.kr)}`);
-          append(tip, [h('b', {}, `${t}거래일 뒤${t === future ? '' : ' (보간)'}`),
+          append(tip, [h('b', {}, `${t}거래일 뒤`),
             [['90% 상단', model.p95], ['80% 상단', model.p90]].map(edgeLine),
             h('span', {}, `기준 ${money(model.now * Math.pow(model.center / model.now, t / future), model.kr)}`),
             [['80% 하단', model.p10], ['90% 하단', model.p05]].map(edgeLine)]);
@@ -448,7 +448,7 @@
   function fanStats(model) {
     const cell = (label, value, note) => h('div', {}, h('dt', {}, label), h('dd', {}, value), h('dd', {class: 'so-fan-note'}, note));
     return h('dl', {class: 'so-fan-stats'},
-      cell('기준 경로', money(model.center, model.kr), `현재 대비 ${move(model.center, model.now)}`),
+      cell('기준 경로', money(model.center, model.kr), model.center === model.now ? '현재가 그대로' : `현재 대비 ${move(model.center, model.now)}`),
       cell('80% 구간', priceRange(model.p10, model.p90, model.kr), `${move(model.p10, model.now)} ~ ${move(model.p90, model.now)}`),
       cell('90% 구간', priceRange(model.p05, model.p95, model.kr), `${move(model.p05, model.now)} ~ ${move(model.p95, model.now)}`),
       cell('목표일', model.f.target_date || `+${model.days}일`, `${model.days}거래일 뒤`));
@@ -575,7 +575,7 @@
 
     if (state.layout === 'terminal') {
       const stats = model.ok ? [['일 변동성 σ', signed(model.f.sigma_daily_pct).replace('+', '')], ['구간 변동성', signed(model.f.sigma_horizon_pct, 1).replace('+', '')],
-        ['기대 수익률', signed(model.f.expected_return_pct)], ['방향', model.f.direction || '—'], ['불확실성', model.f.uncertainty || '—']] : [];
+        ['방향', model.f.direction || '—'], ['불확실성', model.f.uncertainty || '—']] : [];
       if (confidence) stats.push(['신호 신뢰도', `${confidence.value.toFixed(0)}${confidence.low != null ? ` (${confidence.low.toFixed(0)}–${confidence.high.toFixed(0)})` : ''}`]);
       const risk = (d.trade_plan || {}).risk, event = d.event_risk;
       if (risk) stats.push(['가격 위험', risk.label]);

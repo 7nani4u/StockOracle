@@ -3,8 +3,8 @@
 외부 호출 없이 입력 배열만으로 계산해 단위 테스트가 가능하도록 분리했다.
 
 - 변동성 기반 예측 구간: 일간 로그수익률 표준편차(σ)와 ATR 대체 추정치를 결합하고,
-  보유 기간 H 거래일의 σ√H 로 가격 범위를 만든다. 시나리오 비중에서 나온 방향 우위는
-  최대 ±0.35σ√H 의 약한 기울기로만 반영해, 방향 라벨·기준가·범위가 서로 모순되지 않게 한다.
+  보유 기간 H 거래일의 σ√H 로 가격 범위를 만든다. 기준가는 현재가다. 시나리오 비중은 방향 라벨에만 쓰고
+  가격에는 더하지 않는다(91종목 2017~2026 재현에서 기울기를 넣어도 중심 오차가 줄지 않았다).
 - 도달 가능성: 무추세 브라운 운동의 최대값 분포 P(max ≥ a) = 2(1-Φ(a/σ√T)) 로
   "기간 내 한 번이라도 닿을 가능성"을 계산한다. 적중 확률 보장이 아니라 변동성 척도다.
 - 뉴스 정규화: 게시 시각을 UTC ISO 로 통일하고, 오래된 기사 제외·최신순 정렬·중복 제거·
@@ -213,16 +213,15 @@ def touch_time_window(price: float, level: float, sigma_daily: float, horizon_da
 
 
 def build_forecast_summary(*, last_price: float, sigma_daily: float | None, horizon_days: int,
-                           up_prob: float, down_prob: float, tilt: float = 0.35) -> dict | None:
-    """시나리오 비중과 변동성으로 기준가·P10~P90·P5~P95 범위를 만든다."""
+                           up_prob: float, down_prob: float) -> dict | None:
+    """변동성으로 P10~P90·P5~P95 범위를 만든다. 기준가는 현재가이고 시나리오 비중은 방향 라벨에만 쓴다."""
     if not sigma_daily or sigma_daily <= 0 or not last_price or last_price <= 0 or horizon_days <= 0:
         return None
     sigma_h = sigma_daily * math.sqrt(horizon_days)
     edge = max(-1.0, min(1.0, (float(up_prob) - float(down_prob)) / 100.0))
-    drift = edge * tilt * sigma_h
 
     def _price(z: float) -> float:
-        return last_price * math.exp(drift + z * sigma_h)
+        return last_price * math.exp(z * sigma_h)
 
     base = _price(0.0)
     if up_prob >= down_prob + 8:

@@ -605,16 +605,15 @@ def _load_forecast_helpers() -> Dict[str, Any]:
         except (TypeError, ValueError):
             return {"days": [1, h], "within_horizon": False, "probability": None, "basis": "변동성 미확보"}
 
-    def _f_summary(*, last_price, sigma_daily, horizon_days, up_prob, down_prob, tilt=0.35):
+    def _f_summary(*, last_price, sigma_daily, horizon_days, up_prob, down_prob):
         try:
             if not sigma_daily or sigma_daily <= 0 or not last_price or last_price <= 0 or horizon_days <= 0:
                 return None
             sh = sigma_daily * math.sqrt(horizon_days)
             edge = max(-1.0, min(1.0, (float(up_prob) - float(down_prob)) / 100.0))
-            drift = edge * tilt * sh
 
             def _px(z):
-                return last_price * math.exp(drift + z * sh)
+                return last_price * math.exp(z * sh)
 
             if up_prob >= down_prob + 8:
                 dk, dl = "up", "상승 우위"
@@ -17351,7 +17350,7 @@ def build_prediction_outlook(
         forecast.update({
             "status": "limited" if limited else "ok",
             "status_label": "예측 제한(데이터 부족·대체값 사용)" if limited else "정상",
-            "method": "변동성(σ√H) 분위 구간 + 시나리오 비중 기울기(최대 ±0.35σ√H)",
+            "method": "변동성(σ√H) 분위 구간 · 기준가는 현재가",
             "target_date": target_info.get("date"),
             "target_date_basis": target_info.get("basis"),
             "direction": summary["direction"], "direction_key": summary["direction_key"],
@@ -18466,6 +18465,22 @@ def _attach_trade_plan(response: Dict, daily: Dict, indicators: Dict, symbol: st
             decision.update(key="caution", label=verdict.get("label"), summary=verdict.get("text"), tone="negative")
     except Exception as exc:
         _log_route_issue(symbol, "trade_plan", exc)
+
+
+def _attach_pattern_filter(response: Dict, daily: Dict, symbol: str, market: str, in_progress: bool) -> None:
+    """🧩 패턴 예측 필터(market_briefing/pattern_filter.py) — 다음 1주 좌표 패턴 추정을 응답에 붙인다.
+
+    표시 전용이다. 매매 계획·종합 판단·예측 구간의 값은 바꾸지 않는다(검증에서 방향 예측력이 확인되지 않았다).
+    어떤 실패도 기존 분석 응답에 영향을 주지 않는다. 끄려면 STOCKORACLE_PATTERN_FILTER=0.
+    """
+    if os.environ.get("STOCKORACLE_PATTERN_FILTER", "1") == "0":
+        return
+    try:
+        from market_briefing.pattern_filter import build_pattern_filter
+
+        response["pattern_filter"] = build_pattern_filter(daily, market=market, in_progress=in_progress)
+    except Exception as exc:
+        _log_route_issue(symbol, "pattern_filter", exc)
 
 
 def _trade_signal_request(params: Dict) -> Dict:
@@ -19908,6 +19923,7 @@ def route(path: str, params: Dict) -> Dict:
         _attach_trade_signal(response, _box_source_dd, sym, company or sym, market, last,
                              _volume_in_progress, regime, earnings_days)
         _attach_trade_plan(response, _box_source_dd, dd, sym, market, last, _volume_in_progress, regime, earnings_days)
+        _attach_pattern_filter(response, _box_source_dd, sym, market, _volume_in_progress)
         # 🎯 단기 대체 진입 구간(미국): 1차 탐색 구간이 4거래일 안에 쓰기 어려울 때만 산출한다. 기존 값은 바꾸지 않고
         # 'short_entry' 블록만 덧붙인다. 끄려면 STOCKORACLE_SHORT_ENTRY=0.
         if market == "US":
@@ -21826,6 +21842,8 @@ input::placeholder{color:var(--fainter)}
 .tp-chip span{display:block;font-size:10.5px;color:var(--muted)}
 .tp-chip b{display:block;font-size:13px}
 .tp-chip small{display:block;font-size:10.5px;color:var(--muted);overflow-wrap:anywhere}
+.tp-record{margin-top:8px;padding:8px 10px;border-left:3px solid var(--amber);border-radius:6px;background:var(--bg);font-size:12px;line-height:1.6;color:var(--text-2);word-break:keep-all}
+.tp-candidates td,.tp-candidates th{padding-left:4px;padding-right:4px;white-space:nowrap}
 .tp-risks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
 .tp-risk{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
 .tp-risk-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
@@ -23352,6 +23370,10 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
         <div class="card">
           <div class="card-title" id="forecast-risk-title">🛡️ 리스크 관리와 목표 청산</div>
           <div id="risk-grid" class="tp"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">🧩 패턴 예측 필터 · 다음 1주</div>
+          <div id="prediction-pattern-section" class="tp"></div>
         </div>
         <details class="card tp-evidence">
           <summary class="card-title">📚 근거·보조 진단</summary>
@@ -26710,8 +26732,57 @@ function _tpEvidenceHtml(d, plan, t) {
     + (arty && arty.status ? `<div class="tp-muted">SMMA·프랙탈 조건(참고): ${E(arty.status)}${(arty.backtest_validation || {}).verdict_label ? ` · 검증 ${E(arty.backtest_validation.verdict_label)}` : ''} — 매매 가격에는 쓰지 않습니다.</div>` : '');
 }
 
+// 🧩 패턴 예측 필터 — 데이터: d.pattern_filter (market_briefing/pattern_filter.py). 표시 전용이며 검증 성적을 함께 적는다.
+function _tpPatternHtml(pf, t) {
+  const {E, num, price, range, pct} = t;
+  if (!pf || !pf.available) return `<div class="tp-muted">${E((pf && pf.reason) || '패턴 필터를 계산하지 못했습니다.')}</div>`;
+  const ok = pf.accepted === true, key = (pf.verdict || {}).key;
+  const tone = !ok ? 'wait' : {up: 'buy', down: 'sell'}[key] || 'wait';
+  const verdict = ok ? pf.verdict.label : {up: '상승 쪽 · 검증 미통과', down: '하락 쪽 · 검증 미통과'}[key] || '판단 보류';
+  const ev = pf.evaluation || {};
+  const period = (ev.test_period || []).map(x => String(x).slice(0, 7)).join('~');
+  const record = ev.rows == null ? '검증 기록이 없습니다.'
+    : `과거 검증(${period}, ${ev.tickers}종목 ${Number(ev.rows).toLocaleString('ko-KR')}회): 적중 ${ev.hit_pct}% — 항상 ‘상승’이라고 해도 ${ev.always_majority_hit_pct}%.`
+      + (ok ? '' : ' 방향을 맞히는 능력이 확인되지 않았으므로 매매 판단에 쓰지 마세요.');
+  const center = pf.center || {range: []};
+  const combo = (pf.combo || []).map(c => c.label).join(' + ');
+  const rows = (pf.candidates || []).map(c => `<tr><td>${price(c.price)}</td><td>${pct(c.move_pct)}</td>`
+    + `<td>${num(c.pattern_score) ?? '—'}</td><td>${num(c.coordinate_score) ?? '—'}</td><td>${num(c.model_score) ?? '—'}</td>`
+    + `<td><b>${num(c.final_score) ?? '—'}</b></td></tr>`).join('');
+  const f = pf.features || {}, m = pf.movement || {}, p = pf.pattern || {}, v = pf.vertical || {};
+  const levels = (pf.horizontal || []).map(l => `${l.role} ${price(l.price)} (${E(l.touches)}번)`);
+  const cycle = v.cycle_sessions == null ? '전환점이 모자라 주기를 계산하지 않았습니다.'
+    : `고점·저점 전환 간격 중앙값 ${v.cycle_sessions}거래일 · 마지막 ${v.last_turn} 뒤 ${v.since_turn_sessions}거래일`;
+  const next = p.next_move_pct || {};
+  const kv = [
+    ['중심좌표(5일 중 위치 0~4, 가격)', `${(f.centroid || {}).x} · ${price((f.centroid || {}).price)}`],
+    ['x / y 분산', `${(f.variance || {}).x} / ${(f.variance || {}).y}`],
+    ['점 사이 거리(평균·최대·최소)', `${(f.distance || {}).mean} · ${(f.distance || {}).max} · ${(f.distance || {}).min}`],
+    ['밀집도(중심 가격대 거래 비중) · 정렬', `${f.density_pct}% · ${E(f.alignment)}`],
+    ['이동 벡터(dx, dy)', `${m.dx} · ${m.dy}`],
+    ['크기 · 각도', `${m.magnitude} · ${m.angle}°`],
+    ['방향 · 퍼짐', `${E(m.direction)} · ${E(m.spread)}`],
+    ['방향 빈도(상승−하락)', `${p.frequency_net_pct}%`],
+    ['영역(사분면)', E(p.quadrant)],
+    ['최근 3주 반복 패턴', E((p.sequence || []).join(' → '))],
+    ['다음 주 중심 이동(이번 주 대비)', `상승 ${next['상승']}% · 보합 ${next['보합']}% · 하락 ${next['하락']}%`],
+  ];
+  return `<div class="tp-head"><span class="tp-verdict tp-${tone}">${E(verdict)}</span>`
+    + t.badge(`상승 확률 ${pf.p_up_pct}% · 평소 ${pf.base_up_pct}%`, 'plain') + `</div>`
+    + `<div class="tp-record">${E(record)}</div>`
+    + t.kv([['다음 주 예상 중심', price(center.price)], ['예상 80% 범위', range(center.range)]])
+    + `<div class="tp-muted">${E(ev.combos_tested || '')}개 조합 중 검증 성적이 가장 좋았던 조합: ${E(combo)}</div>`
+    + (rows ? `<div class="tp-sub">후보 가격 · ${E(pf.bar_date || '마지막')} 종가 ${price(pf.price)} 기준</div><table class="tp-table tp-candidates"><thead><tr><th>가격</th><th>종가 대비</th><th>패턴</th><th>좌표</th><th>모델</th><th>최종</th></tr></thead><tbody>${rows}</tbody></table>`
+      + `<div class="tp-muted">패턴 = 그 방향의 확률, 좌표 = 예상 중심과의 가까움, 모델 = 1주 안에 닿을 가능성, 최종 = 셋의 기하평균(100점). 수익 가능성이 아닙니다.</div>` : '')
+    + `<div class="tp-sub">가로 패턴 · 가격이 여러 번 멈춘 선</div>${levels.length ? t.list(levels) : '<div class="tp-muted">최근 구간에 두 번 이상 겹친 선이 없습니다.</div>'}`
+    + `<div class="tp-sub">세로 패턴 · 방향이 바뀌는 간격</div><div class="tp-muted">${E(cycle)}</div>`
+    + t.fold('좌표·이동 값 모두 보기', t.kv(kv) + '<div class="tp-muted">‘다음 주 중심 이동’은 이번 주 평균 가격과 비교한 값이라 이미 지나간 움직임이 섞여 있습니다. 지금 사는 가격과 비교한 확률은 위의 ‘상승 확률’입니다.</div>');
+}
+
 function renderForecast(d, isKrx) {
   renderPredictionSections(d, isKrx);
+  const patternEl = document.getElementById('prediction-pattern-section');
+  if (patternEl) patternEl.innerHTML = _tpPatternHtml(d.pattern_filter, _tpTools(isKrx));
   const ids = ['prediction-overview-section', 'prediction-scenarios-section', 'buy-price-section', 'risk-grid', 'prediction-levels-section'];
   const [summaryEl, scenarioEl, entryEl, exitEl, evidenceEl] = ids.map(id => document.getElementById(id));
   const plan = d.trade_plan;

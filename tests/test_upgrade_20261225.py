@@ -384,4 +384,5 @@ def test_chart_tooltip_does_not_print_element_names():
     js = (ROOT / "web" / "ui.js").read_text(encoding="utf-8")
     # DOM 의 append 는 배열을 '[object HTMLSpanElement]' 로 적는다. 값 줄(배열)은 펼쳐 주는 append() 로 붙인다.
     assert "append(tip, [h('b', {}" in js
+    assert "보간)" not in js                                             # 빼 달라고 한 표시
     assert not re.search(r"\btip\.append\([^;]*\.map\(", js)

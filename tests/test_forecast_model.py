@@ -38,11 +38,12 @@ def test_forecast_summary_is_ordered_positive_and_direction_consistent():
         lo90, hi90 = summary["range_p10_p90"]
         lo95, hi95 = summary["range_p05_p95"]
         assert 0 < lo95 < lo90 < summary["base_price"] < hi90 < hi95
-    assert up["direction_key"] == "up" and up["expected_return_pct"] > 0
-    assert down["direction_key"] == "down" and down["expected_return_pct"] < 0
-    assert flat["direction_key"] == "neutral"
-    # 방향 기울기는 최대 ±0.35σ√H 로 제한 — 기준가가 범위 중심에서 크게 벗어나지 않는다.
-    assert abs(math.log(up["base_price"] / 100.0)) <= 0.35 * 0.02 * math.sqrt(22) + 1e-9
+    assert [s["direction_key"] for s in (up, down, flat)] == ["up", "down", "neutral"]
+    # 시나리오 비중은 방향 라벨에만 쓴다 — 기준가는 현재가이고 범위도 비중에 따라 움직이지 않는다.
+    for summary in (up, down, flat):
+        assert summary["base_price"] == 100.0 and summary["expected_return_pct"] == 0.0
+        assert summary["range_p10_p90"] == flat["range_p10_p90"]
+        assert abs(math.log(summary["range_p10_p90"][1] / 100.0) + math.log(summary["range_p10_p90"][0] / 100.0)) < 1e-9
 
 
 def test_touch_probability_and_day_window_follow_distance():
@@ -123,9 +124,9 @@ def test_outlook_caps_unrealistic_upside_and_reports_consistent_forecast():
     assert upside["price_range"][1] <= forecast["range_p05_p95"][1] + 0.01
     assert forecast["upside_range_capped"] is True
     assert forecast["original_target_range"] == [371.17, 381.52]
-    # 방향 라벨·기준가·기대수익률 부호가 서로 일치
-    if forecast["direction_key"] == "up":
-        assert forecast["expected_return_pct"] > 0 and forecast["base_price"] > kwargs["last_price"]
+    # 기준가는 현재가다(시나리오 비중 기울기 없음). 방향 라벨은 가격에 더해지지 않는다.
+    assert forecast["base_price"] == kwargs["last_price"] and forecast["expected_return_pct"] == 0.0
+    assert forecast["method"] == "변동성(σ√H) 분위 구간 · 기준가는 현재가"
     assert forecast["target_date"] > "2026-09-11"
     assert max(upside["expected_days"]) <= 22
     assert result["decision"]["tp_confidence"] < 60   # +12% 목표를 22거래일 내 75% 로 표시하지 않는다
