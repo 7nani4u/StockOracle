@@ -378,9 +378,8 @@ html[data-layout="horizon"] .so-hero{display:grid;grid-template-columns:minmax(0
 html[data-layout="horizon"] .so-hero-side{min-width:0}
 html[data-layout="horizon"] .so-i-fan .so-panel-head h2{font-size:17px}
 html[data-layout="horizon"] .so-index-grid{grid-template-columns:1fr}
-/* 주간 예측이 맨 위에 있으므로, 불러오는 동안 다 그려진 높이를 비워 두어 아래가 밀리지 않게 한다. */
-html[data-layout="horizon"] #weekly-forecast:has(>#wf-loading:not([hidden])){min-height:328px}
-@media(min-width:1181px) and (max-width:1360px){html[data-layout="horizon"] #weekly-forecast:has(>#wf-loading:not([hidden])){min-height:394px}}
+/* 주간 예측을 불러오는 동안 카드 줄 높이를 비워 두어 아래 구간이 밀리지 않게 한다. */
+html[data-layout="horizon"] #weekly-forecast:has(>#wf-loading:not([hidden])){min-height:312px}
 @media(max-width:600px){html[data-layout="horizon"] #weekly-forecast:has(>#wf-loading:not([hidden])){min-height:368px}}
 /* 예측 핵심 수치 */
 .so-fan-stats{display:grid;grid-template-columns:repeat(4,minmax(0,auto));justify-content:space-between;gap:10px 18px;margin:0 0 12px;padding:0 0 12px;border-bottom:1px solid var(--line-soft);font-variant-numeric:tabular-nums}

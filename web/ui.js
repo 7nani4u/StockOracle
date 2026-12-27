@@ -791,9 +791,6 @@
     pickerMenu.querySelectorAll('[data-so-layout]').forEach(button =>
       button.setAttribute('aria-checked', String(button.getAttribute('data-so-layout') === layout)));
     nav.remove(); steps.remove(); statusLine.remove();
-    const core = document.getElementById('market-core');
-    const weekly = document.getElementById('weekly-forecast');
-    if (core && weekly) { if (layout === 'horizon') core.before(weekly); else core.after(weekly); }
     if (drawerMode()) {
       if (watch.node.parentNode !== dock) dock.append(watch.node, regime.node);
       if (!dock.isConnected) document.body.append(scrim, dock);
@@ -801,10 +798,9 @@
     } else {
       closeDrawer({restore: false});
       scrim.remove(); dock.remove(); handles.remove();
-      // 관심 종목은 맨 위, 시장 국면은 시장 현황 바로 뒤.
+      // 관심 종목은 맨 위, 시장 국면은 맨 아래. 현황 → 주간 예측 → 업종 → 뉴스 순서를 끊지 않는다.
       home.insertBefore(watch.node, home.firstChild);
-      if (core && core.parentNode === home) home.insertBefore(regime.node, core.nextSibling);
-      else home.append(regime.node);
+      home.append(regime.node);
     }
     if (layout === 'meridian') { main.insertBefore(nav, main.firstChild); markNav(); }
     if (layout === 'horizon' && sidebar) sidebar.insertBefore(steps, sidebar.children[1] || null);

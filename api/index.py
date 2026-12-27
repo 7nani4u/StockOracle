@@ -22368,7 +22368,8 @@ input::placeholder{color:var(--fainter)}
 .wf-day:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 .wf-day.wf-today{border-color:var(--blue);background:var(--tint-blue-6);box-shadow:0 0 0 1px color-mix(in srgb, var(--blue) 33%, transparent) inset}
 .wf-day.wf-selected{border-color:var(--link);background:var(--tint-blue-7)}
-.wf-day.wf-closed{background:var(--surface-deep)}
+.wf-day.wf-closed{background:var(--surface-deep);cursor:default}
+.wf-day.wf-closed:not(.wf-today):hover{border-color:var(--line)}
 .wf-day-head{display:flex;align-items:baseline;justify-content:space-between;gap:4px}
 .wf-day-dow{font-size:12px;font-weight:700;color:var(--text);white-space:nowrap}
 .wf-day-dow small{font-size:11px;font-weight:600;color:var(--muted);margin-left:3px}
@@ -22396,6 +22397,9 @@ input::placeholder{color:var(--fainter)}
 .wf-sat-line b{color:var(--text-2)}
 .wf-detail{margin-top:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .wf-detail:empty{display:none}
+.wf-detail{scroll-margin:72px 0 12px}
+.wf-detail-close{border:1px solid var(--line);border-radius:6px;background:var(--surface-3);color:var(--muted);font:inherit;font-weight:400;font-size:11px;padding:2px 9px;cursor:pointer}
+.wf-detail-close:hover{color:var(--text)}
 .wf-detail-title{font-size:12px;font-weight:700;color:var(--text);margin-bottom:8px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .wf-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .wf-detail-col{min-width:0;font-size:11px;color:var(--muted);line-height:1.65}
@@ -28621,16 +28625,13 @@ function _wfRender(d, notice) {
   }
 
   const days = d.days || [];
-  if (!_wfSelected || !days.some(x => x.date === _wfSelected)) {
-    const today = days.find(x => x.is_today);
-    const next = days.find(x => x.trading && Object.values(x.per_index || {}).some(e => e && e.status === 'forecast'));
-    _wfSelected = (today || next || days[0] || {}).date || null;
-  }
+  // 상세는 사용자가 카드를 눌렀을 때만 연다. 갱신 뒤에도 그 날짜가 있으면 열어 둔다.
+  if (_wfSelected && !days.some(x => x.date === _wfSelected)) _wfSelected = null;
   const daysEl = _wfEl('wf-days');
   if (daysEl) {
     daysEl.innerHTML = days.map(_wfDayHtml).join('');
     if (!_wfScrolledOnce && daysEl.scrollWidth > daysEl.clientWidth + 4) {
-      const cur = daysEl.querySelector('.wf-today') || daysEl.querySelector('.wf-selected');
+      const cur = daysEl.querySelector('.wf-today');
       if (cur) daysEl.scrollLeft = Math.max(0, cur.offsetLeft - daysEl.offsetLeft - 8);
       _wfScrolledOnce = true;
     }
@@ -28666,9 +28667,11 @@ function _wfDayHtml(day) {
   if (day.scope === 'saturday') body = _wfSaturdayCard(day);
   else if (!day.trading) body = `<div class="wf-closed-body">⛔ 휴장<br><span class="wf-muted">${_wfEsc(day.closure_reason || '')}</span></div>`;
   else body = _WF_CODES.map(c => _wfRowHtml(c, (day.per_index || {})[c])).join('');
+  // 휴장일은 열 상세가 없으므로 누를 수 있는 카드로 만들지 않는다.
+  if (!day.trading && day.scope !== 'saturday') return `<div class="${cls}">${head}${body}</div>`;
   const label = `${_wfMD(day.date)} ${day.weekday || ''} 상세 보기`;
-  return `<div class="${cls}" role="button" tabindex="0" data-wf-date="${_wfEsc(day.date)}"
-    aria-pressed="${day.date === _wfSelected}" aria-label="${_wfEsc(label)}">${head}${body}</div>`;
+  return `<div class="${cls}" role="button" tabindex="0" data-wf-date="${_wfEsc(day.date)}" aria-controls="wf-detail"
+    aria-expanded="${day.date === _wfSelected}" aria-label="${_wfEsc(label)}">${head}${body}</div>`;
 }
 
 function _wfForecastLine(f) {
@@ -28844,18 +28847,20 @@ function _wfRenderDetail() {
   let body;
   if (day.scope === 'saturday') body = _wfSaturdayDetail(day);
   else body = `<div class="wf-detail-grid">${_WF_CODES.map(c => `<div class="wf-detail-col">${_wfIndexDetail(c, (day.per_index || {})[c])}</div>`).join('')}</div>`;
-  el.innerHTML = `<div class="wf-detail-title"><span>📋 ${title}</span><span class="wf-muted" style="font-weight:400;font-size:11px">카드를 눌러 다른 날 보기</span></div>${body}`;
+  el.innerHTML = `<div class="wf-detail-title"><span>📋 ${title}</span><button type="button" class="wf-detail-close" data-wf-close>닫기 ✕</button></div>${body}`;
 }
 
 function _wfSelect(dateIso) {
   if (!dateIso) return;
-  _wfSelected = dateIso;
-  document.querySelectorAll('#wf-days .wf-day').forEach(el => {
-    const on = el.dataset.wfDate === dateIso;
+  _wfSelected = _wfSelected === dateIso ? null : dateIso;   // 같은 카드를 다시 누르면 닫는다
+  document.querySelectorAll('#wf-days [data-wf-date]').forEach(el => {
+    const on = el.dataset.wfDate === _wfSelected;
     el.classList.toggle('wf-selected', on);
-    el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    el.setAttribute('aria-expanded', on ? 'true' : 'false');
   });
   _wfRenderDetail();
+  const detail = _wfEl('wf-detail');
+  if (_wfSelected && detail && detail.scrollIntoView) detail.scrollIntoView({block: 'nearest'});
 }
 
 (function _wfBindDayEvents() {
@@ -28871,6 +28876,13 @@ function _wfSelect(dateIso) {
     if (!card) return;
     ev.preventDefault();
     _wfSelect(card.dataset.wfDate);
+  });
+  const detail = _wfEl('wf-detail');
+  if (detail) detail.addEventListener('click', ev => {
+    if (!ev.target.closest('[data-wf-close]')) return;
+    const card = host.querySelector('[data-wf-date="' + _wfSelected + '"]');
+    _wfSelect(_wfSelected);
+    if (card) card.focus();
   });
 })();
 

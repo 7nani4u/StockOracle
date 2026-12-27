@@ -592,9 +592,15 @@ vm.runInContext(SOURCE + '\n;globalThis.__wf = {render: _wfRender, select: _wfSe
 const data = DATA;
 sandbox.__wf.render(data, '');
 const days = elements['wf-days'].innerHTML;
+const initial = elements['wf-detail'].innerHTML;
+sandbox.__wf.select('2026-11-04');
 const detail = elements['wf-detail'].innerHTML;
+sandbox.__wf.render(data, '');                        // 자동 갱신 뒤에도 연 날짜는 유지
+const refreshed = elements['wf-detail'].innerHTML;
+sandbox.__wf.select('2026-11-04');                    // 같은 카드를 다시 누르면 닫힘
+const closed = elements['wf-detail'].innerHTML;
 sandbox.__wf.select('2026-11-07');
-console.log(JSON.stringify({days, detail, sat: elements['wf-detail'].innerHTML,
+console.log(JSON.stringify({days, initial, detail, refreshed, closed, sat: elements['wf-detail'].innerHTML,
   meta: elements['wf-head-meta'].textContent}));
 """.replace("SOURCE", json.dumps(_weekly_js(), ensure_ascii=False)).replace("DATA", json.dumps(payload, ensure_ascii=False))
     done = subprocess.run(["node", "-"], input=harness, text=True, encoding="utf-8", capture_output=True, timeout=60)
@@ -609,6 +615,9 @@ console.log(JSON.stringify({days, detail, sat: elements['wf-detail'].innerHTML,
         assert f"{sign}{f['expected_pct']:.2f}%" in out["detail"]
         assert f"{sign}{f['low_pct']:.2f}%".replace("+-", "-") in out["detail"] or f"{f['low_pct']:.2f}%" in out["detail"]
     assert out["days"].count('data-wf-date="') == 6
+    assert out["initial"] == "" and out["closed"] == ""   # 누르기 전·다시 누른 뒤에는 상세가 없다
+    assert out["refreshed"] == out["detail"] and "data-wf-close" in out["detail"]
+    assert 'aria-expanded="true"' not in out["days"]
     assert "토 아침" in out["days"] and "다음 거래주 전망" in out["days"]
     assert "🔵 실제" in out["days"]                       # 월·화 실제 결과
     assert "장 시작 전 예측" in out["days"]
