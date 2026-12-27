@@ -18478,6 +18478,10 @@ def _attach_pattern_filter(response: Dict, daily: Dict, symbol: str, market: str
     try:
         from market_briefing.pattern_filter import build_pattern_filter
 
+        closes = aligned_index_closes(daily.get("Date"), _INDEX_CLOSES.get(market_index_ticker(market, symbol)))
+        if closes:                          # 지수와 함께 움직이는 정도를 보는 기법이 쓴다(없으면 0 으로 계산)
+            days = len(daily.get("Date") or [])
+            daily = {**daily, "IndexClose": [None] * (days - len(closes)) + closes}
         response["pattern_filter"] = build_pattern_filter(daily, market=market, in_progress=in_progress)
     except Exception as exc:
         _log_route_issue(symbol, "pattern_filter", exc)
@@ -26741,11 +26745,20 @@ function _tpPatternHtml(pf, t) {
   const verdict = ok ? pf.verdict.label : {up: '상승 쪽 · 검증 미통과', down: '하락 쪽 · 검증 미통과'}[key] || '판단 보류';
   const ev = pf.evaluation || {};
   const period = (ev.test_period || []).map(x => String(x).slice(0, 7)).join('~');
+  const size = pf.size || null, sev = (size && size.evaluation) || {};
+  const sizeCombo = size ? (size.combo || []).map(c => c.label).join(' + ') : '';
+  const sizeNote = !size ? '' : size.applied
+    ? `다음 주 변동 크기는 평소(최근 60일)의 ${size.scale}배로 봅니다. 과거 검증에서 80% 범위 안에 ${sev.cover80_pct}%가 들어왔고, 평소 크기만 쓸 때보다 범위 점수가 ${sev.gain_vs_sigma60_pct}% 좋았습니다(차이는 작습니다).`
+    : '변동 크기 조합은 검증을 통과하지 못해 범위에 쓰지 않았습니다.';
   const record = ev.rows == null ? '검증 기록이 없습니다.'
     : `과거 검증(${period}, ${ev.tickers}종목 ${Number(ev.rows).toLocaleString('ko-KR')}회): 적중 ${ev.hit_pct}% — 항상 ‘상승’이라고 해도 ${ev.always_majority_hit_pct}%.`
       + (ok ? '' : ' 방향을 맞히는 능력이 확인되지 않았으므로 매매 판단에 쓰지 마세요.');
   const center = pf.center || {range: []};
   const combo = (pf.combo || []).map(c => c.label).join(' + ');
+  const tried = Number(ev.combos_tested || 0).toLocaleString('ko-KR');
+  const comboNote = ev.chance_p >= 0.05 ? `방향은 ${tried}개 조합 중 가장 나은 것도 우연과 구별되지 않았습니다.`
+    : `${tried}개 조합 중 검증 성적이 가장 좋았던 조합을 씁니다.`;
+  const mixed = [`방향: ${combo}`].concat(size && size.applied ? [`변동 크기: ${sizeCombo}`] : []);
   const rows = (pf.candidates || []).map(c => `<tr><td>${price(c.price)}</td><td>${pct(c.move_pct)}</td>`
     + `<td>${num(c.pattern_score) ?? '—'}</td><td>${num(c.coordinate_score) ?? '—'}</td><td>${num(c.model_score) ?? '—'}</td>`
     + `<td><b>${num(c.final_score) ?? '—'}</b></td></tr>`).join('');
@@ -26770,8 +26783,11 @@ function _tpPatternHtml(pf, t) {
   return `<div class="tp-head"><span class="tp-verdict tp-${tone}">${E(verdict)}</span>`
     + t.badge(`상승 확률 ${pf.p_up_pct}% · 평소 ${pf.base_up_pct}%`, 'plain') + `</div>`
     + `<div class="tp-record">${E(record)}</div>`
-    + t.kv([['다음 주 예상 중심', price(center.price)], ['예상 80% 범위', range(center.range)]])
-    + `<div class="tp-muted">${E(ev.combos_tested || '')}개 조합 중 검증 성적이 가장 좋았던 조합: ${E(combo)}</div>`
+    + t.kv(size && size.applied
+      ? [['5거래일 뒤 종가(가운데 값)', price(center.price)], ['5거래일 뒤 종가 80% 범위', range(center.range)]]
+      : [['다음 주 예상 중심', price(center.price)], ['예상 80% 범위', range(center.range)]])
+    + (sizeNote ? `<div class="tp-muted tp-size">${E(sizeNote)}</div>` : '')
+    + `<div class="tp-muted">${E(comboNote)}</div>` + t.fold('섞은 분석 기법 보기', t.list(mixed))
     + (rows ? `<div class="tp-sub">후보 가격 · ${E(pf.bar_date || '마지막')} 종가 ${price(pf.price)} 기준</div><table class="tp-table tp-candidates"><thead><tr><th>가격</th><th>종가 대비</th><th>패턴</th><th>좌표</th><th>모델</th><th>최종</th></tr></thead><tbody>${rows}</tbody></table>`
       + `<div class="tp-muted">패턴 = 그 방향의 확률, 좌표 = 예상 중심과의 가까움, 모델 = 1주 안에 닿을 가능성, 최종 = 셋의 기하평균(100점). 수익 가능성이 아닙니다.</div>` : '')
     + `<div class="tp-sub">가로 패턴 · 가격이 여러 번 멈춘 선</div>${levels.length ? t.list(levels) : '<div class="tp-muted">최근 구간에 두 번 이상 겹친 선이 없습니다.</div>'}`

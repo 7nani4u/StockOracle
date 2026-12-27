@@ -11,6 +11,9 @@
 어느 기법 조합을 쓸지와 창 길이 등은 ``scripts/fit_pattern_filter.py`` 가 베이지안 최적화로 고르고
 ``models/pattern_filter.json`` 에 검증 성적과 함께 저장한다. 이 모듈은 그 파일을 읽어 계산만 한다.
 
+``models/technique_mix.json`` 이 있으면 상승 확률과 다음 5거래일 종가 범위는 ``technique_library`` 의
+기법 조합이 낸다(``scripts/fit_technique_mix.py`` 가 선택·검증). 위 격자는 그 파일이 없을 때 쓴다.
+
 인과성: 시점 t 의 모든 값은 t 까지의 봉만 읽는다(전환점은 오른쪽 봉이 다 생긴 것만 쓴다).
 채점 기준: 다음 주 중심 ÷ **현재가**. 이번 주 중심과 비교하면 이미 아는 사실(현재가가 중심 위/아래)만으로
 적중률이 높게 나와 매매에 쓸 수 없다.
@@ -77,13 +80,19 @@ def as_arrays(dd: Mapping[str, Sequence]) -> dict[str, np.ndarray] | None:
     try:
         cols = [np.array([np.nan if v is None else float(v) for v in dd[k]], float)
                 for k in ("High", "Low", "Close", "Volume")]
+        opens = np.array([np.nan if v is None else float(v) for v in (dd.get("Open") or dd["Close"])], float)
     except (KeyError, TypeError, ValueError):
         return None
-    n = min(len(c) for c in cols)
+    n = min(len(c) for c in [*cols, opens])
     high, low, close, volume = (c[-n:] for c in cols)
+    opens = opens[-n:]
     ok = np.isfinite(high) & np.isfinite(low) & np.isfinite(close) & (low > 0) & (close > 0)
-    return {"high": high[ok], "low": low[ok], "close": close[ok],
-            "volume": np.nan_to_num(volume[ok], nan=0.0).clip(min=0.0)}
+    out = {"open": np.where(np.isfinite(opens) & (opens > 0), opens, close)[ok], "high": high[ok], "low": low[ok],
+           "close": close[ok], "volume": np.nan_to_num(volume[ok], nan=0.0).clip(min=0.0)}
+    index = dd.get("IndexClose")          # 대표지수 종가(있을 때만). 봉과 같은 자리, 모르는 날은 None
+    if index is not None and len(index) >= n:
+        out["index"] = np.array([np.nan if v is None else float(v) for v in index], float)[-n:][ok]
+    return out
 
 
 class Series:
@@ -378,8 +387,13 @@ def _angle(dx: float, dy: float) -> float:
     return math.degrees(math.atan2(dy, WEEK + dx))
 
 
-def build_pattern_filter(dd: Mapping, *, market: str, in_progress: bool = False, model: Mapping | None = None) -> dict:
-    """예측 탭에 보낼 결과. 진행 중인 마지막 봉은 빼고 완료 봉만 읽는다(가격 비교 기준 = 마지막 확정 종가)."""
+def build_pattern_filter(dd: Mapping, *, market: str, in_progress: bool = False, model: Mapping | None = None,
+                         mix: Mapping | None = None) -> dict:
+    """예측 탭에 보낼 결과. 진행 중인 마지막 봉은 빼고 완료 봉만 읽는다(가격 비교 기준 = 마지막 확정 종가).
+
+    분석 기법 조합(models/technique_mix.json)이 있으면 상승 확률은 그 조합이 내고, 폭 조합이 검증을 통과했으면
+    다음 주 범위도 그 조합의 변동 크기 배수로 정한다. ``mix={}`` 이면 좌표 패턴 격자만 쓴다.
+    """
     model = model or load_model()
     if not model:
         return {"available": False, "reason": "패턴 필터 모델 파일이 없습니다."}
@@ -398,22 +412,43 @@ def build_pattern_filter(dd: Mapping, *, market: str, in_progress: bool = False,
     sigma, p_up, q = f["sigma"], result["p_up"], result["quantiles"]
     rounded = lambda v: float(round_tick(v, market))
     margin, base = float(model["margin"]), float(model["base_up"])
+    combo, accepted = model["combo"], bool(model.get("accepted"))
+    labels, evaluation, size = TECHNIQUE_LABEL, model.get("evaluation") or {}, None
+    from . import technique_library as tl           # 순환 참조를 피하려고 여기서 읽는다
+    mix = tl.load_mix() if mix is None else mix
+    mixed = tl.predict_mix(bars, mix) if mix else None
+    if mixed:
+        up, width = mix["direction"], mix["width"]
+        labels = {key: technique.label for key, technique in tl.BY_KEY.items()}
+        p_up, base, margin = mixed["p_up"], float(up["base"]), float(up["margin"])
+        combo, accepted = up["keys"], bool(up["accepted"])
+        summary = up.get("summary") or {}
+        evaluation = {"test_period": summary.get("test_period"), "tickers": summary.get("tickers"),
+                      "rows": summary.get("test_rows"), "hit_pct": summary.get("test_hit_pct"),
+                      "always_majority_hit_pct": summary.get("test_always_up_pct"),
+                      "combos_tested": summary.get("tried"), "chance_p": summary.get("chance_p")}
+        applied = bool(width["accepted"])
+        size = {"scale": round(mixed["scale"], 2), "applied": applied,
+                "combo": [{"key": k, "label": labels[k]} for k in width["keys"]], "evaluation": width.get("summary") or {}}
+        if applied:                                  # 범위는 ‘5거래일 뒤 종가’ 기준, σ60 × 배수 단위의 분위로 다시 잡는다
+            sigma *= mixed["scale"]
+            q = [float(width["quantiles"][key]) * math.sqrt(WEEK) for key in ("0.1", "0.5", "0.9")]
     side = "up" if p_up - base >= margin else "down" if base - p_up >= margin else None
     dx, dy = f["dx"], f["dy"]
     levels = [{"price": rounded(lv["price"]), "touches": lv["touches"],
                "role": "지지" if lv["price"] <= close else "저항"} for lv in f["levels"]]
     near = sorted(levels, key=lambda lv: abs(lv["price"] - close))[:4]
     quad_names = ("중심 아래 · 거래 한산", "중심 아래 · 거래 활발", "중심 위 · 거래 한산", "중심 위 · 거래 활발")
-    evaluation = model.get("evaluation") or {}
     return {
         "available": True, "version": VERSION, "horizon_sessions": WEEK,
-        "price": close, "bar_date": _bar_date(dd, in_progress), "accepted": bool(model.get("accepted")),
+        "price": close, "bar_date": _bar_date(dd, in_progress), "accepted": accepted,
+        "source": "technique_mix" if mixed else "pattern_grid", "size": size,
         "verdict": {"key": side or "hold",
                     "label": {"up": "상승 신호", "down": "하락 신호", None: "판단 보류"}[side]},
         "p_up_pct": round(p_up * 100, 1), "base_up_pct": round(base * 100, 1), "margin_pct": round(margin * 100, 1),
         "center": {"price": rounded(close * math.exp(sigma * q[1])),
                    "range": [rounded(close * math.exp(sigma * q[0])), rounded(close * math.exp(sigma * q[2]))]},
-        "combo": [{"key": k, "label": TECHNIQUE_LABEL[k]} for k in model["combo"]],
+        "combo": [{"key": k, "label": labels[k]} for k in combo],
         "cells": result["cells"],
         "features": {
             "centroid": {"x": round(f["cx"], 2), "price": rounded(math.exp(f["cy"]))},
