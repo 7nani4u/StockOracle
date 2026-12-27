@@ -24,6 +24,7 @@ import json
 import math
 import os
 from dataclasses import asdict, dataclass
+from datetime import date
 from functools import lru_cache
 from typing import Any, Mapping, Sequence
 
@@ -89,6 +90,12 @@ def as_arrays(dd: Mapping[str, Sequence]) -> dict[str, np.ndarray] | None:
     ok = np.isfinite(high) & np.isfinite(low) & np.isfinite(close) & (low > 0) & (close > 0)
     out = {"open": np.where(np.isfinite(opens) & (opens > 0), opens, close)[ok], "high": high[ok], "low": low[ok],
            "close": close[ok], "volume": np.nan_to_num(volume[ok], nan=0.0).clip(min=0.0)}
+    dates = dd.get("Date")                # 날짜(있을 때만): date.toordinal()
+    if dates is not None and len(dates) >= n:
+        try:
+            out["day"] = np.array([date.fromisoformat(str(d)[:10].replace(".", "-")).toordinal() for d in dates[-n:]])[ok]
+        except ValueError:
+            pass
     index = dd.get("IndexClose")          # 대표지수 종가(있을 때만). 봉과 같은 자리, 모르는 날은 None
     if index is not None and len(index) >= n:
         out["index"] = np.array([np.nan if v is None else float(v) for v in index], float)[-n:][ok]

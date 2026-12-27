@@ -18467,6 +18467,15 @@ def _attach_trade_plan(response: Dict, daily: Dict, indicators: Dict, symbol: st
         _log_route_issue(symbol, "trade_plan", exc)
 
 
+def _with_index_close(daily: Dict, symbol: str, market: str) -> Dict:
+    """지수와 함께 움직이는 정도를 보는 기법이 쓰는 대표지수 종가를 더한 일봉. 없으면 그대로(해당 값은 0)."""
+    closes = aligned_index_closes(daily.get("Date"), _INDEX_CLOSES.get(market_index_ticker(market, symbol)))
+    if not closes:
+        return daily
+    days = len(daily.get("Date") or [])
+    return {**daily, "IndexClose": [None] * (days - len(closes)) + closes}
+
+
 def _attach_pattern_filter(response: Dict, daily: Dict, symbol: str, market: str, in_progress: bool) -> None:
     """🧩 패턴 예측 필터(market_briefing/pattern_filter.py) — 다음 1주 좌표 패턴 추정을 응답에 붙인다.
 
@@ -18478,13 +18487,27 @@ def _attach_pattern_filter(response: Dict, daily: Dict, symbol: str, market: str
     try:
         from market_briefing.pattern_filter import build_pattern_filter
 
-        closes = aligned_index_closes(daily.get("Date"), _INDEX_CLOSES.get(market_index_ticker(market, symbol)))
-        if closes:                          # 지수와 함께 움직이는 정도를 보는 기법이 쓴다(없으면 0 으로 계산)
-            days = len(daily.get("Date") or [])
-            daily = {**daily, "IndexClose": [None] * (days - len(closes)) + closes}
-        response["pattern_filter"] = build_pattern_filter(daily, market=market, in_progress=in_progress)
+        response["pattern_filter"] = build_pattern_filter(_with_index_close(daily, symbol, market), market=market,
+                                                          in_progress=in_progress)
     except Exception as exc:
         _log_route_issue(symbol, "pattern_filter", exc)
+
+
+def _attach_price_forecast(response: Dict, daily: Dict, symbol: str, market: str, in_progress: bool) -> None:
+    """🎯 매수·매도 예측 가격(market_briefing/price_forecast.py)과 갠 참고 정보를 응답에 붙인다.
+
+    표시 전용이다. 매매 계획·종합 판단·예측 구간의 값은 바꾸지 않는다(이 가격으로 사고파는 것이 그냥 보유보다
+    낫다고 확인되지 않았다). 어떤 실패도 기존 분석 응답에 영향을 주지 않는다. 끄려면 STOCKORACLE_PRICE_FORECAST=0.
+    """
+    if os.environ.get("STOCKORACLE_PRICE_FORECAST", "1") == "0":
+        return
+    try:
+        from market_briefing.price_forecast import build_price_forecast
+
+        response["price_forecast"] = build_price_forecast(_with_index_close(daily, symbol, market), market=market,
+                                                          in_progress=in_progress)
+    except Exception as exc:
+        _log_route_issue(symbol, "price_forecast", exc)
 
 
 def _trade_signal_request(params: Dict) -> Dict:
@@ -19928,6 +19951,7 @@ def route(path: str, params: Dict) -> Dict:
                              _volume_in_progress, regime, earnings_days)
         _attach_trade_plan(response, _box_source_dd, dd, sym, market, last, _volume_in_progress, regime, earnings_days)
         _attach_pattern_filter(response, _box_source_dd, sym, market, _volume_in_progress)
+        _attach_price_forecast(response, _box_source_dd, sym, market, _volume_in_progress)
         # 🎯 단기 대체 진입 구간(미국): 1차 탐색 구간이 4거래일 안에 쓰기 어려울 때만 산출한다. 기존 값은 바꾸지 않고
         # 'short_entry' 블록만 덧붙인다. 끄려면 STOCKORACLE_SHORT_ENTRY=0.
         if market == "US":
@@ -21897,6 +21921,12 @@ input::placeholder{color:var(--fainter)}
 .tp-calc-inputs label{display:grid;gap:3px;font-size:11px;color:var(--muted)}
 .tp-calc-inputs input{background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px 10px;font-size:14px;width:180px;max-width:100%}
 .tp-calc output{display:block;font-size:12.5px;color:var(--text-2);line-height:1.6}
+.tp-forecast-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-top:10px}
+.tp-forecast{border:1px solid var(--line);border-radius:10px;padding:6px 10px 8px;background:var(--bg);min-width:0}
+.tp-forecast .tp-sub{margin-top:4px}
+.tp-forecast .tp-table{margin-top:2px}
+.tp-forecast td b{display:block;font-size:13px;white-space:nowrap}
+.tp-gann-svg{display:block;width:100%;max-width:420px;height:auto;margin:8px auto 0}
 .tp-evidence>summary{cursor:pointer;margin:0}
 .tp-evidence[open]>summary{margin-bottom:12px}
 @media(max-width:900px){.tp-scen-grid,.tp-entries{grid-template-columns:minmax(0,1fr)}}
@@ -23358,10 +23388,14 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 
       <!-- 예측 탭 -->
       <div id="tab-forecast" style="display:none">
-        <!-- 화면 순서: ① 핵심 판단 → ② 시나리오·무효화 → ③ 1차·2차 진입 → ④ 손절·목표 → ⑤ 근거(접힘) -->
+        <!-- 화면 순서: ① 핵심 판단 → ② 매수·매도 예측 가격 → ③ 시나리오·무효화 → ④ 1차·2차 진입 → ⑤ 손절·목표 → ⑥ 근거(접힘) -->
         <div class="card">
           <div class="card-title">🔮 핵심 판단</div>
           <div id="prediction-overview-section" class="tp"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">🎯 매수·매도 예측 가격</div>
+          <div id="prediction-price-section" class="tp"></div>
         </div>
         <div class="card forecast-scenario-group">
           <div class="card-title">🧭 조건부 시나리오와 무효화 조건</div>
@@ -26795,8 +26829,119 @@ function _tpPatternHtml(pf, t) {
     + t.fold('좌표·이동 값 모두 보기', t.kv(kv) + '<div class="tp-muted">‘다음 주 중심 이동’은 이번 주 평균 가격과 비교한 값이라 이미 지나간 움직임이 섞여 있습니다. 지금 사는 가격과 비교한 확률은 위의 ‘상승 확률’입니다.</div>');
 }
 
+// 갠 9의 정사각형에서 지금 가격 둘레의 고리만 그린다. 0° 는 위, 시계 방향.
+function _tpGannSvg(g, t) {
+  const {E, price} = t;
+  const pts = (g.points || []).filter(p => _isFiniteNumber(p.x) && _isFiniteNumber(p.y));
+  const rings = (g.rings || []).map(Number).filter(k => k > 0);
+  if (!pts.length || !rings.length) return '';
+  const K = Math.max(...rings), W = K * 1.3, font = W * 0.06, thin = (W * 0.004).toFixed(3);
+  const n = v => Number(v).toFixed(2);
+  const squares = rings.map(k => `<rect x="${-k}" y="${-k}" width="${2 * k}" height="${2 * k}" fill="none" style="stroke:var(--line)" stroke-width="${thin}"/>`).join('');
+  const spokes = [0, 45, 90, 135, 180, 225, 270, 315].map(a => {
+    const rad = a * Math.PI / 180, x = Math.sin(rad), y = -Math.cos(rad), r = K / Math.max(Math.abs(x), Math.abs(y));
+    const label = a % 90 === 0 ? `<text x="${n(x * K * 1.15)}" y="${n(y * K * 1.15)}" font-size="${n(font * 0.85)}" text-anchor="middle" dominant-baseline="middle" style="fill:var(--muted)">${a}°</text>` : '';
+    return `<line x1="0" y1="0" x2="${n(x * r)}" y2="${n(y * r)}" style="stroke:var(--line)" stroke-width="${thin}" stroke-dasharray="${n(W * 0.02)}"/>${label}`;
+  }).join('');
+  const style = {now: ['var(--text)', 1.5], pivot: ['var(--amber)', 1.25], level: ['var(--link)', 0.9]};
+  const order = {now: 0, pivot: 1, level: 2};
+  const dots = [...pts].sort((a, b) => order[a.kind] - order[b.kind]).map(p => {
+    const [color, size] = style[p.kind] || style.level;
+    return {kind: p.kind, value: p.price, color, x: Number(p.x), y: -Number(p.y), r: W * 0.018 * size};
+  });
+  // 글자는 비어 있는 안쪽에 놓고, 점이나 먼저 놓은 글자와 겹치면 위아래로 비킨다.
+  const taken = dots.map(d => [d.x - d.r, d.x + d.r, d.y - d.r, d.y + d.r]);
+  const labels = dots.map(d => {
+    const {x, y, r} = d;
+    const text = (d.kind === 'now' ? '지금 ' : d.kind === 'pivot' ? '전환점 ' : '') + price(d.value);
+    const wide = [...text].reduce((sum, c) => sum + (c > '~' ? 0.95 : 0.6), 0) * font;
+    const side = Math.abs(x) >= Math.abs(y);
+    const anchor = side ? (x < 0 ? 'start' : 'end') : x < -0.5 * K ? 'start' : x > 0.5 * K ? 'end' : 'middle';
+    const tx = side ? x + (x < 0 ? 1.4 : -1.4) * r : x;
+    const base = side ? y + 0.35 * font : y < 0 ? y + r + font : y - r - 0.35 * font;
+    const left = anchor === 'start' ? tx : anchor === 'end' ? tx - wide : tx - wide / 2;
+    const box = v => [left, left + wide, v - 0.85 * font, v + 0.25 * font];
+    const free = v => taken.every(([l, rt, top, low]) => left >= rt || left + wide <= l || box(v)[2] >= low || box(v)[3] <= top);
+    const ty = [0, 1, -1, 2, -2, 3, -3].map(step => base + step * 1.15 * font).find(free) ?? base;
+    taken.push(box(ty));
+    return `<text x="${n(tx)}" y="${n(ty)}" font-size="${n(font)}" font-weight="${d.kind === 'now' ? 700 : 500}" text-anchor="${anchor}" style="fill:${d.color};stroke:var(--surface);stroke-width:${n(W * 0.014)};paint-order:stroke">${E(text)}</text>`;
+  }).join('');
+  const marks = dots.map(d => d.kind === 'pivot'
+    ? `<rect x="${n(d.x - d.r)}" y="${n(d.y - d.r)}" width="${n(2 * d.r)}" height="${n(2 * d.r)}" style="fill:${d.color}"/>`
+    : `<circle cx="${d.x}" cy="${d.y}" r="${n(d.r)}" style="fill:${d.color}"/>`).join('') + labels;
+  return `<svg class="tp-gann-svg" viewBox="${n(-W)} ${n(-W)} ${n(2 * W)} ${n(2 * W)}" role="img" aria-label="갠 9의 정사각형에서 본 지금 가격과 45도 선">${squares}${spokes}${marks}</svg>`;
+}
+
+function _tpGannHtml(g, t, horizons) {
+  const {E, num, price, pct} = t;
+  if (!g) return '';
+  const rec = g.record || {}, lv = (rec.levels || {})['45°'] || null, turns = (rec.time || {})['가격 각도 = 날짜 각도'] || null;
+  const verdict = !lv ? '갠 선의 검증 기록이 없습니다.'
+    : rec.accepted ? `과거 검증에서 갠 선에 닿은 뒤 반대로 움직인 비율(${lv.real_pct}%)이 같은 간격의 무작위 선(${lv.fake_pct}%)보다 높았습니다.`
+      : `과거 검증: 가격이 갠 45° 선에 닿은 뒤 반대로 움직인 비율 ${lv.real_pct}% — 간격만 같은 무작위 선 ${lv.fake_pct}% (${Number(lv.touches).toLocaleString('ko-KR')}번). 선이 가격을 멈춘다는 근거를 찾지 못해 참고로만 보여드립니다.`;
+  const time = !turns ? '' : `고점·저점이 ‘가격 각도 = 날짜 각도’인 날에 생긴 비율 ${turns.real_pct}% — 각도를 어긋나게 한 대조 ${turns.fake_pct}%.`;
+  const picked = horizons.filter(h => h.applied && (h.combo || []).some(c => String(c.key).startsWith('gann_')));
+  const special = picked.some(h => (((h.record || {}).gann_added) || {}).beats_placebo === true);
+  const input = !picked.length ? '갠 각도·주기·선까지의 거리도 가격 범위 계산의 입력 후보로 넣었지만 뽑히지 않았습니다.'
+    : `${picked.map(h => h.days + '일').join('·')} 가격 범위 계산에 갠 값(선까지의 거리)이 뽑혔습니다. ` + (special
+      ? '갠이 아닌 어긋난 선을 넣었을 때보다 나았습니다.'
+      : '그러나 갠이 아닌 어긋난 선으로 바꿔 넣어도 개선 폭이 같아, 갠 원리 덕분이라고 볼 수 없습니다.');
+  const zones = (rec.levels || {})['기존 지지·저항'];
+  const compare = zones ? `같은 방식으로 재면 이 앱의 지지·저항 선도 ${zones.real_pct}% 대 어긋난 선 ${zones.fake_pct}% 였습니다.` : '';
+  const pivot = g.pivot;
+  const rows = (g.levels || []).map(l => `<tr><td>${price(l.price)}</td><td>${num(l.turn) > 0 ? '+' : ''}${E(l.turn)}°</td><td class="${l.role === '위' ? 'tp-sell' : 'tp-buy'}">${pct(l.move_pct)}</td></tr>`).join('');
+  const dates = (g.dates || []).map(x => `${x.date} · ${x.kind}`);
+  return `<div class="tp-record">${E(verdict)}</div>`
+    + (time ? `<div class="tp-muted">${E(time)}</div>` : '') + `<div class="tp-muted">${E(input)}</div>`
+    + (compare ? `<div class="tp-muted">${E(compare)}</div>` : '')
+    + t.kv([['지금 가격의 각도', `${E(g.angle)}°`], g.date_angle == null ? null : ['오늘 날짜의 각도(0° = 6월 21일)', `${E(g.date_angle)}°`],
+      pivot ? ['최근 전환점', `${E(pivot.kind)} ${price(pivot.price)} · ${E(pivot.date)} (${E(pivot.days)}일 전)`] : null,
+      ['격자 1칸', price(g.unit)]])
+    + _tpGannSvg(g, t)
+    + (rows ? `<div class="tp-sub">45° 씩 돌린 가격선</div><table class="tp-table"><thead><tr><th>가격</th><th>전환점에서 회전</th><th>지금 대비</th></tr></thead><tbody>${rows}</tbody></table>` : '')
+    + (dates.length ? `<div class="tp-sub">다가오는 갠 주기 날짜(달력 기준)</div>${t.list(dates)}` : '');
+}
+
+// 🎯 매수·매도 예측 가격 — 데이터: d.price_forecast (market_briefing/price_forecast.py). 표시 전용이며 검증 성적을 함께 적는다.
+function _tpForecastPricesHtml(fp, t) {
+  const {E, price, pct} = t;
+  if (!fp || !fp.available) return `<div class="tp-muted">${E((fp && fp.reason) || '가격 예측을 계산하지 못했습니다.')}</div>`;
+  const horizons = fp.horizons || [];
+  const cell = (x, cls) => `<td class="${cls}"><b>${price(x.price)}</b><small>${pct(x.move_pct)}</small></td>`;
+  const tables = horizons.map(h => `<div class="tp-forecast"><span class="tp-sub">${E(h.days)}거래일 안에</span><table class="tp-table"><thead><tr><th>닿을 가능성</th><th>매수 예측가</th><th>매도 예측가</th></tr></thead><tbody>${
+    (h.buy || []).map((b, i) => `<tr><td>${E(b.prob)}%</td>${cell(b, 'tp-buy')}${cell(h.sell[i], 'tp-sell')}</tr>`).join('')}</tbody></table></div>`).join('');
+  const mid = horizons.find(h => h.days === 10) || horizons[0] || {}, record = mid.record || {};
+  const reached = record.reached || {}, trade = (record.strategy || {}).p50 || null;
+  const hit = reached.buy_reached_50_pct == null ? '검증 기록이 없습니다.'
+    : `과거 검증(2024년 이후 ${Number(record.test_rows).toLocaleString('ko-KR')}회, ${mid.days}거래일): ‘50%’ 매수가는 실제로 ${reached.buy_reached_50_pct}%, 매도가는 ${reached.sell_reached_50_pct}% 닿았습니다.`;
+  const money = !trade ? '' : ` 이 가격에 사서 팔면(수수료·세금 뒤, 못 팔면 ${mid.days}일째 종가) 신호 한 번에 평균 ${pct(trade.per_signal_pct, 2)}, 같은 기간 그냥 들고 있으면 ${pct(trade.hold_pct, 2)} — ${
+    trade.per_signal_pct > trade.hold_pct ? '그냥 보유보다 높았지만 앞으로도 그렇다는 뜻은 아닙니다.' : '그냥 보유보다 낫지 않았습니다.'}`;
+  const dir = (fp.direction || {})['10'] || null;
+  const direction = !dir ? '' : dir.accepted ? `10거래일 방향 적중 ${dir.test_hit_pct}% (늘 ‘상승’이면 ${dir.test_always_up_pct}%).`
+    : `오를지 내릴지는 맞히지 못했습니다(10거래일 적중 ${dir.test_hit_pct}%, 늘 ‘상승’이라 해도 ${dir.test_always_up_pct}%).`;
+  const sizes = horizons.map(h => h.applied ? `${h.days}일: 평소의 ${h.scale}배 (${(h.combo || []).map(c => c.label).join(' + ')})`
+    : `${h.days}일: 평소 크기(최근 60일) 그대로 — 기법 조합이 검증을 통과하지 못함`);
+  const detail = horizons.map(h => {
+    const r = (h.record || {}).reached || {}, s = (h.record || {}).strategy || {};
+    const line = (name, key) => `<tr><td>${name}</td>${[70, 50, 30].map(p => `<td>${E(r[`${key}_reached_${p}_pct`] ?? '—')}%</td>`).join('')}</tr>`;
+    const pay = [['p70', '70% 가격'], ['p50', '50% 가격'], ['p30', '30% 가격'], ['p50_stop', '50% 가격 + 손절']].filter(([k]) => s[k])
+      .map(([k, name]) => `<tr><td>${name}</td><td>${E(s[k].fill_pct)}%</td><td>${pct(s[k].trade_mean_pct, 2)}</td><td>${E(s[k].win_pct)}%</td><td>${pct(s[k].per_signal_pct, 2)}</td><td>${pct(s[k].hold_pct, 2)}</td></tr>`).join('');
+    return `<div class="tp-sub">${E(h.days)}거래일 · 표시한 확률과 실제 닿은 비율</div><table class="tp-table"><thead><tr><th></th><th>70% 표시</th><th>50% 표시</th><th>30% 표시</th></tr></thead><tbody>${line('매수가', 'buy')}${line('매도가', 'sell')}</tbody></table>`
+      + (pay ? `<div class="tp-table-wrap"><table class="tp-table tp-candidates"><thead><tr><th>사고파는 가격</th><th>체결</th><th>거래당</th><th>이긴 비율</th><th>신호당</th><th>그냥 보유</th></tr></thead><tbody>${pay}</tbody></table></div>` : '');
+  }).join('');
+  return `<div class="tp-muted">${E(fp.bar_date || '마지막')} 종가 ${price(fp.price)} 기준. ‘닿을 가능성’은 그 기간에 한 번이라도 그 가격에 이를 확률입니다. 매수 예측가는 내려오면 살 가격, 매도 예측가는 올라가면 팔 가격이며 방향을 맞힌 값이 아닙니다.</div>`
+    + `<div class="tp-forecast-grid">${tables}</div>`
+    + `<div class="tp-record">${E(hit + money + ' ' + direction)}</div>`
+    + `<div class="tp-muted">아래 ‘진입 전략’의 가격은 지지·저항 규칙으로 낸 것이라 위 값과 다를 수 있습니다. 손절 기준은 매매 계획을 따르세요.</div>`
+    + t.fold('검증 결과 자세히', detail + `<div class="tp-muted">거래당 = 체결된 거래의 평균, 신호당 = 체결 안 된 신호를 0으로 넣은 평균. 2024년 이후 구간은 앞선 실험에서도 본 자료라 완전히 새로운 시험은 아닙니다.</div>`)
+    + t.fold('가격 범위의 크기를 정한 방법', t.list(sizes))
+    + t.fold('갠(9의 정사각형) 좌표·각도·주기 — 참고', _tpGannHtml(fp.gann, t, horizons));
+}
+
 function renderForecast(d, isKrx) {
   renderPredictionSections(d, isKrx);
+  const priceEl = document.getElementById('prediction-price-section');
+  if (priceEl) priceEl.innerHTML = _tpForecastPricesHtml(d.price_forecast, _tpTools(isKrx));
   const patternEl = document.getElementById('prediction-pattern-section');
   if (patternEl) patternEl.innerHTML = _tpPatternHtml(d.pattern_filter, _tpTools(isKrx));
   const ids = ['prediction-overview-section', 'prediction-scenarios-section', 'buy-price-section', 'risk-grid', 'prediction-levels-section'];
