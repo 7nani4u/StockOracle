@@ -4,13 +4,9 @@
 (function () {
   'use strict';
 
-  const LAYOUTS = [
-    {key: 'classic', name: '기존', hint: '이전 화면'},
-    {key: 'terminal', name: '터미널', hint: '여러 패널을 한 화면에 · 고밀도'},
-    {key: 'meridian', name: '인텔리전스', hint: '카드형 리포트 · 판단 먼저'},
-    {key: 'horizon', name: '예측', hint: '기본 화면 · 1개월 예측 구간 중심'},
-  ];
-  // 레이아웃을 바꿀 때 차트 겹쳐 보기의 기본값. 이후 사용자가 켜고 끈 값은 그대로 둔다.
+  // 기본은 horizon(예측). 다른 화면은 주소의 ?layout=… 로만 연다.
+  const LAYOUTS = ['classic', 'terminal', 'meridian', 'horizon'];
+  // 레이아웃별 차트 겹쳐 보기의 기본값. 이후 사용자가 켜고 끈 값은 그대로 둔다.
   const CHART_PRESET = {
     classic: {ma: true, vwap: true, profile: true, zones: true, pivot: true, rsi: true, macd: true},
     terminal: {ma: true, vwap: true, profile: true, zones: true, pivot: true, rsi: true, macd: true},
@@ -32,7 +28,7 @@
   // ── 도우미 ──
   function currentLayout() {
     const value = document.documentElement.getAttribute('data-layout');
-    return LAYOUTS.some(l => l.key === value) ? value : 'horizon';
+    return LAYOUTS.includes(value) ? value : 'horizon';
   }
   function append(node, children) {
     children.flat(3).forEach(child => {
@@ -73,7 +69,6 @@
     scan: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16',
     bolt: 'M13 3L5 13h6l-1 8 8-11h-6z',
     shield: 'M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z',
-    layout: 'M4 5h16v14H4zM4 10h16M10 10v9',
     logo: 'M4 4v16h16M7 15l4-4 3 3 6-7',
   };
   const icon = (name, extra) => svg('svg', {class: 'ui-icon' + (extra ? ' ' + extra : ''), viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false'},
@@ -687,35 +682,7 @@
     statusLine.append(h('span', {class: 'so-statusline-note'}, '지수는 마감 기준'));
   }
 
-  // ── 레이아웃 선택 ──
-  const picker = h('div', {class: 'so-picker'});
-  const pickerMenu = h('div', {class: 'so-picker-menu', role: 'menu', hidden: true},
-    LAYOUTS.map(l => h('button', {type: 'button', role: 'menuitemradio', 'data-so-layout': l.key, onclick: () => { setLayout(l.key); closePicker(); }},
-      h('b', {}, l.name), h('small', {}, l.hint))));
-  const pickerButton = h('button', {type: 'button', class: 'icon-btn so-picker-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
-    'aria-label': '화면 디자인 선택', title: '화면 디자인 선택',
-    onclick: () => { pickerMenu.hidden = !pickerMenu.hidden; pickerButton.setAttribute('aria-expanded', String(!pickerMenu.hidden)); }}, icon('layout'));
-  function closePicker() { pickerMenu.hidden = true; pickerButton.setAttribute('aria-expanded', 'false'); }
-  picker.append(pickerButton, pickerMenu);
-  document.addEventListener('click', event => { if (!picker.contains(event.target)) closePicker(); });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') closePicker(); });
-
-  function setLayout(key) {
-    if (!LAYOUTS.some(l => l.key === key)) return;
-    state.layout = key;
-    root.setAttribute('data-layout', key);
-    try { localStorage.setItem('so_layout', key); } catch (e) { /* 저장 불가: 이번 방문에만 적용 */ }
-    // 인텔리전스는 밝은 화면이 기본이다. 사용자가 명암을 고른 적이 있으면 그 선택을 따른다.
-    let chosen = null;
-    try { chosen = localStorage.getItem('so_theme'); } catch (e) { chosen = null; }
-    if (!chosen) root.setAttribute('data-theme', key === 'meridian' ? 'light' : 'dark');
-    applyChartPreset();
-    arrange();
-    renderInsight();
-    updateErrorTitle();
-    if (watchVisible()) refreshQuotes();
-    refreshMood();
-  }
+  // ── 차트 기본값 ──
   function applyChartPreset() {
     if (typeof _iv === 'undefined') return;
     Object.assign(_iv.overlays, CHART_PRESET[state.layout]);
@@ -846,8 +813,6 @@
     const sidebar = document.getElementById('sidebar');
     if (!main || !home) return;
     const layout = state.layout;
-    pickerMenu.querySelectorAll('[data-so-layout]').forEach(button =>
-      button.setAttribute('aria-checked', String(button.getAttribute('data-so-layout') === layout)));
     nav.remove(); statusLine.remove();
     if (drawerMode()) {
       if (watch.node.parentNode !== dock) dock.append(watch.node, regime.node);
@@ -955,8 +920,6 @@
     watchMarks();
     watchHeadings();
     dressStates();
-    const themeToggle = document.getElementById('theme-toggle');
-    if (themeToggle) themeToggle.before(picker);
     const ticker = document.getElementById('market-ticker');
     if (ticker) ticker.after(context);
     document.addEventListener('scroll', queueContext, {capture: true, passive: true});
@@ -994,7 +957,6 @@
     root.setAttribute('data-so-ready', '1');
   }
 
-  window.SOUI = {setLayout, layouts: LAYOUTS};
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 }());

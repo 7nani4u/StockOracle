@@ -21587,7 +21587,7 @@ HTML = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>주식 AI 예측 시스템 (KRX/US)</title>
 <script defer id="chart-lib" src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous" onerror="window.__chartLibFailed=true"></script>
-<script>(function(){var t='',l='';try{t=localStorage.getItem('so_theme')||'';l=localStorage.getItem('so_layout')||''}catch(e){}var q=/[?&]layout=([a-z]+)/.exec(location.search);if(q)l=q[1];if(['classic','terminal','meridian','horizon'].indexOf(l)<0)l='horizon';var h=document.documentElement;h.setAttribute('data-layout',l);h.setAttribute('data-theme',t==='light'||(!t&&l==='meridian')?'light':'dark')})();</script>
+<script>(function(){var t='',l='';try{t=localStorage.getItem('so_theme')||''}catch(e){}var q=/[?&]layout=([a-z]+)/.exec(location.search);if(q)l=q[1];if(['classic','terminal','meridian','horizon'].indexOf(l)<0)l='horizon';var h=document.documentElement;h.setAttribute('data-layout',l);h.setAttribute('data-theme',t==='light'||(!t&&l==='meridian')?'light':'dark')})();</script>
 <style>
 /* ── 디자인 토큰 ─ 화면 색상은 여기서만 정의한다. ─────────────────────── */
 :root{color-scheme:dark;

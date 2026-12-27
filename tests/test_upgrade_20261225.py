@@ -191,7 +191,7 @@ def test_page_links_versioned_assets_and_keeps_strict_policies(monkeypatch):
     assert f"/assets/ui.js?v={web_assets.version()}" in html and "__UI_VERSION__" not in html
     assert "'unsafe-eval'" not in page.sent["content-security-policy"]
     assert 'integrity="sha384-' in html
-    assert re.search(r"LAYOUT|so_layout", html)
+    assert "setAttribute('data-layout'" in html and "so_layout" not in html
 
 
 def test_errors_do_not_echo_exception_text(monkeypatch):
@@ -345,7 +345,7 @@ console.log(JSON.stringify(buttons.filter(b => b.on).map(b => b.dataset.tab)));
 
 @pytest.mark.parametrize("stored, search, layout, theme", [
     ({}, "", "horizon", "dark"),                                    # 처음 방문
-    ({"so_layout": "classic"}, "", "classic", "dark"),              # 직접 고른 값은 유지
+    ({"so_layout": "classic"}, "", "horizon", "dark"),              # 선택 버튼이 없어 예전에 저장한 값은 쓰지 않는다
     ({}, "?layout=classic", "classic", "dark"),
     ({}, "?layout=meridian", "meridian", "light"),
     ({"so_layout": "없는값"}, "", "horizon", "dark"),
@@ -367,6 +367,12 @@ console.log(JSON.stringify(attrs));
     out = json.loads(subprocess.run([node, "-"], input=script, text=True, encoding="utf-8",
                                     capture_output=True, check=True, timeout=20).stdout)
     assert out == {"data-layout": layout, "data-theme": theme}
+
+
+def test_layout_picker_is_gone():
+    js = (ROOT / "web" / "ui.js").read_text(encoding="utf-8")
+    for gone in ("so-picker", "화면 디자인 선택", "setLayout", "so_layout"):
+        assert gone not in js and gone not in UI_CSS, gone
 
 
 def test_result_page_keeps_one_set_of_scenarios_and_shows_the_range_table():

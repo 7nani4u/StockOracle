@@ -154,15 +154,6 @@
 .so-watch-toggle .ui-icon{width:14px;height:14px}
 .so-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:1300;max-width:min(92vw,460px);background:var(--surface-4);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 16px;font-size:12.5px;word-break:keep-all;box-shadow:0 10px 30px rgba(0,0,0,.3)}
 
-.so-picker{position:relative;flex-shrink:0}
-.so-picker-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:300;width:232px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 14px 40px rgba(0,0,0,.35)}
-.so-picker-menu[hidden]{display:none}
-.so-picker-menu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--text);border-radius:7px;padding:8px 10px;cursor:pointer}
-.so-picker-menu button:hover{background:var(--surface-3)}
-.so-picker-menu button[aria-checked="true"]{background:color-mix(in srgb,var(--primary) 18%,transparent)}
-.so-picker-menu b{display:block;font-size:13px}
-.so-picker-menu small{display:block;font-size:11px;color:var(--muted)}
-
 /* ── 오른쪽 서랍: 관심 종목 · 시장 국면 (터미널·예측). 평소에는 숨고 손잡이를 누르면 밀려 나온다 ── */
 #so-dock{position:fixed;top:0;right:0;bottom:0;z-index:1151;width:min(360px,92vw);overflow-y:auto;overscroll-behavior:contain;padding:0 12px calc(24px + env(safe-area-inset-bottom));background:var(--surface-deep);border-left:1px solid var(--line);transform:translateX(100%);visibility:hidden;transition:transform .28s cubic-bezier(.4,0,.2,1),visibility 0s .28s}
 #so-dock.open{transform:none;visibility:visible;box-shadow:-10px 0 32px rgba(0,0,0,.4);transition:transform .28s cubic-bezier(.4,0,.2,1)}
@@ -236,7 +227,6 @@ html:not([data-layout="classic"]) .so-empty-card{display:none}
   html:not([data-layout="classic"]) .metrics-grid:has(.so-empty-card) .metric-price-card{grid-column:auto}
 }
 @media(max-width:768px){
-  .topbar .so-picker{order:2}
   .topbar .stock-search-wrap{flex:1 1 calc(100% - 148px)}
   .so-toast{bottom:96px}
 }
