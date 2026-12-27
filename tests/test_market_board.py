@@ -288,3 +288,29 @@ def test_a_client_that_hangs_up_is_not_answered_twice(monkeypatch, capsys):
     request.do_GET()                                                  # 예외가 새어 나오지 않는다
     assert Gone.writes == 1 and request.close_connection
     assert "Server Error" not in capsys.readouterr().out
+
+
+# ── 머리말의 진입 여부 배지 ──────────────────────────────────────────────
+
+@needs_node
+def test_entry_chip_follows_the_immune_verdict_and_never_guesses():
+    code = _slice("// ── 진입 여부:", "function renderMarketCore")
+    cases = [{"immune_level": level, "immune_score": 30, "vix_level": 15, "ma200_deviation": -1}
+             for level in ("CLEAR", "CAUTION", "ALERT", "IMMUNE")]
+    cases += [{"immune_level": "CLEAR", "immune_score": 0, "vix_level": None, "ma200_deviation": 1},    # VIX 미수신
+              {"immune_level": "CAUTION", "immune_score": 50, "vix_level": 15, "ma200_deviation": None},  # 지수 부족
+              {"error": "지수 데이터 수집 실패"}, None]
+    script = f"""
+{code}
+console.log(JSON.stringify({json.dumps(cases, ensure_ascii=False)}.map(d => (_entryVerdict(d) || {{}}).text || null)));
+"""
+    done = subprocess.run(["node", "-"], input=script, text=True, encoding="utf-8", capture_output=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert json.loads(done.stdout) == ["진입 가능", "진입 주의", "진입 제한", "진입 금지", None, None, None, None]
+
+
+def test_market_heading_draws_both_flags_as_pictures():
+    header = app.HTML.split('<div class="core-header-left">', 1)[1].split('id="core-vix-badge"', 1)[0]
+    assert header.count('<svg class="mb-flag"') == 2
+    assert 'id="core-entry-kr"' in header and 'id="core-entry-us"' in header
+    assert "🇰🇷" not in header and "🇺🇸" not in header       # Windows 는 국기 이모지를 KR·US 글자로 보여 준다

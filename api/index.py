@@ -22353,8 +22353,13 @@ input::placeholder{color:var(--fainter)}
 .mood-positive{background:var(--tint-green);color:var(--green);border:1px solid var(--line-green)}
 .mood-neutral{background:var(--surface-3);color:var(--muted);border:1px solid var(--line)}
 .mood-negative{background:var(--tint-red);color:var(--red);border:1px solid var(--line-red)}
+.mood-caution{background:var(--tint-amber);color:var(--amber);border:1px solid var(--line-amber-2)}
+.mood-alert{background:var(--tint-orange-2);color:var(--orange);border:1px solid var(--line-orange-2)}
+.mb-flag{width:18px;height:12px;flex-shrink:0;border-radius:2px;box-shadow:0 0 0 1px rgba(127,127,127,.4)}
+.mood-badge .mb-name{color:var(--text)}
+.mood-badge .mb-verdict{font-weight:800}
 /* 클릭 가능한 시장 상태 배지 (버튼) */
-.market-mood-btn{cursor:pointer;font-family:inherit;line-height:1.2;transition:filter .15s,transform .1s,box-shadow .15s}
+.market-mood-btn{cursor:pointer;font-family:inherit;font-size:12px;gap:6px;padding:5px 11px;line-height:1.2;transition:filter .15s,transform .1s,box-shadow .15s}
 .market-mood-btn:hover{filter:brightness(1.18);box-shadow:0 0 0 1px currentColor inset}
 .market-mood-btn:active{transform:scale(.96)}
 .market-mood-btn::after{content:'›';margin-left:4px;font-weight:700;opacity:.6}
@@ -23201,8 +23206,8 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
           <div class="core-header">
             <div class="core-header-left">
               <span class="core-title"><span class="so-emoji" aria-hidden="true">📊 </span>시장 현황</span>
-              <button type="button" id="core-mood-badge-kr" class="mood-badge mood-neutral market-mood-btn" onclick="openMarketDrawer('KR')" aria-label="한국 시장 위험 면역 상세 보기" title="클릭 — 한국 시장 위험 면역 시스템">🇰🇷 한국 —</button>
-              <button type="button" id="core-mood-badge-us" class="mood-badge mood-neutral market-mood-btn" onclick="openMarketDrawer('US')" aria-label="미국 시장 위험 면역 상세 보기" title="클릭 — 미국 시장 위험 면역 시스템">🇺🇸 미국 —</button>
+              <button type="button" id="core-mood-badge-kr" class="mood-badge mood-neutral market-mood-btn" onclick="openMarketDrawer('KR')" aria-label="한국 시장 진입 여부 확인 중 · 상세 보기" title="클릭하면 상세를 봅니다"><svg class="mb-flag" viewBox="-36 -24 72 48" aria-hidden="true" focusable="false"><rect x="-36" y="-24" width="72" height="48" fill="#fff"/><g transform="rotate(33.69)"><circle r="12" fill="#0047a0"/><path d="M-12 0A12 12 0 0 1 12 0Z" fill="#cd2e3a"/><circle cx="-6" r="6" fill="#cd2e3a"/><circle cx="6" r="6" fill="#0047a0"/></g><path transform="rotate(213.69)" d="M18-6h2v12h-2zM21-6h2v12h-2zM24-6h2v12h-2z"/><path transform="rotate(326.31)" d="M18-6h2v5.5h-2zM18 .5h2v5.5h-2zM21-6h2v12h-2zM24-6h2v5.5h-2zM24 .5h2v5.5h-2z"/><path transform="rotate(146.31)" d="M18-6h2v12h-2zM21-6h2v5.5h-2zM21 .5h2v5.5h-2zM24-6h2v12h-2z"/><path transform="rotate(33.69)" d="M18-6h2v5.5h-2zM18 .5h2v5.5h-2zM21-6h2v5.5h-2zM21 .5h2v5.5h-2zM24-6h2v5.5h-2zM24 .5h2v5.5h-2z"/></svg><span class="mb-name">한국</span><b class="mb-verdict" id="core-entry-kr">확인 중</b></button>
+              <button type="button" id="core-mood-badge-us" class="mood-badge mood-neutral market-mood-btn" onclick="openMarketDrawer('US')" aria-label="미국 시장 진입 여부 확인 중 · 상세 보기" title="클릭하면 상세를 봅니다"><svg class="mb-flag" viewBox="0 0 72 48" aria-hidden="true" focusable="false"><rect width="72" height="48" fill="#b22234"/><path d="M0 3.69h72v3.69H0zM0 11.08h72v3.69H0zM0 18.46h72v3.69H0zM0 25.85h72v3.69H0zM0 33.23h72v3.69H0zM0 40.62h72v3.69H0z" fill="#fff"/><rect width="32" height="25.85" fill="#3c3b6e"/><path d="M6 5h0M16 5h0M26 5h0M11 13h0M21 13h0M6 21h0M16 21h0M26 21h0" stroke="#fff" stroke-width="4" stroke-linecap="round"/></svg><span class="mb-name">미국</span><b class="mb-verdict" id="core-entry-us">확인 중</b></button>
               <span id="core-vix-badge" style="display:none;font-size:11px;padding:2px 7px;border-radius:10px;background:var(--tint-red);color:var(--red);border:1px solid var(--line-red)"></span>
               <span id="core-status" class="home-status" role="status"></span>
             </div>
@@ -28518,34 +28523,67 @@ function loadMarketCore(force = false) {
       _coreShow('content');
     }
   }
+  loadEntryVerdicts(force);
   return _coreFeed().load(force);
+}
+
+// ── 진입 여부: 시장 위험 면역 판정(VIX · 200일선 이격 · 변동성)을 그대로 보여 준다.
+// 당일 지수 등락(우호적·중립·부담적)은 진입을 정하는 값이 아니라서 상세 창의 참고로만 둔다.
+var MARKET_DRAWER_CFG = {
+  KR: { key:'KR', name:'한국 시장', index:'^KS200', indexLabel:'KOSPI 200 기준' },
+  US: { key:'US', name:'미국 시장', index:'SPY', indexLabel:'S&P 500 기준' },
+};
+const ENTRY_VERDICT = {
+  CLEAR:   {cls:'mood-positive', panel:'immune-clear',   text:'진입 가능', advice:'신규 진입 허용'},
+  CAUTION: {cls:'mood-caution',  panel:'immune-caution', text:'진입 주의', advice:'포지션 50% 축소 권고'},
+  ALERT:   {cls:'mood-alert',    panel:'immune-alert',   text:'진입 제한', advice:'신규 진입 극도 제한 · 수동 확인 필수'},
+  IMMUNE:  {cls:'mood-negative', panel:'immune-immune',  text:'진입 금지', advice:'신규 매수 전면 금지'},
+};
+const _ENTRY_TTL = 5 * 60 * 1000;
+const _entry = {KR: {data: null, at: 0, busy: false}, US: {data: null, at: 0, busy: false}};
+
+// VIX 나 200일선 이격을 못 받으면 점수가 낮게 나와 '가능'으로 보일 수 있으므로 판정하지 않는다.
+function _entryVerdict(d) {
+  if (!d || d.error || d.vix_level == null || d.ma200_deviation == null) return null;
+  return ENTRY_VERDICT[d.immune_level] || null;
+}
+function _flagHtml(market) {
+  const flag = document.querySelector('#core-mood-badge-' + market.toLowerCase() + ' .mb-flag');
+  return flag ? flag.outerHTML : '';
+}
+function renderEntryVerdict(market) {
+  const key = market.toLowerCase(), state = _entry[market], verdict = _entryVerdict(state.data);
+  const badge = document.getElementById('core-mood-badge-' + key);
+  const label = document.getElementById('core-entry-' + key);
+  if (!badge || !label) return;
+  const text = verdict ? verdict.text : (state.busy ? '확인 중' : '확인 불가');
+  badge.className = 'mood-badge market-mood-btn ' + (verdict ? verdict.cls : 'mood-neutral');
+  badge.title = verdict
+    ? `${verdict.advice} · 위험 점수 ${Math.round(state.data.immune_score)}/100 · 클릭하면 근거를 봅니다`
+    : '클릭하면 상세를 봅니다';
+  badge.setAttribute('aria-label', `${MARKET_DRAWER_CFG[market].name} ${verdict ? text : '진입 여부 ' + text} · 상세 보기`);
+  label.textContent = text;
+}
+// 새 응답에 판정 근거가 없으면 화면에 있던 판정을 지우지 않는다.
+function _setEntryData(market, data) {
+  if (_entryVerdict(data)) { _entry[market].data = data; _entry[market].at = Date.now(); }
+  renderEntryVerdict(market);
+}
+function loadEntryVerdicts(force) {
+  Object.keys(_entry).forEach(market => {
+    const state = _entry[market];
+    if (state.busy || (!force && state.data && Date.now() - state.at < _ENTRY_TTL)) return;
+    state.busy = true;
+    renderEntryVerdict(market);
+    fetch('/api/market-immune?index=' + encodeURIComponent(MARKET_DRAWER_CFG[market].index))
+      .then(r => r.json())
+      .catch(() => null)
+      .then(data => { state.busy = false; _setEntryData(market, data); });
+  });
 }
 
 function renderMarketCore(d) {
   _marketCoreSnapshot = d;
-  // 시장 무드 배지 — 한국/미국 개별 표시
-  const moodMap = {
-    positive: ['mood-positive', '우호적'],
-    neutral:  ['mood-neutral',  '혼조'],
-    negative: ['mood-negative', '부담적'],
-  };
-  // 한국 배지 (kr_market_mood 우선, 없으면 기존 market_mood 폴백)
-  const krMood = d.kr_market_mood || d.market_mood || 'neutral';
-  // 받은 지수·해외 지표가 없으면 '혼조'로 판정하지 않고 '—' 로 둔다.
-  const [krCls, krTxt] = _coreHasIndex(d) ? (moodMap[krMood] || moodMap.neutral) : ['mood-neutral', '—'];
-  const krBadge = document.getElementById('core-mood-badge-kr');
-  if (krBadge) {
-    krBadge.className = 'mood-badge market-mood-btn ' + krCls;
-    krBadge.textContent = '🇰🇷 한국 ' + krTxt;
-  }
-  // 미국 배지 (us_market_mood)
-  const usMood = d.us_market_mood || 'neutral';
-  const [usCls, usTxt] = (d.overnight || []).length ? (moodMap[usMood] || moodMap.neutral) : ['mood-neutral', '—'];
-  const usBadge = document.getElementById('core-mood-badge-us');
-  if (usBadge) {
-    usBadge.className = 'mood-badge market-mood-btn ' + usCls;
-    usBadge.textContent = '🇺🇸 미국 ' + usTxt;
-  }
 
   // VIX 신호
   const vixBadge = document.getElementById('core-vix-badge');
@@ -31186,6 +31224,7 @@ function fetchTossAiSummary(ticker, market) {
 // ── 초기화 ──
 updatePeriodGuide(); // 분석 기간의 실제 봉 간격과 권장 용도 표시
 loadMarketCore();   // ⭐ 페이지 로드 시 오늘의 핵심 자동 로드
+setInterval(() => { if (document.visibilityState === 'visible') loadEntryVerdicts(true); }, _ENTRY_TTL);
 loadSectorFlow();   // 🏭 업종별 흐름 자동 로드
 loadWeeklyForecast(); // 📈 코스피·코스닥 주간 예측 자동 로드
 initAlerts();       // 🔔 알림 시스템 초기화
@@ -31895,11 +31934,6 @@ function _renderImmuneFull(d) {
 // ══════════════════════════════════════════════════════
 
 // 시장별 설정 — 한국은 KOSPI 200(^KS200), 미국은 S&P 500(SPY) 기준 데이터
-var MARKET_DRAWER_CFG = {
-  KR: { key:'KR', flag:'🇰🇷', name:'한국 시장', index:'^KS200', indexLabel:'KOSPI 200 기준' },
-  US: { key:'US', flag:'🇺🇸', name:'미국 시장', index:'SPY', indexLabel:'S&P 500 기준' },
-};
-
 function openMarketDrawer(market) {
   var cfg = MARKET_DRAWER_CFG[market] || MARKET_DRAWER_CFG.KR;
   var overlay = document.getElementById('market-drawer-overlay');
@@ -31910,7 +31944,7 @@ function openMarketDrawer(market) {
   if (!drawer) return;
 
   // 상단에 현재 선택된 시장 명확히 표시
-  if (titleEl) titleEl.textContent = cfg.flag + ' ' + cfg.name;
+  if (titleEl) titleEl.innerHTML = _flagHtml(cfg.key) + ' ' + _escPrediction(cfg.name);
   if (subEl)   subEl.textContent   = '🛡️ 시장 위험 면역 시스템 · ' + cfg.indexLabel;
 
   // 로딩 표시
@@ -31932,6 +31966,7 @@ function openMarketDrawer(market) {
         bodyEl.innerHTML = '<div style="text-align:center;padding:32px;color:var(--red);font-size:13px">오류: ' + d.error + '</div>';
         return;
       }
+      _setEntryData(cfg.key, d);
       bodyEl.innerHTML = _buildImmuneHtml(d, cfg, _marketCoreSnapshot || {});
     })
     .catch(function(e){
@@ -31957,15 +31992,16 @@ document.addEventListener('keydown', function(e) {
 
 // 시장평가 상세 — 홈에서 이미 받은 거시 데이터와 위험 면역 응답을 결합한다.
 function _buildImmuneHtml(d, cfg, core) {
-  var C = { green:'var(--green)', yellow:'var(--amber)', red:'var(--red)', blue:'var(--blue)', gray:'var(--muted)' };
+  var C = { green:'var(--green)', red:'var(--red)', blue:'var(--blue)', gray:'var(--muted)' };
   core = core || {};
+  var verdict = _entryVerdict(d);
   var isKr = !cfg || cfg.key === 'KR';
   var mood = (isKr ? core.kr_market_mood : core.us_market_mood) || 'neutral';
   var moodCfg = {
-    positive:{cls:'immune-clear', label:'우호적', color:C.green, summary:'주요 지수 방향이 우세해 단기 시장 환경이 비교적 우호적입니다.'},
-    neutral: {cls:'immune-caution', label:'중립', color:C.yellow, summary:'상승·하락 근거가 엇갈려 방향 확인이 필요한 구간입니다.'},
-    negative:{cls:'immune-immune', label:'부담적', color:C.red, summary:'주요 지수 약세가 확인돼 신규 진입에는 보수적 대응이 필요합니다.'},
-  }[mood] || {cls:'immune-caution', label:'중립', color:C.yellow, summary:'평가 근거가 부족해 확정적인 방향 판단을 보류합니다.'};
+    positive:{label:'우호적', summary:'주요 지수 방향이 우세해 단기 시장 환경이 비교적 우호적입니다.'},
+    neutral: {label:'중립', summary:'상승·하락 근거가 엇갈려 방향 확인이 필요한 구간입니다.'},
+    negative:{label:'부담적', summary:'주요 지수 약세가 확인돼 신규 진입에는 보수적 대응이 필요합니다.'},
+  }[mood] || {label:'중립', summary:'평가 근거가 부족해 확정적인 방향 판단을 보류합니다.'};
   var score = Number(d.immune_score || 0);
   var indices = [];
   if (isKr) {
@@ -32057,12 +32093,13 @@ function _buildImmuneHtml(d, cfg, core) {
   var sourceText = isKr ? (basis.source || '미수신') : (usSources.join(' · ') || '해외 원본') + ' 간밤 시세';
   var html = '';
   html += '<div style="font-size:13px;font-weight:700;color:var(--text);margin-bottom:12px">' +
-    _escPrediction(cfg.flag + ' ' + cfg.name) + '<span style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px">(' + _escPrediction(cfg.indexLabel) + ')</span></div>';
-  html += '<div class="' + moodCfg.cls + '" style="border-radius:14px;padding:18px;border:2px solid;margin-bottom:16px">' +
+    _flagHtml(cfg.key) + ' ' + _escPrediction(cfg.name) + '<span style="font-size:11px;font-weight:400;color:var(--muted);margin-left:6px">(' + _escPrediction(cfg.indexLabel) + ')</span></div>';
+  html += '<div class="' + (verdict ? verdict.panel : 'immune-caution') + '" style="border-radius:14px;padding:18px;border:2px solid;margin-bottom:16px">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px">' +
-    '<div style="font-size:20px;font-weight:900">' + _escPrediction(cfg.flag + ' ' + moodCfg.label) + '</div>' +
+    '<div style="font-size:20px;font-weight:900">' + (verdict ? verdict.text : '진입 여부 확인 불가') + '</div>' +
     '<div style="font-size:12px;font-weight:700">위험 점수 ' + score.toFixed(0) + '/100</div></div>' +
-    '<div style="font-size:12px;line-height:1.65">' + _escPrediction(moodCfg.summary) + '</div></div>';
+    (verdict ? '<div style="font-size:13px;font-weight:700;margin-bottom:6px">' + verdict.advice + '</div>' : '') +
+    '<div style="font-size:12px;line-height:1.65">당일 지수 흐름 <b>' + moodCfg.label + '</b> · ' + _escPrediction(moodCfg.summary) + '</div></div>';
   html += sectionTitle('주요 근거') + rowsHtml(indexRows.concat([
     {label:'MA200 이격도', value:d.ma200_deviation != null ? Number(d.ma200_deviation).toFixed(1) + '%' : '데이터 미수신'},
     {label:'대표지수 ATR', value:d.vol_pct != null ? Number(d.vol_pct).toFixed(2) + '%' : '데이터 미수신'},
