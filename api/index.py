@@ -21826,6 +21826,10 @@ input::placeholder{color:var(--fainter)}
 .tp-chip span{display:block;font-size:10.5px;color:var(--muted)}
 .tp-chip b{display:block;font-size:13px}
 .tp-chip small{display:block;font-size:10.5px;color:var(--muted);overflow-wrap:anywhere}
+.tp-risks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.tp-risk{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
+.tp-risk-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+@media(max-width:640px){.tp-risks{grid-template-columns:minmax(0,1fr)}}
 .tp-fold{margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
 .tp-fold>summary{cursor:pointer;font-size:12px;color:var(--link);padding:4px 0}
 .tp-list{margin:4px 0 0;padding-left:16px;font-size:12px;color:var(--text-2);line-height:1.6;word-break:keep-all}
@@ -26558,7 +26562,20 @@ function _tpTools(isKrx) {
   return {E, num, price, range, pct, days, badge, state, checks, rr, kv, list, steps, fold};
 }
 
-function _tpSummaryHtml(plan, t) {
+// 가격 변동 위험과 이벤트 위험의 등급·근거. 첫 화면에는 등급만 있고 근거는 여기 한 곳에만 적는다.
+function _tpRiskHtml(plan, t, eventRisk) {
+  const {E} = t;
+  const risk = plan.risk || {}, event = eventRisk || {}, exits = plan.exits || {};
+  const words = {low: '낮음', medium: '보통', high: '높음', very_high: '매우 높음', critical: '매우 높음'};
+  const tones = {low: 'buy', medium: 'wait', high: 'sell', very_high: 'sell', critical: 'sell'};
+  const box = (title, key, label, reasons, note) => `<div class="tp-risk"><div class="tp-risk-head"><span>${title}</span>`
+    + `<b class="tp-${tones[key] || 'none'}">${E(label || '판정 불가')}</b></div>${(reasons || []).length ? t.list(reasons) : ''}`
+    + `${note ? `<div class="tp-muted">${E(note)}</div>` : ''}</div>`;
+  return `<div class="tp-risks">${box('가격 변동 위험', risk.key, risk.label, risk.reasons)}`
+    + `${box('이벤트 위험', event.level, words[event.level], exits.events || event.reasons, exits.events_note)}</div>`;
+}
+
+function _tpSummaryHtml(plan, t, eventRisk) {
   const {E} = t;
   const v = plan.verdict || {}, risk = plan.risk || {}, asOf = plan.as_of || {};
   const riskTone = {low: 'buy', medium: 'wait', high: 'sell', very_high: 'sell'}[risk.key];
@@ -26580,7 +26597,7 @@ function _tpSummaryHtml(plan, t) {
     + `<p class="tp-text">${E(v.text || '')}</p>`
     + `<div class="tp-muted">기준 봉 ${E(asOf.bar_date || '—')}${asOf.in_progress ? ' (진행 중 봉 제외)' : ''} · 계획 유효 ${E(asOf.valid_until || '—')}까지(${E(asOf.valid_sessions || 10)}거래일)</div>`
     + `<div class="tp-overview"><ol class="tp-ladder" aria-label="가격 사다리">${ladder}</ol><div class="tp-chips">${chips}</div></div>`
-    + t.fold(`위험 판단 근거 ${(risk.reasons || []).length}개`, t.list(risk.reasons))
+    + _tpRiskHtml(plan, t, eventRisk)
     + (refs ? `<div class="tp-muted">참고 신호: ${refs} — 다른 신호는 판단을 낮추는 데만 쓰고 올리지는 않습니다.</div>` : '')
     + (plan.validation_note ? `<div class="tp-muted tp-validation">${E(plan.validation_note)}</div>` : '');
 }
@@ -26660,7 +26677,6 @@ function _tpExitHtml(plan, t) {
     + `<div class="tp-muted">수익률·손익비는 예상 평균 매수가 ${t.price(avg)}·손절 ${t.price(stop.target_basis_stop)} 기준, 도달 가능성은 현재가에서 방향 예측 없이 변동성만으로 계산한 값입니다.</div>`
     + `<div class="tp-two"><div><div class="tp-sub">분할 익절 · 추적 손절</div>${t.list(x.trailing)}</div><div><div class="tp-sub">추세 약화 · 조기 청산</div><ul class="tp-list">${early}</ul></div></div>`
     + t.fold('급락·갭 하락 대응', t.list(x.gap))
-    + t.fold('실적·공시·경제지표 위험', t.list(x.events) + `<div class="tp-muted">${E(x.events_note || '')}</div>`)
     + t.fold('예측이 틀렸을 때', t.list(x.failure))
     + `<details class="tp-fold tp-calc"><summary>🧮 내 조건으로 수량 계산</summary><div>`
     + `<div class="tp-calc-inputs"><label>투자 자금<input type="number" id="tp-capital" min="0" inputmode="decimal" autocomplete="off"></label>`
@@ -26701,7 +26717,9 @@ function renderForecast(d, isKrx) {
   const plan = d.trade_plan;
   if (!plan || !plan.available) {
     const reason = _escPrediction((plan && plan.reason) || '매매 계획을 산출하지 못했습니다. 다시 분석해 주세요.');
-    if (summaryEl) summaryEl.innerHTML = `<div class="tp-head"><span class="tp-verdict tp-none">판단 불가</span></div><p class="tp-text">${reason}</p>`;
+    // 계획을 만들지 못해도 공시·실적 위험은 남긴다.
+    if (summaryEl) summaryEl.innerHTML = `<div class="tp-head"><span class="tp-verdict tp-none">판단 불가</span></div><p class="tp-text">${reason}</p>`
+      + (d.event_risk && d.event_risk.level ? _tpRiskHtml({}, _tpTools(isKrx), d.event_risk) : '');
     const none = '<div class="tp-muted">근거 자료가 부족해 가격을 만들지 않았습니다.</div>';
     [scenarioEl, exitEl].forEach(el => { if (el) el.innerHTML = none; });
     // 두 진입 구간 제목은 자료가 없어도 남긴다(빈 화면 대신 '산출 불가').
@@ -26718,7 +26736,7 @@ function renderForecast(d, isKrx) {
     const aligned = {...d, short_entry: {...short, invalidation: plan.probe.stop}};
     shortHtml = t.fold('1차 구간이 멀 때의 단기 대체 진입', renderShortEntryCard(aligned, isKrx));
   }
-  if (summaryEl) summaryEl.innerHTML = _tpSummaryHtml(plan, t);
+  if (summaryEl) summaryEl.innerHTML = _tpSummaryHtml(plan, t, d.event_risk);
   if (scenarioEl) scenarioEl.innerHTML = _tpScenariosHtml(plan, t);
   if (entryEl) entryEl.innerHTML = `<div class="tp-entries">${_tpProbeHtml(plan, t, shortHtml)}${_tpMainHtml(plan, t)}</div>`;
   if (exitEl) exitEl.innerHTML = _tpExitHtml(plan, t);

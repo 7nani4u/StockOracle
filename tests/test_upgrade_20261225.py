@@ -367,3 +367,14 @@ console.log(JSON.stringify(attrs));
     out = json.loads(subprocess.run([node, "-"], input=script, text=True, encoding="utf-8",
                                     capture_output=True, check=True, timeout=20).stdout)
     assert out == {"data-layout": layout, "data-theme": theme}
+
+
+def test_result_page_keeps_one_set_of_scenarios_and_shows_the_range_table():
+    js = (ROOT / "web" / "ui.js").read_text(encoding="utf-8")
+    # 시나리오는 '예측' 탭(매매 계획) 한 곳에만 둔다
+    assert "so-scenario" not in js + UI_CSS and "prediction_outlook || {}).scenarios" not in js
+    assert "openForecastTab" in js and "call('switchTab', 'forecast')" in js
+    # 값 표는 접지 않고 바로 보이며, 계산 방식 설명 문단은 없다
+    assert "표로 보기" not in js and "표시용 보간" not in js
+    assert "fanChart(model, d.chart_data || {}), rangeTable(model)]" in js
+    assert "if (metrics) metrics.after(insight);" in js                     # 현재가 줄이 그래프 위

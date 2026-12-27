@@ -253,3 +253,17 @@ def test_telegram_report_says_unavailable_instead_of_using_old_prices():
     for label in ("1차 탐색 구간", "2차 본 진입", "손절가"):
         assert f"✓ {label}: 현재 산출 불가" in text, label
     assert "1.23" not in text and "2.00 ~ 3.00" not in text
+
+
+def test_risk_levels_and_reasons_appear_once_in_the_summary_card():
+    data = page()
+    data["event_risk"] = {"level": "medium", "reasons": ["공시: 확인 필요"]}
+    data["trade_plan"]["exits"]["events"] = ["공시: 확인 필요"]
+    out = render(data)
+    overview = out["prediction-overview-section"]
+    assert "가격 변동 위험" in overview and "이벤트 위험" in overview and "보통" in overview
+    assert sum(part.count("공시: 확인 필요") for part in out.values()) == 1
+    # 매매 계획을 만들지 못해도 공시·실적 위험은 남는다
+    none = render({"market": "US", "trade_plan": {"available": False}, "prediction_outlook": {}, "buy_price": {},
+                   "event_risk": data["event_risk"]})["prediction-overview-section"]
+    assert "판단 불가" in none and "공시: 확인 필요" in none and "판정 불가" in none

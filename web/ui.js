@@ -483,7 +483,7 @@
         h('span', {}, h('small', {}, '90% 상단'), money(model.p95, model.kr))));
   }
 
-  // ── 신뢰도 · 위험 · 판단 · 시나리오 ──
+  // ── 신뢰도 · 위험 · 판단 ──
   function confidenceOf(d) {
     const c = d.signal_confidence || {};
     if (!finite(c.confidence)) return null;
@@ -506,8 +506,8 @@
       svg('text', {class: 'so-gauge-cap', x: 90, y: 100, 'text-anchor': 'middle'},
         confidence.low != null ? `범위 ${confidence.low.toFixed(0)}–${confidence.high.toFixed(0)}` : '100점 만점'));
   }
-  const RISK_LEVEL = {low: 1, medium: 2, high: 3, critical: 3};
-  const LEVEL_WORD = {low: '낮음', medium: '보통', high: '높음', critical: '매우 높음'};
+  const RISK_LEVEL = {low: 1, medium: 2, high: 3, very_high: 3, critical: 3};
+  const LEVEL_WORD = {low: '낮음', medium: '보통', high: '높음', very_high: '매우 높음', critical: '매우 높음'};
   function meter(label, key, word, reasons) {
     const level = RISK_LEVEL[key] || 0;
     const tone = level === 1 ? 'so-good' : level === 2 ? 'so-watchtone' : level === 3 ? 'so-bad' : '';
@@ -541,19 +541,20 @@
     if (!verdict) return h('p', {class: 'so-empty'}, '판단 자료가 없습니다.');
     return h('div', {class: 'so-verdict so-tone-' + (verdict.tone || 'neutral')}, h('b', {}, verdict.label), h('p', {}, verdict.text || verdict.summary || ''));
   }
-  function scenarios(d, model) {
-    const list = (d.prediction_outlook || {}).scenarios || [];
-    if (!list.length) return null;
-    return h('div', {class: 'so-scenarios'}, list.map(s => h('article', {class: 'so-scenario so-sc-' + s.key},
-      h('header', {}, icon(s.key === 'upside' ? 'up' : s.key === 'sideways' ? 'flat' : 'down'), h('h3', {}, s.label),
-        finite(s.probability) ? h('b', {}, `${Number(s.probability).toFixed(0)}%`) : null),
-      (s.price_range || []).every(finite) && (s.price_range || []).length === 2
-        ? h('p', {class: 'so-scenario-price'}, `${money(s.price_range[0], model.kr)} – ${money(s.price_range[1], model.kr)}`) : null,
-      finite(s.touch_probability) ? h('small', {}, `기간 안에 닿을 가능성 ${Number(s.touch_probability).toFixed(0)}% (변동성 기준)`) : null,
-      (s.conditions || []).length ? h('ul', {class: 'so-reasons'}, s.conditions.slice(0, 3).map(c => h('li', {}, c))) : null)));
+  // 예측 화면: 위험은 등급만 한 줄로 보여 주고, 근거와 시나리오는 '예측' 탭 한 곳에서 본다.
+  function riskLine(d) {
+    const trade = (d.trade_plan || {}).risk || {}, event = d.event_risk || {};
+    const chip = (label, key, word) => word
+      ? h('span', {class: 'so-risk-chip so-risk-' + (RISK_LEVEL[key] || 0)}, label, ' ', h('b', {}, word)) : null;
+    return h('div', {class: 'so-risk-line'}, chip('가격 변동 위험', trade.key, trade.label),
+      chip('이벤트 위험', event.level, LEVEL_WORD[event.level]),
+      h('button', {type: 'button', class: 'so-more', onclick: openForecastTab}, '시나리오·위험 근거 보기 →'));
   }
-  const methodNote = model => h('p', {class: 'so-foot'},
-    `${model.f.method || '변동성 분위 구간'} · 목표일 ${model.f.target_date || '미정'}. 구간은 최근 변동성으로 계산한 통계적 범위이며 적중을 보장하지 않습니다. 그래프의 중간 시점은 만기 값을 √t 로 이은 표시용 보간입니다.`);
+  function openForecastTab() {
+    call('switchTab', 'forecast');
+    const tabs = document.getElementById('result-tabs');
+    if (tabs) tabs.scrollIntoView({behavior: 'smooth', block: 'start'});
+  }
 
   const insight = h('section', {id: 'so-insight', 'aria-label': '예측과 위험 요약'});
   function renderInsight() {
@@ -586,18 +587,17 @@
           box('지금 할 일', 'verdict', verdictBlock(d), probabilityLine(d)),
           box('신호 신뢰도', 'confidence', confidenceBox()),
           box('위험', 'risk', riskBlock(d))),
-        box(`앞으로 ${model.ok ? model.days : 22}거래일 가격 범위`, 'range', model.ok ? [rangeBar(model), methodNote(model)] : forecastMissing()));
+        box(`앞으로 ${model.ok ? model.days : 22}거래일 가격 범위`, 'range', model.ok ? rangeBar(model) : forecastMissing()));
     } else {
-      const fan = box(`${model.ok ? model.days : 22}거래일 예측 구간`, 'fan', model.ok ? [fanStats(model), legend(), fanChart(model, d.chart_data || {}),
-        h('details', {class: 'so-details'}, h('summary', {}, '표로 보기'), rangeTable(model)), methodNote(model)] : forecastMissing());
-      if (model.ok) fan.querySelector('.so-actions').append(h('p', {class: 'so-now-price'}, '현재 ', h('b', {}, money(model.now, model.kr)),
-        h('span', {class: dirClass(d.pct_change, model.kr)}, signed(d.pct_change))));
-      insight.append(h('div', {class: 'so-hero'}, fan,
-          h('div', {class: 'so-hero-side'},
-            box('방향', 'verdict', verdictBlock(d), probabilityLine(d)),
-            box('신호 신뢰도', 'confidence', confidenceBox()),
-            box('위험', 'risk', riskBlock(d)))),
-        model.ok ? scenarios(d, model) : null);
+      // 그래프와 값 표는 한 줄 전체, 그 아래에 방향과 신호 신뢰도를 가로로 놓는다.
+      const fan = box(`${model.ok ? model.days : 22}거래일 예측 구간`, 'fan',
+        model.ok ? [fanStats(model), legend(), fanChart(model, d.chart_data || {}), rangeTable(model)] : forecastMissing());
+      const trust = confidenceBox();
+      insight.append(fan, h('div', {class: 'so-summary'},
+        box('방향', 'verdict', h('div', {class: 'so-split'},
+          h('div', {}, verdictBlock(d), riskLine(d)), h('div', {}, probabilityLine(d)))),
+        box('신호 신뢰도', 'confidence', confidence
+          ? h('div', {class: 'so-split so-split-gauge'}, trust[0], h('div', {}, trust.slice(1))) : trust)));
     }
   }
 
@@ -861,7 +861,7 @@
     if (layout === 'meridian') { main.insertBefore(nav, main.firstChild); markNav(); }
     if (layout === 'terminal') document.body.append(statusLine);
     const metrics = document.querySelector('#state-result .metrics-grid');
-    if (metrics) { if (layout === 'horizon') metrics.before(insight); else metrics.after(insight); }
+    if (metrics) metrics.after(insight);
     renderRegime();
     if (layout === 'classic') untidyHeadings(); else tidyHeadings(document.body);
     renderContext();

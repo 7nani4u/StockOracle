@@ -842,7 +842,8 @@ def test_forecast_removes_current_condition_decision_card_and_risk_warnings():
     assert "추가 하락 위험:" not in forecast_renderer
     assert "bandDistanceHtml" not in forecast_renderer
     assert "downsideRiskHtml" not in forecast_renderer
-    assert HTML.count("t.list(x.events)") == 1                    # 실적·공시 위험은 리스크 영역 한 곳에 둔다
+    assert HTML.count("exits.events || event.reasons") == 1       # 실적·공시 위험은 리스크 영역 한 곳에 둔다
+    assert "t.list(x.events)" not in HTML
     assert "p.data_scope" not in overview_renderer
     assert ".prediction-context-inline{" not in HTML
     assert "현재 앱에서 확보 가능한 가격·거래량·기술지표·수급·시장 데이터 기준" not in HTML

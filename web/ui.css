@@ -146,14 +146,6 @@
 .so-prob-bar i{display:block;height:100%;background:var(--so-forecast);border-radius:999px}
 .so-prob p{font-size:12.5px;font-weight:600;margin-top:5px}
 .so-prob small{display:block;font-size:11px;line-height:1.5;color:var(--muted);word-break:keep-all}
-.so-scenarios{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
-.so-scenario{background:var(--surface);border:1px solid var(--line);border-radius:var(--so-radius);padding:12px 14px;min-width:0}
-.so-scenario header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.so-scenario header h3{font-size:13px;flex:1}
-.so-scenario header b{font-size:18px;font-variant-numeric:tabular-nums}
-.so-scenario header .ui-icon{width:16px;height:16px;color:var(--muted)}
-.so-scenario-price{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;margin-bottom:2px}
-.so-scenario small{display:block;font-size:11px;color:var(--muted);margin-bottom:6px}
 
 #so-insight{min-width:0}
 .so-filled path{fill:currentColor}
@@ -257,9 +249,6 @@ html:not([data-layout="classic"]) .so-empty-card{display:none}
 .so-compact .so-line b{flex:1;min-width:0;white-space:nowrap}
 .so-compact .so-chip{margin:3px 0 1px;font-size:12px}
 .so-compact small{display:block;font-size:10.5px;color:var(--muted)}
-.so-now-price{display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
-.so-now-price b{font-size:18px;color:var(--text)}
-.so-now-price span{font-weight:700}
 .so-table-tall th[scope="row"]{text-align:left}
 
 /* 로딩 뼈대와 오류 아이콘 */
@@ -281,7 +270,6 @@ html:not([data-layout="classic"]) #state-error h2{color:var(--text)!important;fo
 /* 기존 화면: 새 패널만 조용히 붙인다. */
 html[data-layout="classic"] #state-empty>.so-watch .so-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));column-gap:16px}
 
-@media(max-width:900px){.so-scenarios{grid-template-columns:minmax(0,1fr)}}
 
 /* ══ 터미널 ════════════════════════════════════════════════════════
    짙은 남색 · 아이콘 레일 · 오른쪽 상시 패널 · 고정폭 숫자 · 4px 모서리 */
@@ -294,7 +282,7 @@ html[data-layout="terminal"][data-theme="light"]{
   --bg:#e9edf3;--surface:#ffffff;--surface-2:#f5f7fa;--surface-3:#e9edf4;--surface-4:#d6dde9;--line:#c9d2e0;--line-soft:#dde3ed;
   --text:#0c1424;--muted:#4f5d74;--fainter:#59647a;--primary:#135a9f;--link:#10579d}
 html[data-layout="terminal"] body{font-size:13px}
-html[data-layout="terminal"] :is(.card,.metric-card,.tab-btn,input,select,#analyze-btn,.ticker,.mkt-btn,.so-panel,.so-index,.so-scenario,.so-seg,.so-seg button){border-radius:4px}
+html[data-layout="terminal"] :is(.card,.metric-card,.tab-btn,input,select,#analyze-btn,.ticker,.mkt-btn,.so-panel,.so-index,.so-seg,.so-seg button){border-radius:4px}
 html[data-layout="terminal"] :is(.card,.metric-card){padding:10px 12px}
 html[data-layout="terminal"] .card{margin-bottom:8px}
 html[data-layout="terminal"] :is(#r-price,.m-value,.so-row-num,.so-index-num,.so-table td,.so-stats dd,.so-facts dd,.iv-readout,.so-statusline){font-family:var(--so-mono)}
@@ -351,7 +339,7 @@ html[data-layout="meridian"][data-theme="dark"]{
   --surface-hover:#283531;--line:#283330;--line-soft:#1f2927;--text:#ecf2ef;--text-2:#cbd6d1;--text-3:#b4c1bc;--muted:#96a7a1;--faint:#8b9c96;--fainter:#82938d;
   --primary:#17766c;--link:#62cbbd;--so-forecast:#2a9bb0;--so-shadow:none}
 html[data-layout="meridian"] :is(.so-panel-head h2,#r-title,.core-title,.wf-title,.card-title,.so-brand,.so-verdict b){font-family:"Iowan Old Style","Palatino Linotype","Book Antiqua","Noto Serif KR","AppleMyungjo",Georgia,serif;letter-spacing:-.005em}
-html[data-layout="meridian"] :is(.card,.metric-card,.so-scenario){border-radius:16px;box-shadow:var(--so-shadow)}
+html[data-layout="meridian"] :is(.card,.metric-card){border-radius:16px;box-shadow:var(--so-shadow)}
 html[data-layout="meridian"] .card{padding:22px}
 html[data-layout="meridian"] :is(#analyze-btn,.tab-btn,input,.topbar #ticker-input){border-radius:999px}
 html[data-layout="meridian"] #r-title{font-size:30px}
@@ -395,8 +383,19 @@ html[data-layout="horizon"][data-theme="light"]{
   --text:#14171c;--muted:#565e6c;--faint:#565e74;--fainter:#5f6880;--primary:#1f5ab8;--link:#1d55ad;--so-forecast:#2a78d6}
 html[data-layout="horizon"] .so-panel{padding:16px 18px}
 html[data-layout="horizon"] .so-panel-head h2{font-size:15px}
-html[data-layout="horizon"] .so-hero{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;align-items:start}
-html[data-layout="horizon"] .so-hero-side{min-width:0}
+/* 그래프 아래의 방향·신호 신뢰도 — 가로로 긴 두 칸, 칸 안도 좌우로 나눈다. */
+html[data-layout="horizon"] .so-summary{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px;align-items:stretch}
+html[data-layout="horizon"] .so-i-fan .so-table-wrap,html[data-layout="horizon"] .so-i-fan .so-table-tall{margin-top:10px}
+.so-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+.so-split .so-prob{margin-top:0}
+.so-split-gauge{grid-template-columns:minmax(0,170px) minmax(0,1fr);align-items:center}
+.so-risk-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+.so-risk-chip{font-size:11.5px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 9px;white-space:nowrap}
+.so-risk-chip b{color:var(--text)}
+.so-risk-1 b{color:var(--green)}.so-risk-2 b{color:var(--amber)}.so-risk-3 b{color:var(--red)}
+.so-more{border:0;background:transparent;color:var(--link);font:inherit;font-size:12px;cursor:pointer;min-height:28px;padding:0 2px}
+@media(max-width:1200px){html[data-layout="horizon"] .so-summary{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.so-split,.so-split-gauge{grid-template-columns:minmax(0,1fr);gap:10px}}
 html[data-layout="horizon"] .so-i-fan .so-panel-head h2{font-size:17px}
 html[data-layout="horizon"] .so-index-grid{grid-template-columns:1fr}
 /* 주간 예측을 불러오는 동안 카드 줄 높이를 비워 두어 아래 구간이 밀리지 않게 한다. */
@@ -422,9 +421,9 @@ html[data-layout="horizon"] #weekly-forecast:has(>#wf-loading:not([hidden])){min
 .so-context.so-context-floating{position:fixed;z-index:121;top:8px;left:10px;right:10px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 html[data-so-context] #market-ticker{display:none}
 /* 요약에서 올라올 때 상단바에 가리지 않게 */
-html[data-layout="horizon"] :is(#so-i-fan,#so-i-risk){scroll-margin-top:10px}
-@media(min-width:769px){html[data-layout="horizon"] :is(#so-i-fan,#so-i-risk){scroll-margin-top:76px}}
-@media(min-width:769px) and (max-width:1024px){html[data-layout="horizon"] :is(#so-i-fan,#so-i-risk){scroll-margin-top:118px}}
+html[data-layout="horizon"] :is(#so-i-fan,#result-tabs){scroll-margin-top:10px}
+@media(min-width:769px){html[data-layout="horizon"] :is(#so-i-fan,#result-tabs){scroll-margin-top:76px}}
+@media(min-width:769px) and (max-width:1024px){html[data-layout="horizon"] :is(#so-i-fan,#result-tabs){scroll-margin-top:118px}}
 /* 좁은 결과 화면: 값 카드는 낮게, 진단 항목은 두 칸으로 */
 html[data-layout="horizon"] .metrics-grid .metric-card{padding:10px 14px}
 html[data-layout="horizon"] .metrics-grid #r-price{font-size:19px}
@@ -442,13 +441,11 @@ html[data-layout="horizon"] .news-row:not(:has(img.news-thumb:not(.is-error))){g
 /* 여섯 칸짜리 요약은 한 칸만 다음 줄로 밀리지 않게 3열 또는 6열 */
 html[data-layout="horizon"] .co-grid:has(>:nth-child(6):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
 @media(min-width:1400px){html[data-layout="horizon"] .co-grid:has(>:nth-child(6):last-child){grid-template-columns:repeat(6,minmax(0,1fr))}}
-@media(max-width:1500px){
-  html[data-layout="horizon"] .so-hero{grid-template-columns:minmax(0,1fr)}
-  html[data-layout="horizon"] .so-hero-side{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-}
-@media(max-width:900px){html[data-layout="horizon"] .so-hero-side{grid-template-columns:minmax(0,1fr);gap:0}}
 @media(min-width:769px){
   html[data-layout="horizon"] #sidebar{width:228px}
+  /* 현재가·거래량·ATR·외부 요약을 그래프 위의 낮은 한 줄로 — 먼저 읽는 값 */
+  html[data-layout="horizon"] .metrics-grid{grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.6fr);gap:10px;margin-bottom:14px}
+  html[data-layout="horizon"] .metrics-grid>.metric-card{grid-column:auto}
 }
 
 @media(prefers-reduced-motion:reduce){.so-skeleton i{animation:none!important}}
