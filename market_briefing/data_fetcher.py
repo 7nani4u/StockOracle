@@ -33,6 +33,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .deadline_cache import Source, SourcePool
+from .market_board import fetch_market_board, has_board
 from .core_summary import headline_impact
 from .news_events import annotate as annotate_news
 
@@ -1190,7 +1191,7 @@ def _pending_indices() -> dict[str, Any]:
 def fetch_macro_context(force: bool = False) -> dict:
     """거시 지표를 출처별로 수집한다. 느린 출처가 있어도 마감 시간 안에 돌아온다.
 
-    - 6개 출처를 병렬 수집하고 출처별로 저장(장중 3분 / 미국장 5분 / 장 외 10분).
+    - 7개 출처를 병렬 수집하고 출처별로 저장(장중 3분 / 미국장 5분 / 장 외 10분).
     - 실패는 이전 정상값을 덮어쓰지 않는다. 이전 값을 쓸 때는 source_status 에 'stale' 과 받은 시각을 남긴다.
       국내 지수의 이전 값은 30분까지만 쓰고 '갱신 지연'으로 표시한다.
 
@@ -1202,6 +1203,7 @@ def fetch_macro_context(force: bool = False) -> dict:
         "overnight":  list,   # 해외 시장(지수 + 원자재·달러를 합친 목록)
         "crypto_krw": dict,   # BTC / ETH
         "news":       list,   # 거시 뉴스
+        "board":      dict,   # 시장 현황 카드(지수 흐름·코스피 수급)
         "source_status": dict,  # 출처별 {state, as_of, age_seconds}
         "partial": bool,        # fresh 가 아닌 출처가 있는지
         "refresh_after_seconds": int,
@@ -1215,6 +1217,7 @@ def fetch_macro_context(force: bool = False) -> dict:
         "commodities": Source(fetch_overnight_commodities, ttl, 6 * 3600, default=list),
         "crypto_krw": Source(fetch_upbit_crypto, ttl, 15 * 60, default=dict),
         "news":       Source(fetch_macro_news, ttl, 6 * 3600, default=list),
+        "board":      Source(fetch_market_board, ttl, 6 * 3600, has_board, dict),
     }
     collected = _MACRO_POOL.collect(
         sources, soft_wait=_MACRO_SOFT_WAIT, hard_wait=_MACRO_HARD_WAIT,

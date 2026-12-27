@@ -3615,13 +3615,15 @@ def fetch_arty_daily_data(ticker: str, market: str) -> Dict | None:
             provider_symbol = candidate.split(".", 1)[0] if market == "KRX" else candidate
             holder: Dict[str, Any] = {}
 
-            def _load_fdr() -> None:
+            # 제한 시간을 넘긴 스레드는 다음 후보를 도는 동안에도 살아 있으므로 값을 인자로 묶는다.
+            # (지금은 후보들의 provider_symbol 이 같아 결과가 달라지지는 않는다.)
+            def _load_fdr(symbol: str = provider_symbol, out: Dict[str, Any] = holder) -> None:
                 try:
                     import FinanceDataReader as fdr
                     start = str((pd.Timestamp.now() - pd.DateOffset(years=3, days=10)).date())
-                    holder["frame"] = fdr.DataReader(provider_symbol, start)
+                    out["frame"] = fdr.DataReader(symbol, start)
                 except Exception as exc:
-                    holder["error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
+                    out["error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
 
             worker = threading.Thread(target=_load_fdr, daemon=True)
             worker.start()
@@ -22325,15 +22327,24 @@ input::placeholder{color:var(--fainter)}
   #market-drawer{width:100%;max-width:100vw}
   #market-drawer.open{transform:translateX(0)}
 }
-.core-indices{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:0}
-.core-index-card{
-  background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;
-  transition:border-color .15s
-}
-.core-index-card:hover{border-color:var(--blue)}
-.ci-name{font-size:11px;color:var(--muted);margin-bottom:3px;font-weight:500}
-.ci-val{font-size:17px;font-weight:700}
-.ci-chg{font-size:12px;font-weight:600;margin-top:2px}
+.core-indices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+#core-indices .core-index-card{background:var(--surface);border:0;border-radius:0;box-shadow:none;padding:12px 14px 10px;min-width:0;display:flex;flex-direction:column}
+.mb-head{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.ci-name{font-size:12.5px;color:var(--text);font-weight:700}
+.mb-date{font-size:11px;color:var(--muted)}
+.mb-sub{font-size:11px;color:var(--muted);margin-top:1px}
+.mb-value{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:8px;margin:6px 0 8px;min-height:27px}
+.ci-val{font-size:18px;font-weight:700;white-space:nowrap}
+.ci-val.mb-missing{font-size:13px;color:var(--muted);font-weight:600}
+.ci-chg{font-size:12px;font-weight:700;white-space:nowrap}
+.mb-spark{display:block;width:100%;height:46px;flex:none;margin-top:auto;overflow:visible}
+.mb-spark polygon{fill:currentColor;opacity:.16}
+.mb-spark polyline{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.mb-spark path{fill:none;stroke:currentColor;stroke-width:6;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.mb-foot{font-size:11.5px;font-weight:600;margin-top:6px}
+.mb-up{color:var(--red)}.mb-down{color:var(--blue)}.mb-flat{color:var(--muted)}
+.mb-note{font-size:11px;line-height:1.55;color:var(--muted);margin-top:6px;word-break:keep-all}
+.mb-note:empty{display:none}
 
 /* ── 📅 코스피·코스닥 주간 예측 (시장 현황 ↔ 업종별 흐름 사이) ── */
 #weekly-forecast{margin-top:16px}
@@ -22381,7 +22392,7 @@ input::placeholder{color:var(--fainter)}
 .wf-hit{color:var(--green);font-weight:700}
 .wf-miss{color:var(--red);font-weight:700}
 .wf-closed-body{font-size:11px;color:var(--amber);text-align:center;padding:16px 4px 10px;line-height:1.5}
-.wf-sat-line{font-size:11px;color:var(--muted);line-height:1.55}
+.wf-sat-line{font-size:11px;color:var(--muted);line-height:1.55;word-break:keep-all}
 .wf-sat-line b{color:var(--text-2)}
 .wf-detail{margin-top:8px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .wf-detail:empty{display:none}
@@ -22613,20 +22624,20 @@ input::placeholder{color:var(--fainter)}
 .peer-selected{padding:13px;background:var(--bg);border:1px solid var(--line);border-radius:9px;font-size:12px;line-height:1.65}
 .peer-scope{font-size:11px;color:var(--faint);line-height:1.55;padding:1px 2px}
 @media(max-width:900px){
-  .core-indices{grid-template-columns:repeat(3,1fr)}
+  .core-indices{grid-template-columns:repeat(2,minmax(0,1fr))}
   .signal-matrix{grid-template-columns:1fr}
   .peer-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   .peer-row{grid-template-columns:minmax(120px,1.2fr) minmax(120px,1fr) 68px 68px}
 }
 @media(max-width:600px){
-  .core-indices{grid-template-columns:repeat(3,1fr)}
+  #core-indices .core-index-card{padding:10px 10px 8px}
+  .ci-val{font-size:16px}
   .home-section-title{font-size:13px}
   .peer-prob-grid{grid-template-columns:1fr}
   .peer-row{grid-template-columns:minmax(0,1fr) minmax(105px,.8fr)}
   .peer-return{display:none}
   .peer-prob-value{font-size:23px}
 }
-@media(max-width:400px){.core-indices{grid-template-columns:repeat(2,1fr)}}
 
 /* ── 🔔 알림 시스템 ── */
 .alert-bell-btn{display:flex;align-items:center;gap:6px;width:100%;text-align:left;padding:9px 12px;background:var(--surface-3);border:1px solid var(--line);border-radius:8px;color:var(--muted);font-size:13px;cursor:pointer;transition:all .15s;position:relative;margin-top:6px}
@@ -22702,7 +22713,7 @@ input::placeholder{color:var(--fainter)}
 .alert-cfg-del:hover{color:var(--red);background:rgba(248,81,73,.1)}
 .alert-sheet-empty{text-align:center;padding:28px 0;color:var(--fainter);font-size:13px;line-height:1.8}
 /* 토스트 */
-#alert-toast-container{position:fixed;top:14px;right:14px;z-index:60;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+#alert-toast-container{position:fixed;top:14px;right:14px;z-index:1300;display:flex;flex-direction:column;gap:8px;pointer-events:none}
 .alert-toast{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:210px;max-width:280px;box-shadow:0 8px 24px rgba(0,0,0,.4);display:flex;gap:10px;align-items:flex-start;opacity:0;transform:translateX(40px);transition:opacity .3s,transform .3s;pointer-events:auto}
 .alert-toast.visible{opacity:1;transform:translateX(0)}
 .alert-toast-icon{font-size:18px;flex-shrink:0;line-height:1.3}
@@ -23136,6 +23147,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
             </button>
           </div>
           <div class="core-indices" id="core-indices"></div>
+          <p class="mb-note" id="core-board-note"></p>
         </div>
         <div id="core-error" style="display:none;text-align:center;padding:20px;color:var(--fainter);font-size:13px">
           시장 데이터를 불러오지 못했습니다
@@ -28104,7 +28116,7 @@ window.addEventListener('offline', () => _homeFeeds.forEach(feed => feed.offline
 // ═══════════════════════════════════════════════════════════════
 const _CORE_CACHE_KEY = 'stockoracle:market-core:v1';
 const _CORE_CACHE_MAX_AGE = 6 * 60 * 60 * 1000;   // 저장값은 시각 표시와 함께 6시간까지만 첫 화면에 쓴다
-const _CORE_SOURCE_NAMES = {indices: '지수', overnight: '해외', commodities: '원자재·달러', fx: '환율', crypto_krw: '가상자산', news: '뉴스'};
+const _CORE_SOURCE_NAMES = {indices: '지수', overnight: '해외', commodities: '원자재·달러', fx: '환율', crypto_krw: '가상자산', news: '뉴스', board: '수급·지수 흐름'};
 let _coreFeedInstance = null;
 let _coreFromCache = false;
 
@@ -28173,6 +28185,10 @@ function _coreApply(d) {
     view.overnight = (d.overnight || []).concat((previous.overnight || []).filter(item => !received.has(item.symbol)));
   }
   if (previous && !(d.fx || []).length && (previous.fx || []).length) keep(['fx']);
+  if (previous && previous.board) {   // 지수 흐름·수급도 빠진 칸은 보이던 값을 남긴다.
+    const old = previous.board, next = d.board || {};
+    view.board = {...old, ...next, indices: {...old.indices, ...next.indices}, flows: {...old.flows, ...next.flows}};
+  }
   if (previous && !(d.top_news || []).length && (previous.top_news || []).length) { keep(['top_news']); kept.push('뉴스'); }
   renderMarketCore(view);
   _coreShow('content');
@@ -28285,34 +28301,7 @@ function renderMarketCore(d) {
   if (vixTxt) { vixBadge.textContent = vixTxt; vixBadge.style.display = ''; }
   else        { vixBadge.style.display = 'none'; }
 
-  // 국내 지수 3종 (KOSPI / KOSDAQ / KOSPI200)
-  const indices   = d.indices || {};
-  const idxOrder  = ['KOSPI', 'KOSDAQ', 'KOSPI200'];
-  const idxLabels = { KOSPI: '코스피', KOSDAQ: '코스닥', KOSPI200: 'KOSPI 200' };
-  document.getElementById('core-indices').innerHTML = idxOrder.map(k => {
-    const idx = indices[k] || {};
-    if (idx.available === false || !idx.value) {
-      const reason = _escPrediction(idx.unavailable_reason || '원본 데이터 미수신');
-      const state = idx.market_status === '수신 중' ? '수신 중…' : '데이터 미수신';
-      return `<div class="core-index-card" title="${reason}">
-        <div class="ci-name">${idxLabels[k] || k}</div>
-        <div class="ci-val" style="color:var(--muted);font-size:13px">${state}</div>
-        <div class="ci-chg" style="color:var(--fainter)">—</div>
-      </div>`;
-    }
-    const up  = idx.direction === 'up';
-    const clr = up ? 'var(--red)' : idx.direction === 'down' ? 'var(--blue)' : 'var(--muted)';
-    const arrow = up ? '▲' : idx.direction === 'down' ? '▼' : '—';
-    const changes = [idx.change_abs, idx.change_pct ? `(${idx.change_pct})` : ''].filter(Boolean).join(' ');
-    const basis = [idx.source, idx.market_status, idx.as_of ? new Date(idx.as_of).toLocaleString('ko-KR') : '']
-      .filter(Boolean).join(' · ');
-    const prev = idx.prev_close != null ? `전일 종가 ${Number(idx.prev_close).toLocaleString('ko-KR', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
-    return `<div class="core-index-card" title="${_escPrediction([basis, prev].filter(Boolean).join(' · '))}">
-      <div class="ci-name">${idxLabels[k] || k}</div>
-      <div class="ci-val">${_escPrediction(idx.value)}</div>
-      <div class="ci-chg" style="color:${clr}">${arrow} ${_escPrediction(changes)}</div>
-    </div>`;
-  }).join('');
+  renderMarketBoard(d);
 
   // 주요 뉴스 (최대 6건) — #market-news 섹션 안의 #core-news에 렌더
   const news   = (d.top_news || []).slice(0, 6);
@@ -28337,6 +28326,104 @@ function renderMarketCore(d) {
   if (currentData && currentData.prediction_outlook) {
     renderPredictionSections(currentData, currentData.market === 'KRX');
     refreshPeerIndustryTabFromCache();
+  }
+}
+
+// ── 시장 현황 카드: 코스피·코스닥 지수 흐름, 코스피 외국인·기관 순매수 ──
+// 지수 값은 d.indices(실시간), 흐름·수급은 d.board(일자별)를 쓴다. 서버가 주지 않은 값은 만들지 않는다.
+function _boardNum(value) {
+  return value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
+}
+function _boardTone(value) {
+  const n = _boardNum(value);
+  return n > 0 ? 'mb-up' : n < 0 ? 'mb-down' : 'mb-flat';
+}
+// 원 단위 → '+1.6조원' · '−3,987억원'
+function _boardWon(value) {
+  const n = _boardNum(value);
+  if (n == null) return '—';
+  const eok = Math.round(Math.abs(n) / 1e8);
+  const sign = !eok ? '' : n > 0 ? '+' : '−';
+  return sign + (eok >= 10000 ? (eok / 10000).toFixed(1) + '조원' : eok.toLocaleString('ko-KR') + '억원');
+}
+function _boardPct(value, digits) {
+  const n = _boardNum(value);
+  if (n == null) return '';
+  const text = Math.abs(n).toFixed(digits);
+  return (!Number(text) ? '' : n > 0 ? '+' : '−') + text + '%';
+}
+function _boardDate(value) {
+  const found = /^\d{4}-(\d{2})-(\d{2})/.exec(String(value || ''));
+  return found ? `${found[1]}/${found[2]}` : '';
+}
+function _boardSpark(values, tone) {
+  const data = (values || []).map(_boardNum).filter(v => v != null);
+  if (data.length < 2) return '<div class="mb-spark"></div>';
+  const low = Math.min(...data), span = (Math.max(...data) - low) || 1;
+  const points = data.map((v, i) => `${(i / (data.length - 1) * 98 + 1).toFixed(2)},${(36 - (v - low) / span * 32).toFixed(2)}`);
+  const [x, y] = points[points.length - 1].split(',');
+  return `<svg class="mb-spark ${tone}" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">`
+    + `<polygon points="1,40 ${points.join(' ')} 99,40"/><polyline points="${points.join(' ')}"/><path d="M${x} ${y}h0"/></svg>`;
+}
+function _boardCard(card) {
+  return `<div class="core-index-card" title="${_escPrediction(card.tip)}">
+    <div class="mb-head"><span class="ci-name">${card.title}</span><span class="mb-date">${card.date || ''}</span></div>
+    <div class="mb-sub">${card.sub}</div>
+    <div class="mb-value">${card.value}</div>
+    ${card.spark || '<div class="mb-spark"></div>'}
+    <div class="mb-foot ${card.footTone || 'mb-flat'}">${card.foot || '&nbsp;'}</div>
+  </div>`;
+}
+function _boardIndexCard(title, idx, block) {
+  const live = idx.available !== false && !!idx.value;
+  const close = _boardNum(block.close);
+  if (!live && close == null) {
+    const state = idx.market_status === '수신 중' ? '수신 중…' : '데이터 미수신';
+    return _boardCard({title, sub: '지수', value: `<span class="ci-val mb-missing">${state}</span>`,
+      tip: idx.unavailable_reason || '원본 데이터 미수신'});
+  }
+  const value = live ? idx.value
+    : close.toLocaleString('ko-KR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const change = live ? String(idx.change_pct || '').replace(/^-/, '−') : _boardPct(block.change_pct, 2);
+  const tone = live ? (idx.direction === 'up' ? 'mb-up' : idx.direction === 'down' ? 'mb-down' : 'mb-flat')
+    : _boardTone(block.change_pct);
+  const period = _boardNum(block.period_pct);
+  const tip = [live ? idx.source : '지수 현재가 미수신 · 일봉 종가', live ? idx.market_status : '',
+    live && idx.change_abs ? `전일 대비 ${idx.change_abs}` : '',
+    idx.prev_close != null ? `전일 종가 ${Number(idx.prev_close).toLocaleString('ko-KR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : '',
+    block.source ? `흐름 ${block.source}` : ''].filter(Boolean).join(' · ');
+  return _boardCard({title, sub: '지수', date: _boardDate(live ? idx.trade_date || block.date || idx.as_of : block.date),
+    value: `<span class="ci-val">${_escPrediction(value)}</span><span class="ci-chg ${tone}">${_escPrediction(change)}</span>`,
+    spark: _boardSpark(block.spark, _boardTone(period)),
+    foot: period == null ? '' : `석 달 ${_boardPct(period, 1)}`, footTone: _boardTone(period), tip});
+}
+function _boardFlowCard(title, flow, pending) {
+  if (!flow) {
+    return _boardCard({title, sub: '코스피', value: `<span class="ci-val mb-missing">${pending ? '수신 중…' : '데이터 미수신'}</span>`,
+      tip: '투자자별 순매수 원본 응답 없음'});
+  }
+  const short = _boardNum(flow.sum_short), period = _boardNum(flow.sum_period);
+  return _boardCard({title, sub: flow.provisional ? '코스피 · 잠정' : '코스피', date: _boardDate(flow.date),
+    value: `<span class="ci-val">${_boardWon(flow.today)}</span>`
+      + (short == null ? '' : `<span class="ci-chg ${_boardTone(short)}">5일 ${_boardWon(short)}</span>`),
+    spark: _boardSpark(flow.spark, _boardTone(period)),
+    foot: period == null ? '석 달 누적 자료 없음' : `석 달 누적 ${_boardWon(period)}`, footTone: _boardTone(period),
+    tip: `${flow.source || ''} · ${flow.date || ''} 순매수대금 · 그래프는 석 달 누적`});
+}
+function renderMarketBoard(d) {
+  const indices = d.indices || {}, board = d.board || {};
+  const blocks = board.indices || {}, flows = board.flows || {};
+  const pending = (((d.data_status || {}).board) || {}).state === 'pending';
+  document.getElementById('core-indices').innerHTML =
+    _boardIndexCard('코스피', indices.KOSPI || {}, blocks.KOSPI || {})
+    + _boardIndexCard('코스닥', indices.KOSDAQ || {}, blocks.KOSDAQ || {})
+    + _boardFlowCard('외국인 순매수', flows.foreign, pending)
+    + _boardFlowCard('기관 순매수', flows.inst, pending);
+  const note = document.getElementById('core-board-note');
+  if (note) {
+    note.textContent = Object.keys(flows).length
+      ? '석 달 = 최근 63거래일. 순매수는 지난 흐름입니다. 2016~2026년 코스피 검증에서 이후 1·5·20거래일 방향을 가려내지 못했습니다.'
+      : '';
   }
 }
 
@@ -30945,6 +31032,8 @@ initAlerts();       // 🔔 알림 시스템 초기화
   // ── touchstart ──
   document.addEventListener('touchstart', function(e) {
     if (busy) return;
+    // 서랍·시트 안에서 쓸어 내리는 것은 그 안의 스크롤이다. 새로고침으로 가로채지 않는다.
+    if (e.target.closest && e.target.closest('#market-drawer,#market-drawer-overlay,#so-dock,.so-dock-scrim,#alert-sheet,#alert-sheet-backdrop,#alert-modal,#sidebar,#mob-overlay')) return;
     if (atTop()) {
       startY   = e.touches[0].clientY;
       pulling  = true;
@@ -32531,8 +32620,12 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
     handler_self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://finance.naver.com https://query1.finance.yahoo.com https://query2.finance.yahoo.com;")
     handler_self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
 
-    handler_self.end_headers()
-    handler_self.wfile.write(body)
+    try:
+        handler_self.end_headers()
+        handler_self.wfile.write(body)
+    except (BrokenPipeError, ConnectionResetError):
+        # 받는 쪽이 먼저 끊었다(새로고침·화면 이동). 다시 보낼 곳이 없으므로 연결만 닫는다.
+        handler_self.close_connection = True
 
 
 # ── 첫 실제 요청 시 랭킹 캐시 지연 예열 (백그라운드) ───────────────────────
@@ -32668,6 +32761,10 @@ def _serve_asset(handler_self, name: str, requested_version: Optional[str]) -> N
     _send(handler_self, body, 200, content_type, cache_override=_web_assets.cache_control(requested_version))
 
 
+# POST 본문은 티커·단가나 분석 메시지 한 통이다. 이보다 큰 본문은 읽지 않는다.
+MAX_POST_BYTES = 256 * 1024
+
+
 class handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         # 개인 입력(자본금·진입가)이 주소에 실리는 경로는 물음표 뒤를 로그에 남기지 않는다.
@@ -32680,15 +32777,24 @@ class handler(BaseHTTPRequestHandler):
         try:
             parsed = urlparse(self.path)
             path   = parsed.path.rstrip("/") or "/"
-            length = int(self.headers.get("Content-Length", 0) or 0)
-            raw    = self.rfile.read(length) if length > 0 else b""
+            try:
+                length = int(self.headers.get("Content-Length", 0) or 0)
+            except ValueError:
+                length = -1
+            if not 0 <= length <= MAX_POST_BYTES:
+                self.close_connection = True   # 읽지 않은 본문이 남은 연결은 다시 쓰지 않는다.
+                return _send(self, {"ok": False, "error": "요청 본문이 너무 크거나 길이 표시가 잘못되었습니다."},
+                             status=413 if length > 0 else 400)
+            raw    = self.rfile.read(length) if length else b""
             try:
                 payload = json.loads(raw.decode("utf-8")) if raw else {}
             except Exception:
                 payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
 
             if path == "/api/trade-signal":
-                return _send(self, _trade_signal_request(payload if isinstance(payload, dict) else {}))
+                return _send(self, _trade_signal_request(payload))
 
             if path == "/api/telegram/send":
                 if not _tg_same_origin(self):
@@ -32700,7 +32806,8 @@ class handler(BaseHTTPRequestHandler):
                     return _send(self, {"ok": False, "error": "요청이 너무 잦습니다. 잠시 후 다시 시도해주세요."}, status=429)
                 if not _tg_key_ok(self):
                     return _send(self, {"ok": False, "need_key": True, "error": "전송 암호가 필요합니다."}, status=401)
-                text = (payload.get("text") or "").strip()
+                text = payload.get("text")
+                text = text.strip() if isinstance(text, str) else ""
                 if not text:
                     # 클라이언트 입력 오류 → 400 (게이트웨이 오류 502가 아님)
                     return _send(self, {"ok": False, "error": "전송할 분석 결과가 없습니다."}, status=400)

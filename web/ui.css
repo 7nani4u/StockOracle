@@ -160,7 +160,7 @@
 .so-watch-toggle{display:flex;align-items:center;gap:5px}
 .so-watch-toggle[hidden]{display:none}
 .so-watch-toggle .ui-icon{width:14px;height:14px}
-.so-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:400;max-width:min(92vw,460px);background:var(--surface-4);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 16px;font-size:12.5px;word-break:keep-all;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.so-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:1300;max-width:min(92vw,460px);background:var(--surface-4);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 16px;font-size:12.5px;word-break:keep-all;box-shadow:0 10px 30px rgba(0,0,0,.3)}
 
 .so-picker{position:relative;flex-shrink:0}
 .so-picker-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:300;width:232px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:5px;box-shadow:0 14px 40px rgba(0,0,0,.35)}
@@ -171,7 +171,34 @@
 .so-picker-menu b{display:block;font-size:13px}
 .so-picker-menu small{display:block;font-size:11px;color:var(--muted)}
 
-#so-dock{display:none}
+/* ── 오른쪽 서랍: 관심 종목 · 시장 국면 (터미널·예측). 평소에는 숨고 손잡이를 누르면 밀려 나온다 ── */
+#so-dock{position:fixed;top:0;right:0;bottom:0;z-index:1151;width:min(360px,92vw);overflow-y:auto;overscroll-behavior:contain;padding:0 12px calc(24px + env(safe-area-inset-bottom));background:var(--surface-deep);border-left:1px solid var(--line);transform:translateX(100%);visibility:hidden;transition:transform .28s cubic-bezier(.4,0,.2,1),visibility 0s .28s}
+#so-dock.open{transform:none;visibility:visible;box-shadow:-10px 0 32px rgba(0,0,0,.4);transition:transform .28s cubic-bezier(.4,0,.2,1)}
+/* 서랍에서 종목을 고른 뒤 본문으로 옮긴 초점이 화면 전체에 테두리를 두르지 않게 */
+#main:focus:not(:focus-visible){outline:none}
+#so-dock:not([data-view="watch"]) #so-watch,#so-dock:not([data-view="regime"]) #so-regime{display:none}
+.so-dock-bar{position:sticky;top:0;z-index:2;display:flex;justify-content:flex-end;padding:8px 0;background:var(--surface-deep)}
+.so-dock-scrim{position:fixed;inset:0;z-index:1150;background:rgba(0,0,0,.45);opacity:0;visibility:hidden;transition:opacity .28s,visibility 0s .28s}
+html[data-so-drawer] .so-dock-scrim{opacity:1;visibility:visible;transition:opacity .28s}
+.so-handles{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:35;display:flex;flex-direction:column;gap:8px;transition:right .28s cubic-bezier(.4,0,.2,1)}
+.so-handles button{display:flex;align-items:center;justify-content:center;gap:6px;writing-mode:vertical-rl;width:30px;padding:12px 0;border:1px solid var(--line);border-right:0;border-radius:10px 0 0 10px;background:var(--surface);color:var(--text);font:inherit;font-size:12px;font-weight:700;letter-spacing:.04em;cursor:pointer;box-shadow:-3px 3px 12px rgba(0,0,0,.18)}
+.so-handles button:hover{background:var(--surface-3)}
+.so-handles button[aria-expanded="true"]{background:var(--primary);border-color:var(--primary);color:#fff}
+.so-handle-count{writing-mode:horizontal-tb;min-width:18px;padding:0 4px;border-radius:9px;background:var(--surface-4);color:var(--text);font-size:10.5px;line-height:18px;text-align:center;letter-spacing:0}
+.so-handle-count:empty{display:none}
+html[data-so-drawer] .so-handles{z-index:1152;right:min(360px,92vw)}
+@media(min-width:769px){
+  html[data-so-ready]:is([data-layout="terminal"],[data-layout="horizon"]) #main{margin-right:30px}
+}
+/* 좁은 화면: 세로 손잡이는 본문을 가리므로 하단 탭바 위의 작은 단추로 둔다. */
+@media(max-width:768px){
+  .so-handles{top:auto;bottom:calc(68px + env(safe-area-inset-bottom));right:10px;transform:none;flex-direction:row}
+  .so-handles button{writing-mode:horizontal-tb;width:auto;min-height:40px;padding:0 14px;border-right:1px solid var(--line);border-radius:999px;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+  html[data-so-drawer] .so-handles{display:none}
+  html[data-so-ready]:is([data-layout="terminal"],[data-layout="horizon"]) #main{padding-bottom:124px}
+  html:is([data-layout="terminal"],[data-layout="horizon"]) .so-toast{bottom:122px}
+}
+
 /* 배치 스크립트가 패널을 끼워 넣기 전에 홈·사이드바를 그리면 화면이 밀린다. 준비될 때까지 잠깐 감추고,
  * 스크립트를 받지 못해도 2초 뒤에는 보이게 한다. */
 html:not([data-so-ready]) :is(#page-analysis,#sidebar){visibility:hidden;animation:so-reveal 0s 2s forwards}
@@ -288,12 +315,6 @@ html[data-layout="terminal"] .so-index-grid{grid-template-columns:1fr;gap:6px}
   html[data-layout="terminal"] .topbar{margin:0 -12px 10px;padding:7px 12px;background:var(--surface-deep);border-bottom:1px solid var(--line)}
   html[data-layout="terminal"] .so-statusline{display:flex;gap:18px;align-items:center;position:fixed;left:64px;right:0;bottom:0;height:26px;padding:0 12px;z-index:140;background:var(--surface-deep);border-top:1px solid var(--line);font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden}
   html[data-layout="terminal"] .so-statusline-note{margin-left:auto}
-}
-@media(min-width:1181px){
-  html[data-layout="terminal"] #so-dock{display:block;width:336px;flex-shrink:0;overflow-y:auto;padding:8px 8px 34px;border-left:1px solid var(--line);background:var(--surface-deep)}
-}
-@media(max-width:1180px){
-  html[data-layout="terminal"] #so-dock{display:block;margin-top:8px}
 }
 @media(max-width:900px){html[data-layout="terminal"] #so-insight{grid-template-columns:minmax(0,1fr)}}
 
@@ -415,12 +436,6 @@ html[data-layout="horizon"] .co-grid:has(>:nth-child(6):last-child){grid-templat
   html[data-layout="horizon"] .so-steps button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;border:0;background:transparent;color:var(--text);font-size:13px;font-weight:600;text-align:left;padding:4px 8px;border-radius:8px;cursor:pointer}
   html[data-layout="horizon"] .so-steps button:hover{background:var(--surface-3)}
   html[data-layout="horizon"] .so-steps span{display:flex;align-items:center;justify-content:center;width:23px;height:23px;border-radius:50%;border:1.5px solid var(--so-forecast);font-size:11.5px;flex-shrink:0}
-}
-@media(min-width:1181px){
-  html[data-layout="horizon"] #so-dock{display:block;width:312px;flex-shrink:0;overflow-y:auto;padding:12px 12px 24px;border-left:1px solid var(--line)}
-}
-@media(max-width:1180px){
-  html[data-layout="horizon"] #so-dock{display:block;margin-top:14px}
 }
 
 @media(prefers-reduced-motion:reduce){.so-skeleton i{animation:none!important}}

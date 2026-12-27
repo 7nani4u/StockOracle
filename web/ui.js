@@ -21,7 +21,6 @@
   const WATCH_MAX = 30;
   const SYMBOL_RE = /^([0-9][0-9A-Z]{5}\.(KS|KQ)|[A-Z][A-Z0-9]{0,9}([.\-][A-Z]{1,2})?)$/;
   const root = document.documentElement;
-  const narrow = window.matchMedia('(max-width: 1180px)');
 
   const state = {
     layout: currentLayout(),
@@ -162,6 +161,12 @@
   }
 
   function openSymbol(symbol) {
+    if (dockView()) {
+      closeDrawer({restore: false});
+      // 눌렀던 줄이 서랍과 함께 사라지므로 초점을 본문으로 옮긴다.
+      const main = document.getElementById('main');
+      if (main) main.focus({preventScroll: true});
+    }
     const input = document.getElementById('ticker-input');
     if (input) input.value = symbol;
     call('showPage', 'analysis');
@@ -219,6 +224,7 @@
 
   function renderWatch() {
     const items = watchList();
+    handleCount.textContent = items.length || '';
     const title = watch.head.querySelector('h2');
     title.textContent = '관심 종목';
     if (items.length) title.append(h('span', {class: 'so-count'}, items.length));
@@ -667,7 +673,7 @@
 
   // 예측 레이아웃의 '분석 순서' — 지금 화면에 있는 구간으로 옮겨 준다.
   const steps = h('ol', {class: 'so-steps', 'aria-label': '분석 순서'},
-    [['시장 국면', () => { goHome(); scrollTo_(regime.node); }],
+    [['시장 국면', event => openDrawer('regime', event.currentTarget)],
       ['종목 가격', () => toResult(document.getElementById('result-tabs'))],
       ['1개월 예측', () => toResult(document.getElementById('so-i-fan'))],
       ['위험 확인', () => toResult(document.getElementById('so-i-risk'))]]
@@ -719,6 +725,7 @@
     arrange();
     renderInsight();
     updateErrorTitle();
+    if (watchVisible()) refreshQuotes();
   }
   function applyChartPreset() {
     if (typeof _iv === 'undefined') return;
@@ -726,8 +733,55 @@
     if (_iv.data) { call('_ivControls'); call('_ivDraw'); }
   }
 
+  // ── 오른쪽 서랍(터미널·예측) ── 평소에는 숨겨 두고, 손잡이를 누르면 고른 패널만 밀려 나온다.
+  const DRAWER_LAYOUTS = ['terminal', 'horizon'];
+  const drawerMode = () => DRAWER_LAYOUTS.includes(state.layout);
+  const dockClose = iconButton('close', '패널 닫기', () => closeDrawer());
+  const dock = h('aside', {id: 'so-dock', role: 'dialog', 'aria-modal': 'true'}, h('div', {class: 'so-dock-bar'}, dockClose));
+  const scrim = h('div', {class: 'so-dock-scrim', onclick: () => closeDrawer()});
+  const handles = h('div', {class: 'so-handles'}, [['watch', '관심 종목'], ['regime', '시장 국면']].map(([view, label]) =>
+    h('button', {type: 'button', 'data-so-view': view, 'aria-controls': 'so-dock', 'aria-expanded': 'false',
+      onclick: event => { if (dockView() === view) closeDrawer(); else openDrawer(view, event.currentTarget); }}, label)));
+  const handleCount = h('b', {class: 'so-handle-count'});
+  handles.firstChild.append(handleCount);
+  let dockOpener = null;
+  const dockView = () => dock.classList.contains('open') ? dock.getAttribute('data-view') : '';
+  // 관심 종목 시세는 화면에 보일 때만 다시 묻는다.
+  const watchVisible = () => !drawerMode() || dockView() === 'watch';
+  function markDrawer() {
+    handles.querySelectorAll('button').forEach(button =>
+      button.setAttribute('aria-expanded', String(button.getAttribute('data-so-view') === dockView())));
+    const open = !!dockView();
+    if (open) root.setAttribute('data-so-drawer', dockView()); else root.removeAttribute('data-so-drawer');
+    // 서랍 뒤의 화면은 눌리지도, 키보드 초점을 받지도 않는다.
+    [document.getElementById('main'), document.getElementById('sidebar'), document.querySelector('.tabbar'), statusLine, context]
+      .forEach(node => { if (node) node.toggleAttribute('inert', open); });
+  }
+  function openDrawer(view, opener) {
+    if (!drawerMode()) return;
+    if (opener || !dockView()) dockOpener = opener || document.activeElement;   // 닫으면 마지막으로 누른 곳으로
+    dock.setAttribute('data-view', view);
+    dock.setAttribute('aria-labelledby', `so-${view}-title`);
+    dock.classList.add('open');
+    dock.scrollTop = 0;
+    document.body.style.overflow = 'hidden';
+    markDrawer();
+    dockClose.focus({preventScroll: true});
+    if (view === 'watch') refreshQuotes();
+  }
+  function closeDrawer(options) {
+    if (!dockView()) return;
+    const focusWasInside = dock.contains(document.activeElement) || document.activeElement === document.body;
+    dock.classList.remove('open');
+    document.body.style.overflow = '';
+    markDrawer();
+    if (focusWasInside && !(options && options.restore === false) && dockOpener && dockOpener.isConnected) {
+      dockOpener.focus({preventScroll: true});
+    }
+    dockOpener = null;
+  }
+
   // ── 배치 ──
-  const dock = h('aside', {id: 'so-dock', 'aria-label': '관심 종목과 시장 국면'});
   function arrange() {
     const main = document.getElementById('main');
     const home = document.getElementById('state-empty');
@@ -736,16 +790,17 @@
     const layout = state.layout;
     pickerMenu.querySelectorAll('[data-so-layout]').forEach(button =>
       button.setAttribute('aria-checked', String(button.getAttribute('data-so-layout') === layout)));
-    nav.remove(); steps.remove(); statusLine.remove(); dock.remove();
+    nav.remove(); steps.remove(); statusLine.remove();
     const core = document.getElementById('market-core');
     const weekly = document.getElementById('weekly-forecast');
     if (core && weekly) { if (layout === 'horizon') core.before(weekly); else core.after(weekly); }
-    if (layout === 'terminal' || layout === 'horizon') {
-      dock.append(watch.node, regime.node);
-      // 좁은 화면에는 오른쪽 열을 둘 자리가 없어 본문 아래에 둔다.
-      if (narrow.matches) main.append(dock);
-      else main.parentNode.insertBefore(dock, main.nextSibling);
+    if (drawerMode()) {
+      if (watch.node.parentNode !== dock) dock.append(watch.node, regime.node);
+      if (!dock.isConnected) document.body.append(scrim, dock);
+      if (!handles.isConnected) main.before(handles);
     } else {
+      closeDrawer({restore: false});
+      scrim.remove(); dock.remove(); handles.remove();
       // 관심 종목은 맨 위, 시장 국면은 시장 현황 바로 뒤.
       home.insertBefore(watch.node, home.firstChild);
       if (core && core.parentNode === home) home.insertBefore(regime.node, core.nextSibling);
@@ -871,15 +926,15 @@
     document.addEventListener('so:result', event => { state.result = event.detail; renderWatchToggle(); renderInsight(); });
     document.addEventListener('so:page', event => { activePage = event.detail; markNav(); queueContext(); });
     window.addEventListener('storage', event => { if (event.key === WATCH_KEY) { renderWatch(); renderWatchToggle(); refreshQuotes(); } });
-    narrow.addEventListener('change', arrange);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeDrawer(); });
     phone.addEventListener('change', renderInsight);
 
     applyChartPreset();
     arrange();
     renderWatch();
-    refreshQuotes();
+    if (watchVisible()) refreshQuotes();
     refreshTiming();
-    setInterval(() => { if (document.visibilityState === 'visible') refreshQuotes(); }, 60000);
+    setInterval(() => { if (document.visibilityState === 'visible' && watchVisible()) refreshQuotes(); }, 60000);
     setInterval(() => { if (document.visibilityState === 'visible') refreshTiming(); }, 600000);
     if (typeof currentData !== 'undefined' && currentData) { state.result = currentData; renderWatchToggle(); renderInsight(); }
     root.setAttribute('data-so-ready', '1');

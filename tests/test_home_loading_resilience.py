@@ -115,7 +115,8 @@ def macro(monkeypatch):
     for name, value in (("fetch_market_indices", _indices()), ("fetch_fx", [{"name": "USD"}]),
                         ("fetch_overnight_indices", [{"symbol": "^GSPC"}]),
                         ("fetch_overnight_commodities", [{"symbol": "CL=F"}]),
-                        ("fetch_upbit_crypto", {"BTC": 1}), ("fetch_macro_news", [{"title": "t"}])):
+                        ("fetch_upbit_crypto", {"BTC": 1}), ("fetch_macro_news", [{"title": "t"}]),
+                        ("fetch_market_board", {"indices": {"KOSPI": {}}, "flows": {}})):
         monkeypatch.setattr(data_fetcher, name, lambda value=value: value)
     yield monkeypatch
     data_fetcher._MACRO_POOL.clear()

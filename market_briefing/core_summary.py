@@ -210,6 +210,7 @@ def build_core_summary(macro_context: dict) -> dict:
           "overnight":     list[dict],   # 정규화된 해외 시장
           "fx":            list[dict],   # 환율
           "crypto_krw":    dict,
+          "board":         dict,         # 시장 현황 카드(지수 흐름·코스피 외국인·기관 순매수)
           "top_news":      list[dict],   # 거시 뉴스 (impact 자동 분류)
           "news_summary":  {             # 호재/악재/중립 카운트
               "positive": int, "negative": int, "neutral": int
@@ -253,6 +254,7 @@ def build_core_summary(macro_context: dict) -> dict:
         "overnight":    overnight,
         "fx":           macro_context.get("fx") or [],
         "crypto_krw":   macro_context.get("crypto_krw") or {},
+        "board":        macro_context.get("board") or {},
         "top_news":     news,
         "news_summary": news_counts,
         "mood_axes":    MOOD_AXES,

@@ -1,0 +1,696 @@
+{
+ "market": "KOSPI",
+ "source": "다음 금융",
+ "first": "2016-05-13",
+ "last": "2026-12-24",
+ "sessions": 2606,
+ "tests": 36,
+ "distinct": 0,
+ "note": "차이의 95% 구간이 0 을 포함하면 우연과 구분되지 않는다. 구분되는 조합이 있어도 36번 검정 중 하나임을 감안할 것.",
+ "results": [
+  {
+   "investor": "foreign",
+   "lag": 0,
+   "window": 1,
+   "horizon": 1,
+   "samples": 2605,
+   "up_after_buy_pct": 54.4,
+   "up_after_sell_pct": 55.2,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -4.7,
+    3.1
+   ],
+   "half_diffs_pctp": [
+    -1.0,
+    -0.6
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 0,
+   "window": 1,
+   "horizon": 5,
+   "samples": 2601,
+   "up_after_buy_pct": 56.0,
+   "up_after_sell_pct": 56.0,
+   "base_up_pct": 56.0,
+   "diff_ci95_pctp": [
+    -4.4,
+    4.6
+   ],
+   "half_diffs_pctp": [
+    -1.6,
+    1.6
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 0,
+   "window": 1,
+   "horizon": 20,
+   "samples": 2586,
+   "up_after_buy_pct": 56.8,
+   "up_after_sell_pct": 57.6,
+   "base_up_pct": 57.2,
+   "diff_ci95_pctp": [
+    -6.2,
+    5.1
+   ],
+   "half_diffs_pctp": [
+    -2.0,
+    0.1
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 0,
+   "window": 5,
+   "horizon": 1,
+   "samples": 2601,
+   "up_after_buy_pct": 55.8,
+   "up_after_sell_pct": 54.0,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -1.8,
+    5.5
+   ],
+   "half_diffs_pctp": [
+    1.7,
+    2.0
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 0,
+   "window": 5,
+   "horizon": 5,
+   "samples": 2597,
+   "up_after_buy_pct": 55.2,
+   "up_after_sell_pct": 56.8,
+   "base_up_pct": 56.0,
+   "diff_ci95_pctp": [
+    -7.3,
+    4.7
+   ],
+   "half_diffs_pctp": [
+    -5.8,
+    2.8
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 0,
+   "window": 5,
+   "horizon": 20,
+   "samples": 2582,
+   "up_after_buy_pct": 55.8,
+   "up_after_sell_pct": 58.5,
+   "base_up_pct": 57.2,
+   "diff_ci95_pctp": [
+    -10.9,
+    6.3
+   ],
+   "half_diffs_pctp": [
+    -10.6,
+    5.3
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 0,
+   "window": 20,
+   "horizon": 1,
+   "samples": 2586,
+   "up_after_buy_pct": 55.7,
+   "up_after_sell_pct": 54.1,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -2.2,
+    5.5
+   ],
+   "half_diffs_pctp": [
+    1.4,
+    1.7
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 0,
+   "window": 20,
+   "horizon": 5,
+   "samples": 2582,
+   "up_after_buy_pct": 55.1,
+   "up_after_sell_pct": 56.6,
+   "base_up_pct": 55.9,
+   "diff_ci95_pctp": [
+    -7.6,
+    5.2
+   ],
+   "half_diffs_pctp": [
+    -4.7,
+    1.8
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 0,
+   "window": 20,
+   "horizon": 20,
+   "samples": 2567,
+   "up_after_buy_pct": 55.5,
+   "up_after_sell_pct": 58.7,
+   "base_up_pct": 57.3,
+   "diff_ci95_pctp": [
+    -16.3,
+    7.6
+   ],
+   "half_diffs_pctp": [
+    -9.8,
+    3.1
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 0,
+   "window": 1,
+   "horizon": 1,
+   "samples": 2605,
+   "up_after_buy_pct": 53.4,
+   "up_after_sell_pct": 56.3,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -6.7,
+    0.8
+   ],
+   "half_diffs_pctp": [
+    -5.7,
+    -0.0
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 0,
+   "window": 1,
+   "horizon": 5,
+   "samples": 2601,
+   "up_after_buy_pct": 55.7,
+   "up_after_sell_pct": 56.3,
+   "base_up_pct": 56.0,
+   "diff_ci95_pctp": [
+    -5.0,
+    3.4
+   ],
+   "half_diffs_pctp": [
+    -4.8,
+    3.8
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 0,
+   "window": 1,
+   "horizon": 20,
+   "samples": 2586,
+   "up_after_buy_pct": 57.5,
+   "up_after_sell_pct": 56.9,
+   "base_up_pct": 57.2,
+   "diff_ci95_pctp": [
+    -3.4,
+    4.4
+   ],
+   "half_diffs_pctp": [
+    -0.3,
+    2.1
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 0,
+   "window": 5,
+   "horizon": 1,
+   "samples": 2601,
+   "up_after_buy_pct": 55.0,
+   "up_after_sell_pct": 54.6,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -3.5,
+    4.2
+   ],
+   "half_diffs_pctp": [
+    -1.7,
+    2.7
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 0,
+   "window": 5,
+   "horizon": 5,
+   "samples": 2597,
+   "up_after_buy_pct": 55.0,
+   "up_after_sell_pct": 57.1,
+   "base_up_pct": 56.0,
+   "diff_ci95_pctp": [
+    -7.9,
+    3.8
+   ],
+   "half_diffs_pctp": [
+    -3.5,
+    -0.3
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 0,
+   "window": 5,
+   "horizon": 20,
+   "samples": 2582,
+   "up_after_buy_pct": 57.4,
+   "up_after_sell_pct": 57.0,
+   "base_up_pct": 57.2,
+   "diff_ci95_pctp": [
+    -6.2,
+    7.9
+   ],
+   "half_diffs_pctp": [
+    6.3,
+    -4.3
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 0,
+   "window": 20,
+   "horizon": 1,
+   "samples": 2586,
+   "up_after_buy_pct": 55.3,
+   "up_after_sell_pct": 54.3,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -3.2,
+    5.0
+   ],
+   "half_diffs_pctp": [
+    0.4,
+    1.9
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 0,
+   "window": 20,
+   "horizon": 5,
+   "samples": 2582,
+   "up_after_buy_pct": 56.4,
+   "up_after_sell_pct": 55.4,
+   "base_up_pct": 55.9,
+   "diff_ci95_pctp": [
+    -6.1,
+    8.2
+   ],
+   "half_diffs_pctp": [
+    4.2,
+    -1.4
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 0,
+   "window": 20,
+   "horizon": 20,
+   "samples": 2567,
+   "up_after_buy_pct": 61.2,
+   "up_after_sell_pct": 53.2,
+   "base_up_pct": 57.3,
+   "diff_ci95_pctp": [
+    -2.5,
+    18.7
+   ],
+   "half_diffs_pctp": [
+    14.3,
+    4.0
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 1,
+   "window": 1,
+   "horizon": 1,
+   "samples": 2604,
+   "up_after_buy_pct": 56.6,
+   "up_after_sell_pct": 53.2,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -0.4,
+    7.2
+   ],
+   "half_diffs_pctp": [
+    6.1,
+    0.5
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 1,
+   "window": 1,
+   "horizon": 5,
+   "samples": 2600,
+   "up_after_buy_pct": 56.6,
+   "up_after_sell_pct": 55.5,
+   "base_up_pct": 56.0,
+   "diff_ci95_pctp": [
+    -3.2,
+    5.6
+   ],
+   "half_diffs_pctp": [
+    0.7,
+    1.3
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 1,
+   "window": 1,
+   "horizon": 20,
+   "samples": 2585,
+   "up_after_buy_pct": 56.2,
+   "up_after_sell_pct": 58.1,
+   "base_up_pct": 57.2,
+   "diff_ci95_pctp": [
+    -7.3,
+    3.9
+   ],
+   "half_diffs_pctp": [
+    -2.9,
+    -1.1
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 1,
+   "window": 5,
+   "horizon": 1,
+   "samples": 2600,
+   "up_after_buy_pct": 55.6,
+   "up_after_sell_pct": 54.1,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -2.4,
+    5.4
+   ],
+   "half_diffs_pctp": [
+    1.7,
+    1.4
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 1,
+   "window": 5,
+   "horizon": 5,
+   "samples": 2596,
+   "up_after_buy_pct": 54.6,
+   "up_after_sell_pct": 57.2,
+   "base_up_pct": 56.0,
+   "diff_ci95_pctp": [
+    -8.5,
+    3.5
+   ],
+   "half_diffs_pctp": [
+    -6.5,
+    1.3
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 1,
+   "window": 5,
+   "horizon": 20,
+   "samples": 2581,
+   "up_after_buy_pct": 55.2,
+   "up_after_sell_pct": 59.0,
+   "base_up_pct": 57.2,
+   "diff_ci95_pctp": [
+    -12.4,
+    4.7
+   ],
+   "half_diffs_pctp": [
+    -11.8,
+    4.0
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 1,
+   "window": 20,
+   "horizon": 1,
+   "samples": 2585,
+   "up_after_buy_pct": 55.9,
+   "up_after_sell_pct": 53.9,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -1.8,
+    6.0
+   ],
+   "half_diffs_pctp": [
+    0.4,
+    3.6
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 1,
+   "window": 20,
+   "horizon": 5,
+   "samples": 2581,
+   "up_after_buy_pct": 55.1,
+   "up_after_sell_pct": 56.6,
+   "base_up_pct": 55.9,
+   "diff_ci95_pctp": [
+    -7.7,
+    5.3
+   ],
+   "half_diffs_pctp": [
+    -4.5,
+    1.5
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "foreign",
+   "lag": 1,
+   "window": 20,
+   "horizon": 20,
+   "samples": 2566,
+   "up_after_buy_pct": 56.1,
+   "up_after_sell_pct": 58.3,
+   "base_up_pct": 57.3,
+   "diff_ci95_pctp": [
+    -15.0,
+    9.3
+   ],
+   "half_diffs_pctp": [
+    -8.5,
+    4.0
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 1,
+   "window": 1,
+   "horizon": 1,
+   "samples": 2604,
+   "up_after_buy_pct": 54.8,
+   "up_after_sell_pct": 54.8,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -4.0,
+    3.7
+   ],
+   "half_diffs_pctp": [
+    0.4,
+    -0.4
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 1,
+   "window": 1,
+   "horizon": 5,
+   "samples": 2600,
+   "up_after_buy_pct": 56.4,
+   "up_after_sell_pct": 55.6,
+   "base_up_pct": 56.0,
+   "diff_ci95_pctp": [
+    -3.1,
+    4.7
+   ],
+   "half_diffs_pctp": [
+    -2.2,
+    4.1
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 1,
+   "window": 1,
+   "horizon": 20,
+   "samples": 2585,
+   "up_after_buy_pct": 57.6,
+   "up_after_sell_pct": 56.9,
+   "base_up_pct": 57.2,
+   "diff_ci95_pctp": [
+    -3.3,
+    5.0
+   ],
+   "half_diffs_pctp": [
+    1.3,
+    0.7
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 1,
+   "window": 5,
+   "horizon": 1,
+   "samples": 2600,
+   "up_after_buy_pct": 55.5,
+   "up_after_sell_pct": 54.1,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -2.5,
+    5.5
+   ],
+   "half_diffs_pctp": [
+    -0.1,
+    3.2
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 1,
+   "window": 5,
+   "horizon": 5,
+   "samples": 2596,
+   "up_after_buy_pct": 54.9,
+   "up_after_sell_pct": 57.1,
+   "base_up_pct": 56.0,
+   "diff_ci95_pctp": [
+    -7.4,
+    3.6
+   ],
+   "half_diffs_pctp": [
+    -1.3,
+    -2.6
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 1,
+   "window": 5,
+   "horizon": 20,
+   "samples": 2581,
+   "up_after_buy_pct": 57.2,
+   "up_after_sell_pct": 57.2,
+   "base_up_pct": 57.2,
+   "diff_ci95_pctp": [
+    -6.8,
+    7.8
+   ],
+   "half_diffs_pctp": [
+    6.3,
+    -5.4
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 1,
+   "window": 20,
+   "horizon": 1,
+   "samples": 2585,
+   "up_after_buy_pct": 55.0,
+   "up_after_sell_pct": 54.6,
+   "base_up_pct": 54.8,
+   "diff_ci95_pctp": [
+    -3.6,
+    4.0
+   ],
+   "half_diffs_pctp": [
+    0.3,
+    0.8
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 1,
+   "window": 20,
+   "horizon": 5,
+   "samples": 2581,
+   "up_after_buy_pct": 56.4,
+   "up_after_sell_pct": 55.5,
+   "base_up_pct": 55.9,
+   "diff_ci95_pctp": [
+    -6.3,
+    8.3
+   ],
+   "half_diffs_pctp": [
+    4.1,
+    -1.6
+   ],
+   "distinct": false
+  },
+  {
+   "investor": "inst",
+   "lag": 1,
+   "window": 20,
+   "horizon": 20,
+   "samples": 2566,
+   "up_after_buy_pct": 61.9,
+   "up_after_sell_pct": 52.5,
+   "base_up_pct": 57.3,
+   "diff_ci95_pctp": [
+    -0.8,
+    20.3
+   ],
+   "half_diffs_pctp": [
+    15.3,
+    5.7
+   ],
+   "distinct": false
+  }
+ ]
+}

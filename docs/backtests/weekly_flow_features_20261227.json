@@ -1,0 +1,120 @@
+{
+ "index_data_source": {
+  "KOSPI": "야후 파이낸스 일봉(폴백)",
+  "KOSDAQ": "야후 파이낸스 일봉(폴백)"
+ },
+ "features": [
+  "fl_foreign1",
+  "fl_foreign5",
+  "fl_inst1",
+  "fl_inst5"
+ ],
+ "rule": "개발 구간 Brier 개선 + 보류 구간 Brier 차이 95% 구간 < 0",
+ "results": [
+  {
+   "index": "KOSPI",
+   "horizon": 1,
+   "rows": 2541,
+   "first_target": "2016-08-08",
+   "last_target": "2026-12-24",
+   "without": {
+    "selected": "ridge[overnight_compact,a=300,empirical]",
+    "dev_brier": 0.22696,
+    "holdout_brier": 0.21439,
+    "holdout_accuracy_pct": 65.6
+   },
+   "with": {
+    "selected": "ridge[overnight_compact,a=300,empirical]",
+    "dev_brier": 0.226673,
+    "holdout_brier": 0.214902,
+    "holdout_accuracy_pct": 64.9
+   },
+   "holdout_rows": 1216,
+   "holdout_up_rate_pct": 54.5,
+   "holdout_brier_diff_ci95": [
+    -0.001159,
+    0.002396
+   ],
+   "adopt": false
+  },
+  {
+   "index": "KOSPI",
+   "horizon": 5,
+   "rows": 2537,
+   "first_target": "2016-08-12",
+   "last_target": "2026-12-24",
+   "without": {
+    "selected": "ridge[kr_only,a=300,empirical]",
+    "dev_brier": 0.252799,
+    "holdout_brier": 0.248886,
+    "holdout_accuracy_pct": 53.0
+   },
+   "with": {
+    "selected": "ridge[kr_only,a=300,empirical]",
+    "dev_brier": 0.253122,
+    "holdout_brier": 0.249004,
+    "holdout_accuracy_pct": 53.8
+   },
+   "holdout_rows": 1216,
+   "holdout_up_rate_pct": 54.5,
+   "holdout_brier_diff_ci95": [
+    -0.000396,
+    0.000703
+   ],
+   "adopt": false
+  },
+  {
+   "index": "KOSDAQ",
+   "horizon": 1,
+   "rows": 2541,
+   "first_target": "2016-08-08",
+   "last_target": "2026-12-24",
+   "without": {
+    "selected": "ridge[overnight_compact,a=300,empirical]",
+    "dev_brier": 0.235892,
+    "holdout_brier": 0.233315,
+    "holdout_accuracy_pct": 60.0
+   },
+   "with": {
+    "selected": "ridge[overnight_compact,a=300,empirical]",
+    "dev_brier": 0.236204,
+    "holdout_brier": 0.232671,
+    "holdout_accuracy_pct": 59.9
+   },
+   "holdout_rows": 1215,
+   "holdout_up_rate_pct": 52.2,
+   "holdout_brier_diff_ci95": [
+    -0.002149,
+    0.001226
+   ],
+   "adopt": false
+  },
+  {
+   "index": "KOSDAQ",
+   "horizon": 5,
+   "rows": 2537,
+   "first_target": "2016-08-12",
+   "last_target": "2026-12-24",
+   "without": {
+    "selected": "ridge[kr_only,a=300,empirical]",
+    "dev_brier": 0.247468,
+    "holdout_brier": 0.252324,
+    "holdout_accuracy_pct": 50.5
+   },
+   "with": {
+    "selected": "ridge[kr_only,a=300,empirical]",
+    "dev_brier": 0.246955,
+    "holdout_brier": 0.253418,
+    "holdout_accuracy_pct": 50.9
+   },
+   "holdout_rows": 1215,
+   "holdout_up_rate_pct": 52.2,
+   "holdout_brier_diff_ci95": [
+    1.4e-05,
+    0.002082
+   ],
+   "adopt": false
+  }
+ ],
+ "adopted": 0
+}
