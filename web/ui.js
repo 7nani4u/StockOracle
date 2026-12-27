@@ -935,7 +935,7 @@
       .observe(document.body, {childList: true, subtree: true});
   }
 
-  // ── 로딩·오류 상태: 새 테마는 결과 모양의 뼈대와 선 아이콘을 쓴다.
+  // ── 오류 상태: 새 테마는 선 아이콘을 쓴다.
   let errorTitle = null;
   function updateErrorTitle() {
     if (!errorTitle) return;
@@ -943,8 +943,6 @@
     errorTitle.textContent = state.layout !== 'classic' && message.includes('찾을 수 없') ? '검색 결과 없음' : '분석 오류';
   }
   function dressStates() {
-    const loading = document.getElementById('state-loading');
-    if (loading) loading.append(h('div', {class: 'so-load-skeleton so-skeleton', 'aria-hidden': 'true'}, h('i'), h('i'), h('i'), h('i'), h('i')));
     const mark = document.querySelector('#state-error .icon');
     if (mark) mark.replaceChildren(h('span', {class: 'so-emoji'}, mark.textContent), h('span', {class: 'so-error-icon'}, icon('watch')));
     errorTitle = document.querySelector('#state-error h2');

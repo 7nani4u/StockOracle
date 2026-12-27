@@ -251,21 +251,13 @@ html:not([data-layout="classic"]) .so-empty-card{display:none}
 .so-compact small{display:block;font-size:10.5px;color:var(--muted)}
 .so-table-tall th[scope="row"]{text-align:left}
 
-/* 로딩 뼈대와 오류 아이콘 */
-.so-load-skeleton,.so-error-icon{display:none}
+/* 로딩 위치와 오류 아이콘 */
+.so-error-icon{display:none}
 html:not([data-layout="classic"]) #state-loading{justify-content:flex-start;padding-top:48px}
-html:not([data-layout="classic"]) .so-load-skeleton{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;width:min(920px,100%);margin-top:12px}
-html:not([data-layout="classic"]) .so-load-skeleton i{height:88px}
-html:not([data-layout="classic"]) .so-load-skeleton i:nth-child(4){grid-column:1/-1;height:220px}
-html:not([data-layout="classic"]) .so-load-skeleton i:nth-child(5){grid-column:1/-1;height:120px}
 html:not([data-layout="classic"]) #state-error .icon{line-height:0}
 html:not([data-layout="classic"]) .so-error-icon{display:inline-block;color:var(--amber)}
 html:not([data-layout="classic"]) .so-error-icon .ui-icon{width:40px;height:40px}
 html:not([data-layout="classic"]) #state-error h2{color:var(--text)!important;font-size:18px}
-@media(max-width:600px){
-  html:not([data-layout="classic"]) .so-load-skeleton{grid-template-columns:1fr 1fr}
-  html:not([data-layout="classic"]) .so-load-skeleton i:first-child{grid-column:1/-1}
-}
 
 /* 기존 화면: 새 패널만 조용히 붙인다. */
 html[data-layout="classic"] #state-empty>.so-watch .so-rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));column-gap:16px}
