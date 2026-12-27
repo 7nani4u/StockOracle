@@ -412,10 +412,12 @@
         if (index <= start) tip.append(h('b', {}, dates[index] || ''), h('span', {}, '종가 ' + money(closes[index], model.kr)));
         else {
           const t = index - start;
-          tip.append(h('b', {}, `${t}거래일 뒤${t === future ? '' : ' (보간)'}`),
-            [['90% 상단', model.p95], ['80% 상단', model.p90]].map(([l, e]) => h('span', {}, `${l} ${money(pathAt(model, e, t), model.kr)}`)),
+          // 값 줄이 배열이므로 펼쳐 주는 append() 를 쓴다(DOM append 는 배열을 '[object …]' 로 적는다).
+          const edgeLine = ([label, edge]) => h('span', {}, `${label} ${money(pathAt(model, edge, t), model.kr)}`);
+          append(tip, [h('b', {}, `${t}거래일 뒤${t === future ? '' : ' (보간)'}`),
+            [['90% 상단', model.p95], ['80% 상단', model.p90]].map(edgeLine),
             h('span', {}, `기준 ${money(model.now * Math.pow(model.center / model.now, t / future), model.kr)}`),
-            [['80% 하단', model.p10], ['90% 하단', model.p05]].map(([l, e]) => h('span', {}, `${l} ${money(pathAt(model, e, t), model.kr)}`)));
+            [['80% 하단', model.p10], ['90% 하단', model.p05]].map(edgeLine)]);
         }
         tip.hidden = false;
         const left = x(index) / width * rect.width;

@@ -378,3 +378,10 @@ def test_result_page_keeps_one_set_of_scenarios_and_shows_the_range_table():
     assert "표로 보기" not in js and "표시용 보간" not in js
     assert "fanChart(model, d.chart_data || {}), rangeTable(model)]" in js
     assert "if (metrics) metrics.after(insight);" in js                     # 현재가 줄이 그래프 위
+
+
+def test_chart_tooltip_does_not_print_element_names():
+    js = (ROOT / "web" / "ui.js").read_text(encoding="utf-8")
+    # DOM 의 append 는 배열을 '[object HTMLSpanElement]' 로 적는다. 값 줄(배열)은 펼쳐 주는 append() 로 붙인다.
+    assert "append(tip, [h('b', {}" in js
+    assert not re.search(r"\btip\.append\([^;]*\.map\(", js)
