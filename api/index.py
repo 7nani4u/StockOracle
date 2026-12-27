@@ -22363,7 +22363,7 @@ input::placeholder{color:var(--fainter)}
 .wf-head-meta{flex-basis:100%;font-size:11px;color:var(--muted);line-height:1.5}
 .wf-legend{font-size:11px;color:var(--faint);margin-bottom:7px;display:flex;flex-wrap:wrap;gap:4px 10px}
 .wf-state{text-align:center;padding:14px;color:var(--muted);font-size:12px}
-.wf-days{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:7px}
+.wf-days{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
 .wf-day{
   background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 9px 8px;
   cursor:pointer;min-width:0;text-align:left;color:inherit;font:inherit;
@@ -28619,15 +28619,14 @@ function _wfRender(d, notice) {
     badge.hidden = !staleParts.length;
   }
 
-  const days = (d.days || []).filter(x => !_wfHidden(x));
+  const days = d.days || [];
   // 상세는 사용자가 카드를 눌렀을 때만 연다. 갱신 뒤에도 그 날짜가 있으면 열어 둔다.
   if (_wfSelected && !days.some(x => x.date === _wfSelected)) _wfSelected = null;
   const daysEl = _wfEl('wf-days');
   if (daysEl) {
     daysEl.innerHTML = days.map(_wfDayHtml).join('');
     if (!_wfScrolledOnce && daysEl.scrollWidth > daysEl.clientWidth + 4) {
-      const todayIso = ((d.days || []).find(x => x.is_today) || {}).date;
-      const cur = todayIso ? daysEl.children[days.findIndex(x => x.date >= todayIso)] : null;
+      const cur = daysEl.querySelector('.wf-today');
       if (cur) daysEl.scrollLeft = Math.max(0, cur.offsetLeft - daysEl.offsetLeft - 8);
       _wfScrolledOnce = true;
     }
@@ -28733,25 +28732,13 @@ function _wfKv(rows) {
     `<span>${_wfEsc(r[0])}</span><span>${r[1]}</span>`).join('') + '</div>';
 }
 
-function _wfForecastBlock(f, title) {
-  if (!f) return '';
-  const conf = f.confidence || {};
-  const closeRange = f.low_close != null
-    ? `${_wfNum(f.low_close)} ~ ${_wfNum(f.high_close)} (중앙 ${_wfNum(f.expected_close)})` : '';
-  const drivers = (f.drivers || []).map(x =>
+// 상세에는 카드에 없는 내용만 보인다. 방향·확률·예상 등락률·변동 범위·신뢰도·생성 시각 표는 넣지 않는다.
+function _wfForecastBlock(f) {
+  const drivers = ((f || {}).drivers || []).map(x =>
     `<li><span>${_wfEsc(x.label)} <span class="wf-muted">${_wfEsc(x.value_text)}</span></span>` +
     `<span class="${x.direction === 'up' ? 'wf-up' : 'wf-down'}">${x.direction === 'up' ? '▲ 상승 요인' : '▼ 하락 요인'} ${Math.abs(x.contribution).toFixed(2)}</span></li>`).join('');
-  return `<div style="margin-bottom:6px"><b>${_wfEsc(title)}</b> — ${_wfEsc(f.kind_label)}${f.reconstructed ? ' · <span class="wf-muted">장 시작 후 재구성(실시간 기록 아님)</span>' : ''}</div>` +
-    _wfKv([
-      ['방향', `${_wfIcon(f.direction)} <b class="${_wfDirCls(f.direction)}">${_wfEsc(f.direction_label)}</b> (유보 범위 50±${_wfEsc(((_wfData || {}).validation || {}).hold_band_pct || 5)}%p)`],
-      ['확률', `상승 <b>${_wfProb(f.prob_up)}</b> / 하락 <b>${_wfProb(f.prob_down)}</b>`],
-      ['예상 등락률', `<b class="${_wfChgCls(f.expected_pct)}">${_wfSigned(f.expected_pct)}</b>`],
-      ['80% 변동 범위', `${_wfSigned(f.low_pct)} ~ ${_wfSigned(f.high_pct)}` + (closeRange ? `<br><span class="wf-muted">지수 ${closeRange}</span>` : '')],
-      ['최근 변동성', f.sigma_pct != null ? `일 ${_wfEsc(f.sigma_pct)}% (EWMA)` : ''],
-      ['신뢰도', `<b>${_wfEsc(conf.label || '—')}</b>`],
-      ['생성 시각', `${_wfTime(f.generated_at)} (정보 마감 ${_wfTime(f.info_cutoff)})`],
-    ]) +
-    (drivers ? `<div style="margin-top:4px"><b>주요 영향 지표</b> <span class="wf-muted">(모델 기여도 — 인과 관계 아님)</span><ul class="wf-drivers">${drivers}</ul></div>` : '');
+  if (!drivers) return '';
+  return `<div style="margin-top:4px"><b>주요 영향 지표</b> <span class="wf-muted">(모델 기여도 — 인과 관계 아님${f.reconstructed ? ' · 장 시작 후 재구성' : ''})</span><ul class="wf-drivers">${drivers}</ul></div>`;
 }
 
 function _wfIndexDetail(code, e) {
@@ -28769,7 +28756,8 @@ function _wfIndexDetail(code, e) {
       ['예상 대비 오차', ev.abs_error_pct != null ? `${_wfEsc(ev.abs_error_pct)}%p · 80% 범위 ${ev.in_range ? '안' : '밖'}` : ''],
       ['확률 점수(Brier)', ev.brier != null ? _wfEsc(ev.brier) : ''],
     ]));
-    if (e.final) parts.push('<hr style="border:0;border-top:1px solid var(--line-soft);margin:6px 0">' + _wfForecastBlock(e.final, '채점한 사전 예측'));
+    const scored = _wfForecastBlock(e.final);
+    if (scored) parts.push('<hr style="border:0;border-top:1px solid var(--line-soft);margin:6px 0">' + scored);
   } else if (e.status === 'intraday') {
     const n = e.intraday;
     if (n) {
@@ -28782,16 +28770,18 @@ function _wfIndexDetail(code, e) {
     } else {
       parts.push(`<div class="wf-note">${_wfEsc(e.message || '장중 시세를 받지 못했습니다')}</div>`);
     }
-    if (e.final) parts.push('<hr style="border:0;border-top:1px solid var(--line-soft);margin:6px 0">' + _wfForecastBlock(e.final, '장 시작 전 예측'));
+    const before = _wfForecastBlock(e.final);
+    if (before) parts.push('<hr style="border:0;border-top:1px solid var(--line-soft);margin:6px 0">' + before);
   } else if (e.status === 'forecast') {
-    parts.push(_wfForecastBlock(e.forecast, '예측'));
+    parts.push(_wfForecastBlock(e.forecast) || '<div class="wf-note">표시할 주요 영향 지표가 없습니다' +
+               ((e.forecast || {}).kind === 'preopen' ? '.' : '. 선행·잠정 예측은 과거 상승 비율만 씁니다.') + '</div>');
     if (e.first && e.forecast && e.first.generated_at !== e.forecast.generated_at) {
       parts.push(`<div class="wf-note">최초 예측(${_wfTime(e.first.generated_at)}, ${_wfEsc(e.first.kind_label)}): ` +
                  `${_wfIcon(e.first.direction)} ${_wfEsc(e.first.direction_label)} · 상승 ${_wfProb(e.first.prob_up)} — 이후 ${_wfEsc(e.revisions || 1)}회 개정</div>`);
     }
   } else if (e.status === 'pending') {
     parts.push(`<div class="wf-note">${_wfEsc(e.message || '')}</div>`);
-    if (e.final) parts.push(_wfForecastBlock(e.final, '장 시작 전 예측'));
+    parts.push(_wfForecastBlock(e.final));
   } else {
     parts.push(`<div class="wf-note">⚠ ${_wfEsc(e.message || '데이터 부족')}</div>`);
   }
@@ -28817,9 +28807,8 @@ function _wfSaturdayDetail(day) {
         ['평균 절대 오차', x.mean_abs_error_pct != null ? _wfEsc(x.mean_abs_error_pct) + '%p' : '—'],
         ['80% 범위 안', `${x.range_hits || 0}/${x.settled || 0}`],
       ]) +
-      (nw.first ? '<hr style="border:0;border-top:1px solid var(--line-soft);margin:6px 0">' +
-        _wfForecastBlock(nw.first, `다음 거래주 첫 거래일 ${_wfMD(nw.first_day)}`) +
-        `<div class="wf-note">그 뒤 거래일: ${_wfEsc(nw.rest_kind === 'advance' ? '선행 예측(기저율)' : nw.rest_kind || '—')} 상승 ${_wfProb(nw.rest_prob_up)}</div>` : '') +
+      (nw.first ? _wfForecastBlock(nw.first) +
+        `<div class="wf-note">다음 거래주 ${_wfMD(nw.first_day)} 뒤 거래일: ${_wfEsc(nw.rest_kind === 'advance' ? '선행 예측(기저율)' : nw.rest_kind || '—')} 상승 ${_wfProb(nw.rest_prob_up)}</div>` : '') +
       '</div>';
   }).join('');
   let prev = '';
@@ -28833,20 +28822,10 @@ function _wfSaturdayDetail(day) {
   return `<div class="wf-detail-grid">${cols}</div>${prev}<div class="wf-note">${_wfEsc((day.summary || {}).note || '')} * 표시는 장 시작 후 재구성한 예측입니다.</div>`;
 }
 
-// 다음 거래일의 사전 예측(장 시작 전·잠정) 카드는 화면에서 뺀다. 판단 순서는 _wfDayBadge 와 같아서,
-// 장이 열려 '장중'·'종가 대기'·'결과'가 되면 다시 보이고 선행 예측 카드는 그대로 남는다.
-function _wfHidden(day) {
-  if (!day.trading || day.scope === 'saturday') return false;
-  const entries = _WF_CODES.map(c => (day.per_index || {})[c]).filter(Boolean);
-  if (entries.some(e => ['actual', 'intraday', 'pending'].includes(e.status))) return false;
-  const first = entries.map(e => e.forecast).find(Boolean);
-  return !!first && (first.kind === 'preopen' || first.kind === 'provisional');
-}
-
 function _wfRenderDetail() {
   const el = _wfEl('wf-detail');
   if (!el || !_wfData) return;
-  const day = (_wfData.days || []).find(x => x.date === _wfSelected && !_wfHidden(x));
+  const day = (_wfData.days || []).find(x => x.date === _wfSelected);
   // 휴장일은 예측이 없으므로 상세 칸을 만들지 않는다(빈 칸은 CSS 의 :empty 로 숨는다).
   if (!day || (day.scope !== 'saturday' && !day.trading)) { el.innerHTML = ''; return; }
   let title = `${_wfMD(day.date)} (${day.scope === 'saturday' ? '토 아침 · 주간 결과와 다음 주 전망' : _wfEsc(day.weekday)})${day.is_today ? ' · 오늘' : ''}`;
