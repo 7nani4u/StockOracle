@@ -205,6 +205,31 @@ html:not([data-so-ready]) :is(#page-analysis,#sidebar){visibility:hidden;animati
 @keyframes so-reveal{to{visibility:visible}}
 .so-topnav,.so-statusline,.so-steps{display:none}
 
+/* ── 시장 기분(왼쪽 사이드바의 공포·탐욕 게이지) ── */
+.so-mood{padding:14px 12px;border-bottom:1px solid var(--line)}
+.so-mood h2{font-size:13px;font-weight:700;color:var(--text)}
+.so-mood-sub{font-size:10.5px;line-height:1.45;color:var(--muted);margin:2px 0 9px;word-break:keep-all}
+.so-mood-card{border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.so-mood-card+.so-mood-card{margin-top:8px}
+.so-mood-card h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;font-size:12px;font-weight:700;color:var(--text)}
+.so-mood-card h3 small{font-size:10px;font-weight:500;color:var(--muted)}
+.so-mood-body{display:flex;align-items:center;gap:8px;margin-top:7px}
+.so-mood-gauge{flex:1;min-width:0;max-width:150px;height:auto}
+.so-mood-gauge path{fill:none;stroke-width:28;stroke-linecap:butt}
+.so-mood-gauge .so-mood-band-xfear{stroke:#5b8fdc}.so-mood-gauge .so-mood-band-fear{stroke:#3b5887}.so-mood-gauge .so-mood-band-neutral{stroke:#5a616d}
+.so-mood-gauge .so-mood-band-greed{stroke:#8a4248}.so-mood-gauge .so-mood-band-xgreed{stroke:#db5d62}
+.so-mood-gauge .so-mood-needle{stroke:var(--text);stroke-width:4;stroke-linecap:round}
+.so-mood-needle-hub{fill:var(--text)}
+.so-mood-figures{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:54px;font-variant-numeric:tabular-nums}
+.so-mood-figures strong{font-size:26px;line-height:1.1;color:var(--text)}
+.so-mood-figures em{font-style:normal;font-size:10.5px;font-weight:700;line-height:17px;padding:0 6px;border-radius:6px;background:var(--surface-3);color:var(--text-2);white-space:nowrap}
+.so-mood-delta{font-size:11px;color:var(--muted);white-space:nowrap}
+.so-mood-delta .so-up{color:var(--red)}
+.so-mood-delta .so-down{color:var(--blue)}
+.so-mood-missing{font-size:11.5px;color:var(--muted)}
+/* 터미널의 넓은 화면은 사이드바가 64px 아이콘 줄이라 게이지를 놓을 자리가 없다. */
+@media(min-width:769px){html[data-layout="terminal"] #sidebar .so-mood{display:none}}
+
 /* 새 테마 공통: 장식 이모지 제거, 중복 표시 정리 */
 html:not([data-layout="classic"]) :is(.so-emoji,.sector-card-emoji){display:none}
 /* 다른 자리로 옮긴 내용은 배치가 끝난 뒤에만 숨긴다(스크립트를 못 받으면 원래 자리에 그대로 보인다). */

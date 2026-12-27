@@ -726,6 +726,7 @@
     renderInsight();
     updateErrorTitle();
     if (watchVisible()) refreshQuotes();
+    refreshMood();
   }
   function applyChartPreset() {
     if (typeof _iv === 'undefined') return;
@@ -779,6 +780,63 @@
       dockOpener.focus({preventScroll: true});
     }
     dockOpener = null;
+  }
+
+  // ── 시장 기분(공포·탐욕) ── 왼쪽 사이드바에 미국·한국 게이지를 위아래로 놓는다.
+  const MOOD_BANDS = [[0, 25, 'xfear'], [25, 45, 'fear'], [45, 55, 'neutral'], [55, 75, 'greed'], [75, 100, 'xgreed']];
+  const moodList = h('div', {class: 'so-mood-list', 'aria-live': 'polite'});
+  const mood = h('section', {class: 'so-mood', 'aria-labelledby': 'so-mood-title'},
+    h('h2', {id: 'so-mood-title'}, '시장 기분'),
+    h('p', {class: 'so-mood-sub'}, '0에 가까울수록 공포, 100에 가까울수록 탐욕'), moodList);
+  let moodAt = 0, moodBusy = false;
+  function moodPoint(score, radius) {
+    const angle = Math.PI * (1 - score / 100);
+    return `${(100 + radius * Math.cos(angle)).toFixed(2)} ${(100 - radius * Math.sin(angle)).toFixed(2)}`;
+  }
+  function moodGauge(score, label) {
+    const node = svg('svg', {class: 'so-mood-gauge', viewBox: '0 0 200 108', role: 'img', 'aria-label': label});
+    MOOD_BANDS.forEach(([from, to, name]) => node.append(svg('path', {class: 'so-mood-band-' + name,
+      d: `M${moodPoint(from ? from + .8 : 0, 80)}A80 80 0 0 1 ${moodPoint(to < 100 ? to - .8 : 100, 80)}`})));
+    if (score != null) {
+      node.append(svg('path', {class: 'so-mood-needle', d: `M100 100L${moodPoint(score, 86)}`}),
+        svg('circle', {class: 'so-mood-needle-hub', cx: 100, cy: 100, r: 6}));
+    }
+    return node;
+  }
+  function moodCard(title, item) {
+    const name = title + ' 공포탐욕';
+    if (!item) {
+      return h('div', {class: 'so-mood-card'}, h('h3', {}, name),
+        h('div', {class: 'so-mood-body'}, moodGauge(null, name + ' 데이터 미수신'), h('p', {class: 'so-mood-missing'}, '데이터 미수신')));
+    }
+    const delta = (label, value) => {
+      if (value == null) return null;
+      const sign = value > 0 ? '+' : value < 0 ? '−' : '';
+      return h('span', {class: 'so-mood-delta'}, label + ' ',
+        h('b', {class: value > 0 ? 'so-up' : value < 0 ? 'so-down' : ''}, sign + Math.abs(value)));
+    };
+    const tip = [item.as_of ? '기준 ' + item.as_of : '', item.stale ? '갱신 실패 · 이전 값' : '',
+      ...Object.entries(item.components || {}).map(([label, value]) => `${label} ${value}`)].filter(Boolean).join(' · ');
+    return h('div', {class: 'so-mood-card', title: tip},
+      h('h3', {}, name, h('small', {}, item.source)),
+      h('div', {class: 'so-mood-body'}, moodGauge(item.score, `${name} ${item.score}, ${item.label}`),
+        h('div', {class: 'so-mood-figures'}, h('strong', {}, item.score), h('em', {class: 'so-tone-' + item.rating}, item.label),
+          delta('전일', item.change_day), delta('1주', item.change_week))));
+  }
+  async function refreshMood() {
+    // 게이지가 보이지 않는 화면(터미널·인텔리전스의 넓은 화면)에서는 요청하지 않는다.
+    if (moodBusy || !mood.getClientRects().length || (moodAt && Date.now() - moodAt < 1800000)) return;
+    moodBusy = true;
+    if (!moodAt) moodList.replaceChildren(h('p', {class: 'so-mood-missing'}, '불러오는 중…'));
+    try {
+      const response = await fetch('/api/market/fear-greed');
+      const data = await response.json();
+      if (!response.ok || data.error) throw new Error(data.error || response.status);
+      moodList.replaceChildren(moodCard('미국', data.us), moodCard('한국', data.kr));
+      moodAt = data.us && data.kr ? Date.now() : 0;
+    } catch (error) {
+      if (!moodAt) moodList.replaceChildren(notice('시장 기분을 받지 못했습니다.', refreshMood));
+    } finally { moodBusy = false; }
   }
 
   // ── 배치 ──
@@ -926,12 +984,15 @@
     phone.addEventListener('change', renderInsight);
 
     applyChartPreset();
+    const sidebar = document.getElementById('sidebar');
+    if (sidebar) sidebar.append(mood);
     arrange();
     renderWatch();
     if (watchVisible()) refreshQuotes();
     refreshTiming();
+    refreshMood();
     setInterval(() => { if (document.visibilityState === 'visible' && watchVisible()) refreshQuotes(); }, 60000);
-    setInterval(() => { if (document.visibilityState === 'visible') refreshTiming(); }, 600000);
+    setInterval(() => { if (document.visibilityState === 'visible') { refreshTiming(); refreshMood(); } }, 600000);
     if (typeof currentData !== 'undefined' && currentData) { state.result = currentData; renderWatchToggle(); renderInsight(); }
     root.setAttribute('data-so-ready', '1');
   }

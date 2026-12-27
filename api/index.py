@@ -20185,6 +20185,14 @@ def route(path: str, params: Dict) -> Dict:
         except Exception as e:
             return {"error": f"거시 요약 조회 실패: {e}"}
 
+    if path == "/api/market/fear-greed":
+        # 사이드바 '시장 기분' 게이지. 첫 화면 요약을 늦추지 않도록 따로 받는다.
+        try:
+            from market_briefing.fear_greed import fetch_fear_greed
+            return fetch_fear_greed()
+        except Exception as e:
+            return {"error": f"시장 기분 조회 실패: {e}"}
+
     if path == "/api/market/us-news":
         # 상단 전광판의 미국 증시 소식. 국내 소식은 /api/market/summary 의 top_news 를 쓴다.
         try:
@@ -22341,10 +22349,7 @@ input::placeholder{color:var(--fainter)}
 .mb-spark polygon{fill:currentColor;opacity:.16}
 .mb-spark polyline{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .mb-spark path{fill:none;stroke:currentColor;stroke-width:6;stroke-linecap:round;vector-effect:non-scaling-stroke}
-.mb-foot{font-size:11.5px;font-weight:600;margin-top:6px}
 .mb-up{color:var(--red)}.mb-down{color:var(--blue)}.mb-flat{color:var(--muted)}
-.mb-note{font-size:11px;line-height:1.55;color:var(--muted);margin-top:6px;word-break:keep-all}
-.mb-note:empty{display:none}
 
 /* ── 📅 코스피·코스닥 주간 예측 (시장 현황 ↔ 업종별 흐름 사이) ── */
 #weekly-forecast{margin-top:16px}
@@ -22358,7 +22363,7 @@ input::placeholder{color:var(--fainter)}
 .wf-head-meta{flex-basis:100%;font-size:11px;color:var(--muted);line-height:1.5}
 .wf-legend{font-size:11px;color:var(--faint);margin-bottom:7px;display:flex;flex-wrap:wrap;gap:4px 10px}
 .wf-state{text-align:center;padding:14px;color:var(--muted);font-size:12px}
-.wf-days{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
+.wf-days{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:7px}
 .wf-day{
   background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 9px 8px;
   cursor:pointer;min-width:0;text-align:left;color:inherit;font:inherit;
@@ -23151,7 +23156,6 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
             </button>
           </div>
           <div class="core-indices" id="core-indices"></div>
-          <p class="mb-note" id="core-board-note"></p>
         </div>
         <div id="core-error" style="display:none;text-align:center;padding:20px;color:var(--fainter);font-size:13px">
           시장 데이터를 불러오지 못했습니다
@@ -28375,7 +28379,6 @@ function _boardCard(card) {
     <div class="mb-sub">${card.sub}</div>
     <div class="mb-value">${card.value}</div>
     ${card.spark || '<div class="mb-spark"></div>'}
-    <div class="mb-foot ${card.footTone || 'mb-flat'}">${card.foot || '&nbsp;'}</div>
   </div>`;
 }
 function _boardIndexCard(title, idx, block) {
@@ -28395,11 +28398,10 @@ function _boardIndexCard(title, idx, block) {
   const tip = [live ? idx.source : '지수 현재가 미수신 · 일봉 종가', live ? idx.market_status : '',
     live && idx.change_abs ? `전일 대비 ${idx.change_abs}` : '',
     idx.prev_close != null ? `전일 종가 ${Number(idx.prev_close).toLocaleString('ko-KR', {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : '',
-    block.source ? `흐름 ${block.source}` : ''].filter(Boolean).join(' · ');
+    block.source ? `흐름 ${block.source}` : '', '그래프는 최근 63거래일'].filter(Boolean).join(' · ');
   return _boardCard({title, sub: '지수', date: _boardDate(live ? idx.trade_date || block.date || idx.as_of : block.date),
     value: `<span class="ci-val">${_escPrediction(value)}</span><span class="ci-chg ${tone}">${_escPrediction(change)}</span>`,
-    spark: _boardSpark(block.spark, _boardTone(period)),
-    foot: period == null ? '' : `석 달 ${_boardPct(period, 1)}`, footTone: _boardTone(period), tip});
+    spark: _boardSpark(block.spark, _boardTone(period)), tip});
 }
 function _boardFlowCard(title, flow, pending) {
   if (!flow) {
@@ -28411,8 +28413,7 @@ function _boardFlowCard(title, flow, pending) {
     value: `<span class="ci-val">${_boardWon(flow.today)}</span>`
       + (short == null ? '' : `<span class="ci-chg ${_boardTone(short)}">5일 ${_boardWon(short)}</span>`),
     spark: _boardSpark(flow.spark, _boardTone(period)),
-    foot: period == null ? '석 달 누적 자료 없음' : `석 달 누적 ${_boardWon(period)}`, footTone: _boardTone(period),
-    tip: `${flow.source || ''} · ${flow.date || ''} 순매수대금 · 그래프는 석 달 누적`});
+    tip: `${flow.source || ''} · ${flow.date || ''} 순매수대금 · 그래프는 최근 63거래일 누적`});
 }
 function renderMarketBoard(d) {
   const indices = d.indices || {}, board = d.board || {};
@@ -28423,12 +28424,6 @@ function renderMarketBoard(d) {
     + _boardIndexCard('코스닥', indices.KOSDAQ || {}, blocks.KOSDAQ || {})
     + _boardFlowCard('외국인 순매수', flows.foreign, pending)
     + _boardFlowCard('기관 순매수', flows.inst, pending);
-  const note = document.getElementById('core-board-note');
-  if (note) {
-    note.textContent = Object.keys(flows).length
-      ? '석 달 = 최근 63거래일. 순매수는 지난 흐름입니다. 2016~2026년 코스피 검증에서 이후 1·5·20거래일 방향을 가려내지 못했습니다.'
-      : '';
-  }
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -28624,14 +28619,15 @@ function _wfRender(d, notice) {
     badge.hidden = !staleParts.length;
   }
 
-  const days = d.days || [];
+  const days = (d.days || []).filter(x => !_wfHidden(x));
   // 상세는 사용자가 카드를 눌렀을 때만 연다. 갱신 뒤에도 그 날짜가 있으면 열어 둔다.
   if (_wfSelected && !days.some(x => x.date === _wfSelected)) _wfSelected = null;
   const daysEl = _wfEl('wf-days');
   if (daysEl) {
     daysEl.innerHTML = days.map(_wfDayHtml).join('');
     if (!_wfScrolledOnce && daysEl.scrollWidth > daysEl.clientWidth + 4) {
-      const cur = daysEl.querySelector('.wf-today');
+      const todayIso = ((d.days || []).find(x => x.is_today) || {}).date;
+      const cur = todayIso ? daysEl.children[days.findIndex(x => x.date >= todayIso)] : null;
       if (cur) daysEl.scrollLeft = Math.max(0, cur.offsetLeft - daysEl.offsetLeft - 8);
       _wfScrolledOnce = true;
     }
@@ -28837,10 +28833,20 @@ function _wfSaturdayDetail(day) {
   return `<div class="wf-detail-grid">${cols}</div>${prev}<div class="wf-note">${_wfEsc((day.summary || {}).note || '')} * 표시는 장 시작 후 재구성한 예측입니다.</div>`;
 }
 
+// 다음 거래일의 사전 예측(장 시작 전·잠정) 카드는 화면에서 뺀다. 판단 순서는 _wfDayBadge 와 같아서,
+// 장이 열려 '장중'·'종가 대기'·'결과'가 되면 다시 보이고 선행 예측 카드는 그대로 남는다.
+function _wfHidden(day) {
+  if (!day.trading || day.scope === 'saturday') return false;
+  const entries = _WF_CODES.map(c => (day.per_index || {})[c]).filter(Boolean);
+  if (entries.some(e => ['actual', 'intraday', 'pending'].includes(e.status))) return false;
+  const first = entries.map(e => e.forecast).find(Boolean);
+  return !!first && (first.kind === 'preopen' || first.kind === 'provisional');
+}
+
 function _wfRenderDetail() {
   const el = _wfEl('wf-detail');
   if (!el || !_wfData) return;
-  const day = (_wfData.days || []).find(x => x.date === _wfSelected);
+  const day = (_wfData.days || []).find(x => x.date === _wfSelected && !_wfHidden(x));
   // 휴장일은 예측이 없으므로 상세 칸을 만들지 않는다(빈 칸은 CSS 의 :empty 로 숨는다).
   if (!day || (day.scope !== 'saturday' && !day.trading)) { el.innerHTML = ''; return; }
   let title = `${_wfMD(day.date)} (${day.scope === 'saturday' ? '토 아침 · 주간 결과와 다음 주 전망' : _wfEsc(day.weekday)})${day.is_today ? ' · 오늘' : ''}`;
@@ -32596,6 +32602,11 @@ def _send(handler_self, data: Any, status: int = 200, content_type: str = "appli
 
         elif path == "/api/session":
             cache_control = "public, max-age=0, s-maxage=15"
+
+        elif path == "/api/market/fear-greed" and isinstance(data, dict) and not data.get("error"):
+            # 일 단위 지표. 한쪽이라도 못 받았으면 잠깐만 둔다.
+            cache_control = ("public, s-maxage=900, stale-while-revalidate=3600"
+                             if data.get("us") and data.get("kr") else "public, max-age=0, s-maxage=60")
 
         elif path == "/api/quotes":
             cache_control = "no-store"

@@ -15,6 +15,8 @@
 - Accessed: 2026-12-27
 - License: No LICENSE file found. Only the idea of drawing a macro card sparkline as a min-max normalised
   line over a translucent area (`bot/dashboard.py`) was used; the SVG code in StockOracle was written separately.
+  The CNN Fear & Greed endpoint and response field names used by `market_briefing/fear_greed.py` follow
+  `bot/fear_greed_client.py`; the code was written separately.
 
 ## Other
 - HybridTurtle v6.0, k-ant-daily, etc. as per existing StockOracle `market_briefing/__init__.py` headers.

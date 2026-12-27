@@ -147,7 +147,7 @@ const document = {{getElementById: id => elements[id] ||= {{textContent: '', inn
 {escape}
 {board}
 renderMarketBoard({json.dumps(data, ensure_ascii=False)});
-console.log(JSON.stringify({{html: elements['core-indices'].innerHTML, note: elements['core-board-note'].textContent,
+console.log(JSON.stringify({{html: elements['core-indices'].innerHTML,
   won: [999950000000, -398733977181, 1556440653173, 4000000, -50700000000000, 0, null].map(_boardWon)}}));
 """
     done = subprocess.run(["node", "-"], input=script, text=True, encoding="utf-8", capture_output=True, timeout=60)
@@ -175,21 +175,22 @@ def test_board_draws_four_cards_with_korean_colours():
     out = _render(data)
     text = _text(out["html"])
     assert out["html"].count('class="core-index-card"') == 4
-    for part in ("코스피 12/24 지수 5,246.43 +0.44% 석 달 −25.2%", "737.23 −0.45%",
-                 "외국인 순매수 12/24 코스피 −3,987억원 5일 −2.2조원 석 달 누적 −50.7조원",
-                 "코스피 · 잠정 +1.6조원 5일 +4.3조원 석 달 누적 자료 없음"):
+    for part in ("코스피 12/24 지수 5,246.43 +0.44%", "737.23 −0.45%",
+                 "외국인 순매수 12/24 코스피 −3,987억원 5일 −2.2조원",
+                 "코스피 · 잠정 +1.6조원 5일 +4.3조원"):
         assert part in text, (part, text)
     assert 'ci-chg mb-up">+0.44%' in out["html"] and 'ci-chg mb-down">−0.45%' in out["html"]
     assert "<img" not in out["html"]                                 # 출처 문구는 속성에 넣기 전에 걸러진다
     assert out["won"] == ["+1.0조원", "−3,987억원", "+1.6조원", "0억원", "−50.7조원", "0억원", "—"]
-    assert "방향을 가려내지 못했습니다" in out["note"]
+    assert "석 달" not in text                                        # 카드 하단 줄·안내 문구는 빼 달라는 요청
+    assert out["html"].count('<svg class="mb-spark') == 2             # 값이 있는 흐름 그래프는 남는다
 
 
 @needs_node
 def test_board_says_what_is_missing_instead_of_drawing_numbers():
     pending = _render({"indices": {}, "board": {}, "data_status": {"board": {"state": "pending"}}})
     assert _text(pending["html"]).count("데이터 미수신") == 2        # 지수는 지수 출처의 상태를 따른다
-    assert _text(pending["html"]).count("수신 중…") == 2 and pending["note"] == ""
+    assert _text(pending["html"]).count("수신 중…") == 2
     failed = _render({"indices": {"KOSPI": {"market_status": "수신 중"}}})
     assert _text(failed["html"]).count("데이터 미수신") == 3 and "<svg" not in failed["html"]
 
@@ -222,7 +223,7 @@ def test_summary_carries_the_board_to_the_screen():
     board = {"indices": {"KOSPI": {}}, "flows": {}}
     assert build_core_summary({"board": board})["board"] == board
     assert build_core_summary({})["board"] == {}
-    assert 'id="core-board-note"' in app.HTML
+    assert "core-board-note" not in app.HTML and "mb-foot" not in app.HTML
 
 
 # ── 오른쪽 서랍 ──────────────────────────────────────────────────────────

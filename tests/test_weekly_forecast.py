@@ -569,6 +569,28 @@ def test_main_script_parses_in_node():
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node 미설치")
+def test_only_the_next_sessions_preopen_card_is_hidden():
+    block = SOURCE[SOURCE.index("function _wfHidden"):SOURCE.index("function _wfRenderDetail")]
+    forecast = lambda kind: {"status": "forecast", "forecast": {"kind": kind}}
+    cases = [({"KOSPI": forecast("preopen"), "KOSDAQ": forecast("preopen")}, True),
+             ({"KOSPI": forecast("provisional"), "KOSDAQ": forecast("provisional")}, True),
+             ({"KOSPI": {"status": "unavailable"}, "KOSDAQ": forecast("preopen")}, True),
+             ({"KOSPI": forecast("advance"), "KOSDAQ": forecast("advance")}, False),
+             ({"KOSPI": {"status": "intraday"}, "KOSDAQ": forecast("preopen")}, False),
+             ({"KOSPI": {"status": "pending"}}, False),
+             ({"KOSPI": {"status": "actual"}}, False),
+             ({"KOSPI": {"status": "unavailable"}}, False),
+             ({}, False)]
+    days = [{"trading": True, "per_index": per} for per, _ in cases]
+    days += [{"trading": False, "scope": "saturday"}, {"trading": False}]
+    harness = ("const _WF_CODES = ['KOSPI', 'KOSDAQ'];\n" + block
+               + f"\nconsole.log(JSON.stringify({json.dumps(days)}.map(_wfHidden)));")
+    done = subprocess.run(["node", "-"], input=harness, text=True, encoding="utf-8", capture_output=True, timeout=60)
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert json.loads(done.stdout) == [expected for _, expected in cases] + [False, False]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 미설치")
 def test_calendar_renders_server_values_only():
     for t in (_at(2026, 11, 4, 0, 40), _at(2026, 11, 4, 7, 0)):
         payload = _build(t)
@@ -593,35 +615,38 @@ const data = DATA;
 sandbox.__wf.render(data, '');
 const days = elements['wf-days'].innerHTML;
 const initial = elements['wf-detail'].innerHTML;
-sandbox.__wf.select('2026-11-04');
+sandbox.__wf.select('2026-11-04');                    // 숨긴 날짜는 상세도 열리지 않는다
+const hiddenDetail = elements['wf-detail'].innerHTML;
+sandbox.__wf.select('2026-11-05');
 const detail = elements['wf-detail'].innerHTML;
 sandbox.__wf.render(data, '');                        // 자동 갱신 뒤에도 연 날짜는 유지
 const refreshed = elements['wf-detail'].innerHTML;
-sandbox.__wf.select('2026-11-04');                    // 같은 카드를 다시 누르면 닫힘
+sandbox.__wf.select('2026-11-05');                    // 같은 카드를 다시 누르면 닫힘
 const closed = elements['wf-detail'].innerHTML;
 sandbox.__wf.select('2026-11-07');
-console.log(JSON.stringify({days, initial, detail, refreshed, closed, sat: elements['wf-detail'].innerHTML,
+console.log(JSON.stringify({days, initial, hiddenDetail, detail, refreshed, closed, sat: elements['wf-detail'].innerHTML,
   meta: elements['wf-head-meta'].textContent}));
 """.replace("SOURCE", json.dumps(_weekly_js(), ensure_ascii=False)).replace("DATA", json.dumps(payload, ensure_ascii=False))
     done = subprocess.run(["node", "-"], input=harness, text=True, encoding="utf-8", capture_output=True, timeout=60)
     assert done.returncode == 0, done.stderr[-3000:]
     out = json.loads(done.stdout)
-    wed = _day(payload, "2026-11-04")["per_index"]
+    wed, thu = (_day(payload, day)["per_index"] for day in ("2026-11-04", "2026-11-05"))
+    assert wed["KOSPI"]["forecast"]["kind"] == "preopen"             # 다음 거래일 카드는 화면에 없다
+    assert 'data-wf-date="2026-11-04"' not in out["days"] and out["hiddenDetail"] == ""
     for code in ("KOSPI", "KOSDAQ"):
-        f = wed[code]["forecast"]
+        f = thu[code]["forecast"]
         assert f"{f['prob_up']:.1f}%" in out["days"]
         assert f"{f['prob_up']:.1f}%" in out["detail"] and f"{f['prob_down']:.1f}%" in out["detail"]
         sign = "+" if f["expected_pct"] > 0 else ""
         assert f"{sign}{f['expected_pct']:.2f}%" in out["detail"]
         assert f"{sign}{f['low_pct']:.2f}%".replace("+-", "-") in out["detail"] or f"{f['low_pct']:.2f}%" in out["detail"]
-    assert out["days"].count('data-wf-date="') == 6
+    assert out["days"].count('data-wf-date="') == 5
     assert out["initial"] == "" and out["closed"] == ""   # 누르기 전·다시 누른 뒤에는 상세가 없다
     assert out["refreshed"] == out["detail"] and "data-wf-close" in out["detail"]
     assert 'aria-expanded="true"' not in out["days"]
     assert "토 아침" in out["days"] and "다음 거래주 전망" in out["days"]
     assert "🔵 실제" in out["days"]                       # 월·화 실제 결과
-    assert "장 시작 전 예측" in out["days"]
-    assert "오늘" in out["days"]
+    assert "장 시작 전 예측" not in out["days"] and "선행 예측" in out["days"]
     assert "다음 거래주 첫 거래일" in out["sat"]
     assert "미국 11/03 마감" in out["meta"]
     # 메인 페이지에서 숨긴 문구: 신뢰도 설명·모델·데이터 기준 행, 예측 안내문, 검증 각주
