@@ -671,20 +671,6 @@
     });
   }
 
-  // 예측 레이아웃의 '분석 순서' — 지금 화면에 있는 구간으로 옮겨 준다.
-  const steps = h('ol', {class: 'so-steps', 'aria-label': '분석 순서'},
-    [['시장 국면', event => openDrawer('regime', event.currentTarget)],
-      ['종목 가격', () => toResult(document.getElementById('result-tabs'))],
-      ['1개월 예측', () => toResult(document.getElementById('so-i-fan'))],
-      ['위험 확인', () => toResult(document.getElementById('so-i-risk'))]]
-      .map(([label, go], i) => h('li', {}, h('button', {type: 'button', onclick: go}, h('span', {}, i + 1), label))));
-  const scrollTo_ = node => { if (node) node.scrollIntoView({behavior: 'smooth', block: 'start'}); };
-  function toResult(target) {
-    if (!state.result) { toast('먼저 종목을 검색해 분석해 주세요.'); const input = document.getElementById('ticker-input'); if (input) input.focus(); return; }
-    call('showPage', 'analysis'); call('setState', 'result');
-    requestAnimationFrame(() => scrollTo_(target));
-  }
-
   const statusLine = h('div', {class: 'so-statusline', role: 'status'});
   function renderStatusLine() {
     statusLine.textContent = '';
@@ -782,46 +768,58 @@
     dockOpener = null;
   }
 
-  // ── 시장 기분(공포·탐욕) ── 왼쪽 사이드바에 미국·한국 게이지를 위아래로 놓는다.
-  const MOOD_BANDS = [[0, 25, 'xfear'], [25, 45, 'fear'], [45, 55, 'neutral'], [55, 75, 'greed'], [75, 100, 'xgreed']];
+  // ── 공포탐욕 게이지 ── 왼쪽 사이드바에 미국·한국을 위아래로 놓는다.
+  // 좌표는 요청받은 참고 화면 그대로다: 중심 (300,303), 바깥 5칸 띠 191~260, 색 원호 183, 눈금 159.
+  const MOOD_ZONES = [['xfear', '매우 공포'], ['fear', '공포'], ['neutral', '중립'], ['greed', '탐욕'], ['xgreed', '매우 탐욕']];
+  const MOOD_COLORS = [['0', '#1c2fb8'], ['.25', '#5d6fe0'], ['.5', '#aaa7f8'], ['.75', '#df6795'], ['1', '#e3151f']];
   const moodList = h('div', {class: 'so-mood-list', 'aria-live': 'polite'});
-  const mood = h('section', {class: 'so-mood', 'aria-labelledby': 'so-mood-title'},
-    h('h2', {id: 'so-mood-title'}, '시장 기분'),
-    h('p', {class: 'so-mood-sub'}, '0에 가까울수록 공포, 100에 가까울수록 탐욕'), moodList);
+  const mood = h('section', {class: 'so-mood', 'aria-label': '공포탐욕 지수'}, moodList);
   let moodAt = 0, moodBusy = false;
   function moodPoint(score, radius) {
     const angle = Math.PI * (1 - score / 100);
-    return `${(100 + radius * Math.cos(angle)).toFixed(2)} ${(100 - radius * Math.sin(angle)).toFixed(2)}`;
+    return [300 + radius * Math.cos(angle), 303 - radius * Math.sin(angle)].map(v => Number(v.toFixed(2)));
   }
-  function moodGauge(score, label) {
-    const node = svg('svg', {class: 'so-mood-gauge', viewBox: '0 0 200 108', role: 'img', 'aria-label': label});
-    MOOD_BANDS.forEach(([from, to, name]) => node.append(svg('path', {class: 'so-mood-band-' + name,
-      d: `M${moodPoint(from ? from + .8 : 0, 80)}A80 80 0 0 1 ${moodPoint(to < 100 ? to - .8 : 100, 80)}`})));
-    if (score != null) {
-      node.append(svg('path', {class: 'so-mood-needle', d: `M100 100L${moodPoint(score, 86)}`}),
-        svg('circle', {class: 'so-mood-needle-hub', cx: 100, cy: 100, r: 6}));
+  function moodGauge(key, item, name) {
+    const score = item ? Number(item.score) : null;
+    const zone = item ? item.rating : '';
+    const value = item ? score.toFixed(2) : '—';
+    const badge = item ? item.label : '데이터 미수신';
+    const node = svg('svg', {class: 'so-mood-gauge', viewBox: '38 40 524 270', role: 'img', 'aria-label': `${name} ${value} ${badge}`},
+      svg('defs', {}, svg('linearGradient', {id: 'so-mood-color-' + key, gradientUnits: 'userSpaceOnUse', x1: 117, y1: 0, x2: 483, y2: 0},
+        MOOD_COLORS.map(([offset, color]) => svg('stop', {offset, 'stop-color': color})))));
+    const at = (point, radius) => moodPoint(point, radius).join(' ');
+    MOOD_ZONES.forEach(([rating, label], index) => {
+      const from = index * 20 + .2, to = index * 20 + 19.8, on = rating === zone ? ' on' : '';
+      const [x, y] = moodPoint(index * 20 + 10, 226);
+      const words = label.split(' ');
+      node.append(svg('path', {class: `so-mood-zone so-mood-${rating}${on}`,
+        d: `M${at(from, 260)}A260 260 0 0 1 ${at(to, 260)}L${at(to, 191)}A191 191 0 0 0 ${at(from, 191)}Z`}),
+        svg('text', {class: 'so-mood-name' + on, x, y: y - (words.length - 1) * 14},
+          words.map((word, line) => svg('tspan', {x, dy: line ? 28 : 0}, word))));
+    });
+    node.append(svg('path', {class: 'so-mood-arc', stroke: `url(#so-mood-color-${key})`, d: 'M117 303A183 183 0 0 1 483 303'}));
+    for (let point = 5; point < 100; point += 5) {
+      if (point === 50) continue;
+      const [cx, cy] = moodPoint(point, 159);
+      node.append(svg('circle', {class: 'so-mood-dot', cx, cy, r: 2.6}));
     }
+    [[0, 143, 295], [50, 300, 146], [100, 452, 295]].forEach(([mark, x, y]) => node.append(svg('text', {class: 'so-mood-scale', x, y}, mark)));
+    if (score != null) {
+      const [cx, cy] = moodPoint(score, 183);
+      node.append(svg('circle', {class: 'so-mood-knob', cx, cy, r: 21}), svg('circle', {class: `so-mood-knob-core so-mood-${zone}`, cx, cy, r: 12}));
+    }
+    const width = badge.length * 22 + 32;
+    node.append(svg('text', {class: 'so-mood-score', x: 300, y: 231}, value),
+      svg('rect', {class: `so-mood-badge so-mood-${zone}`, x: 300 - width / 2, y: 262, width, height: 36, rx: 18}),
+      svg('text', {class: 'so-mood-badge-text', x: 300, y: 281}, badge));
     return node;
   }
-  function moodCard(title, item) {
+  function moodCard(key, title, item) {
     const name = title + ' 공포탐욕';
-    if (!item) {
-      return h('div', {class: 'so-mood-card'}, h('h3', {}, name),
-        h('div', {class: 'so-mood-body'}, moodGauge(null, name + ' 데이터 미수신'), h('p', {class: 'so-mood-missing'}, '데이터 미수신')));
-    }
-    const delta = (label, value) => {
-      if (value == null) return null;
-      const sign = value > 0 ? '+' : value < 0 ? '−' : '';
-      return h('span', {class: 'so-mood-delta'}, label + ' ',
-        h('b', {class: value > 0 ? 'so-up' : value < 0 ? 'so-down' : ''}, sign + Math.abs(value)));
-    };
-    const tip = [item.as_of ? '기준 ' + item.as_of : '', item.stale ? '갱신 실패 · 이전 값' : '',
-      ...Object.entries(item.components || {}).map(([label, value]) => `${label} ${value}`)].filter(Boolean).join(' · ');
-    return h('div', {class: 'so-mood-card', title: tip},
-      h('h3', {}, name, h('small', {}, item.source)),
-      h('div', {class: 'so-mood-body'}, moodGauge(item.score, `${name} ${item.score}, ${item.label}`),
-        h('div', {class: 'so-mood-figures'}, h('strong', {}, item.score), h('em', {class: 'so-tone-' + item.rating}, item.label),
-          delta('전일', item.change_day), delta('1주', item.change_week))));
+    // 출처·기준일은 화면에 적지 않고 마우스를 올리면 보이게 둔다.
+    const tip = item ? [item.source, item.as_of ? '기준 ' + item.as_of : '', item.stale ? '갱신 실패 · 이전 값' : '',
+      ...Object.entries(item.components || {}).map(([label, score]) => `${label} ${score}`)].filter(Boolean).join(' · ') : '';
+    return h('div', {class: 'so-mood-card', title: tip}, h('h3', {}, name), moodGauge(key, item, name));
   }
   async function refreshMood() {
     // 게이지가 보이지 않는 화면(터미널·인텔리전스의 넓은 화면)에서는 요청하지 않는다.
@@ -832,10 +830,10 @@
       const response = await fetch('/api/market/fear-greed');
       const data = await response.json();
       if (!response.ok || data.error) throw new Error(data.error || response.status);
-      moodList.replaceChildren(moodCard('미국', data.us), moodCard('한국', data.kr));
+      moodList.replaceChildren(moodCard('us', '미국', data.us), moodCard('kr', '한국', data.kr));
       moodAt = data.us && data.kr ? Date.now() : 0;
     } catch (error) {
-      if (!moodAt) moodList.replaceChildren(notice('시장 기분을 받지 못했습니다.', refreshMood));
+      if (!moodAt) moodList.replaceChildren(notice('공포탐욕 지수를 받지 못했습니다.', refreshMood));
     } finally { moodBusy = false; }
   }
 
@@ -848,7 +846,7 @@
     const layout = state.layout;
     pickerMenu.querySelectorAll('[data-so-layout]').forEach(button =>
       button.setAttribute('aria-checked', String(button.getAttribute('data-so-layout') === layout)));
-    nav.remove(); steps.remove(); statusLine.remove();
+    nav.remove(); statusLine.remove();
     if (drawerMode()) {
       if (watch.node.parentNode !== dock) dock.append(watch.node, regime.node);
       if (!dock.isConnected) document.body.append(scrim, dock);
@@ -861,7 +859,6 @@
       home.append(regime.node);
     }
     if (layout === 'meridian') { main.insertBefore(nav, main.firstChild); markNav(); }
-    if (layout === 'horizon' && sidebar) sidebar.insertBefore(steps, sidebar.children[1] || null);
     if (layout === 'terminal') document.body.append(statusLine);
     const metrics = document.querySelector('#state-result .metrics-grid');
     if (metrics) { if (layout === 'horizon') metrics.before(insight); else metrics.after(insight); }

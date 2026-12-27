@@ -203,29 +203,25 @@ html[data-so-drawer] .so-handles{z-index:1152;right:min(360px,92vw)}
  * 스크립트를 받지 못해도 2초 뒤에는 보이게 한다. */
 html:not([data-so-ready]) :is(#page-analysis,#sidebar){visibility:hidden;animation:so-reveal 0s 2s forwards}
 @keyframes so-reveal{to{visibility:visible}}
-.so-topnav,.so-statusline,.so-steps{display:none}
+.so-topnav,.so-statusline{display:none}
 
-/* ── 시장 기분(왼쪽 사이드바의 공포·탐욕 게이지) ── */
-.so-mood{padding:14px 12px;border-bottom:1px solid var(--line)}
-.so-mood h2{font-size:13px;font-weight:700;color:var(--text)}
-.so-mood-sub{font-size:10.5px;line-height:1.45;color:var(--muted);margin:2px 0 9px;word-break:keep-all}
-.so-mood-card{border:1px solid var(--line);border-radius:10px;padding:9px 10px}
-.so-mood-card+.so-mood-card{margin-top:8px}
-.so-mood-card h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;font-size:12px;font-weight:700;color:var(--text)}
-.so-mood-card h3 small{font-size:10px;font-weight:500;color:var(--muted)}
-.so-mood-body{display:flex;align-items:center;gap:8px;margin-top:7px}
-.so-mood-gauge{flex:1;min-width:0;max-width:150px;height:auto}
-.so-mood-gauge path{fill:none;stroke-width:28;stroke-linecap:butt}
-.so-mood-gauge .so-mood-band-xfear{stroke:#5b8fdc}.so-mood-gauge .so-mood-band-fear{stroke:#3b5887}.so-mood-gauge .so-mood-band-neutral{stroke:#5a616d}
-.so-mood-gauge .so-mood-band-greed{stroke:#8a4248}.so-mood-gauge .so-mood-band-xgreed{stroke:#db5d62}
-.so-mood-gauge .so-mood-needle{stroke:var(--text);stroke-width:4;stroke-linecap:round}
-.so-mood-needle-hub{fill:var(--text)}
-.so-mood-figures{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:54px;font-variant-numeric:tabular-nums}
-.so-mood-figures strong{font-size:26px;line-height:1.1;color:var(--text)}
-.so-mood-figures em{font-style:normal;font-size:10.5px;font-weight:700;line-height:17px;padding:0 6px;border-radius:6px;background:var(--surface-3);color:var(--text-2);white-space:nowrap}
-.so-mood-delta{font-size:11px;color:var(--muted);white-space:nowrap}
-.so-mood-delta .so-up{color:var(--red)}
-.so-mood-delta .so-down{color:var(--blue)}
+/* ── 공포탐욕 게이지(왼쪽 사이드바) ── */
+.so-mood{padding:12px 6px 16px;border-bottom:1px solid var(--line)}
+.so-mood-card h3{margin:0 0 6px;text-align:center;font-size:13px;font-weight:700;color:var(--text)}
+.so-mood-card+.so-mood-card{margin-top:18px}
+.so-mood-gauge{display:block;width:100%;max-width:320px;height:auto;margin:0 auto;overflow:visible}
+.so-mood-gauge text{text-anchor:middle;dominant-baseline:central;font-family:inherit}
+.so-mood-xfear{--mood:#3446c2}.so-mood-fear{--mood:#6575e2}.so-mood-neutral{--mood:#9a97f0}.so-mood-greed{--mood:#d9628f}.so-mood-xgreed{--mood:#dd2f3a}
+.so-mood-zone{fill:color-mix(in srgb,var(--text) 6%,transparent)}
+.so-mood-zone.on,.so-mood-knob-core,.so-mood-badge{fill:var(--mood,var(--faint))}
+.so-mood-name{fill:var(--muted);font-size:26px;font-weight:700}
+.so-mood-name.on{fill:#fff}
+.so-mood-arc{fill:none;stroke-width:19}
+.so-mood-dot{fill:var(--text);opacity:.2}
+.so-mood-scale{fill:var(--muted);font-size:22px}
+.so-mood-knob{fill:#fff;filter:drop-shadow(0 3px 6px rgba(0,0,0,.4))}
+.so-mood-score{fill:var(--text);font-size:60px;font-weight:800;font-variant-numeric:tabular-nums}
+.so-mood-badge-text{fill:#fff;font-size:24px;font-weight:700}
 .so-mood-missing{font-size:11.5px;color:var(--muted)}
 /* 터미널의 넓은 화면은 사이드바가 64px 아이콘 줄이라 게이지를 놓을 자리가 없다. */
 @media(min-width:769px){html[data-layout="terminal"] #sidebar .so-mood{display:none}}
@@ -388,7 +384,7 @@ html[data-layout="meridian"] .so-watch .so-row{border:1px solid var(--line);bord
 }
 
 /* ══ 예측 ══════════════════════════════════════════════════════════
-   먹색 · 분석 순서 안내 · 예측 구간 그래프가 주인공 */
+   먹색 · 예측 구간 그래프가 주인공 */
 html[data-layout="horizon"]{--so-radius:12px}
 html[data-layout="horizon"][data-theme="dark"]{
   --bg:#0d0f12;--surface:#15181d;--surface-2:#191d23;--surface-3:#20252c;--surface-4:#2e343d;--surface-alt:#191d23;--surface-deep:#0a0c0f;
@@ -425,7 +421,7 @@ html[data-layout="horizon"] #weekly-forecast:has(>#wf-loading:not([hidden])){min
 @container (min-width:420px){.so-context>.so-context-center{display:flex}}
 .so-context.so-context-floating{position:fixed;z-index:121;top:8px;left:10px;right:10px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 html[data-so-context] #market-ticker{display:none}
-/* 요약·분석 순서에서 올라올 때 상단바에 가리지 않게 */
+/* 요약에서 올라올 때 상단바에 가리지 않게 */
 html[data-layout="horizon"] :is(#so-i-fan,#so-i-risk){scroll-margin-top:10px}
 @media(min-width:769px){html[data-layout="horizon"] :is(#so-i-fan,#so-i-risk){scroll-margin-top:76px}}
 @media(min-width:769px) and (max-width:1024px){html[data-layout="horizon"] :is(#so-i-fan,#so-i-risk){scroll-margin-top:118px}}
@@ -453,13 +449,6 @@ html[data-layout="horizon"] .co-grid:has(>:nth-child(6):last-child){grid-templat
 @media(max-width:900px){html[data-layout="horizon"] .so-hero-side{grid-template-columns:minmax(0,1fr);gap:0}}
 @media(min-width:769px){
   html[data-layout="horizon"] #sidebar{width:228px}
-  html[data-layout="horizon"] .so-steps{display:block;list-style:none;padding:14px 12px 8px;border-bottom:1px solid var(--line)}
-  html[data-layout="horizon"] .so-steps li{position:relative}
-  html[data-layout="horizon"] .so-steps li:not(:last-child)::after{content:'';position:absolute;left:19px;top:34px;height:8px;width:1px;background:var(--surface-4)}
-  html[data-layout="horizon"] .so-steps li+li{margin-top:6px}
-  html[data-layout="horizon"] .so-steps button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;border:0;background:transparent;color:var(--text);font-size:13px;font-weight:600;text-align:left;padding:4px 8px;border-radius:8px;cursor:pointer}
-  html[data-layout="horizon"] .so-steps button:hover{background:var(--surface-3)}
-  html[data-layout="horizon"] .so-steps span{display:flex;align-items:center;justify-content:center;width:23px;height:23px;border-radius:50%;border:1.5px solid var(--so-forecast);font-size:11.5px;flex-shrink:0}
 }
 
 @media(prefers-reduced-motion:reduce){.so-skeleton i{animation:none!important}}

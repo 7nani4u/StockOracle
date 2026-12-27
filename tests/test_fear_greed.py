@@ -34,18 +34,16 @@ def _series(n=600, tail=0.0):
     return _dates(n), closes
 
 
-def test_ratings_follow_the_cnn_bands():
-    got = [fg.classify(s)[1] for s in (0, 24, 25, 44, 45, 55, 56, 75, 76, 100)]
-    assert got == ["극단적 공포", "극단적 공포", "공포", "공포", "중립", "중립", "탐욕", "탐욕", "극단적 탐욕", "극단적 탐욕"]
+def test_ratings_follow_the_five_gauge_segments():
+    got = [fg.classify(s)[1] for s in (0, 19.99, 20, 39.99, 40, 47, 60, 60.01, 80, 80.01, 100)]
+    assert got == ["매우 공포", "매우 공포", "공포", "공포", "중립", "중립", "중립", "탐욕", "탐욕", "매우 탐욕", "매우 탐욕"]
 
 
 def test_cnn_payload_is_read_and_junk_is_refused():
-    item = fg.parse_cnn({"fear_and_greed": {"score": 54.4, "previous_close": 51.2, "previous_1_week": 37.0,
-                                            "timestamp": "2026-12-24T23:59:59+00:00"}})
-    assert (item["score"], item["label"], item["change_day"], item["change_week"]) == (54, "중립", 3, 17)
+    item = fg.parse_cnn({"fear_and_greed": {"score": 54.3428571, "timestamp": "2026-12-24T23:59:59+00:00"}})
+    assert (item["score"], item["label"]) == (54.34, "중립")            # 소수점 둘째 자리까지
     assert item["source"] == "CNN" and item["as_of"] == "2026-12-24" and item["stale"] is False
-    partial = fg.parse_cnn({"fear_and_greed": {"score": 80, "timestamp": "soon"}})
-    assert partial["change_day"] is None and partial["change_week"] is None and partial["as_of"] == ""
+    assert fg.parse_cnn({"fear_and_greed": {"score": 80, "timestamp": "soon"}})["as_of"] == ""
     for junk in (None, [], {}, {"fear_and_greed": {}}, {"fear_and_greed": {"score": "54"}},
                  {"fear_and_greed": {"score": 140}}, {"fear_and_greed": {"score": float("nan")}}):
         assert fg.parse_cnn(junk) is None, junk
@@ -54,21 +52,12 @@ def test_cnn_payload_is_read_and_junk_is_refused():
 def test_own_index_moves_with_the_market_and_needs_enough_history():
     up, down = fg.compute_index(*_series(tail=0.006)), fg.compute_index(*_series(tail=-0.006))
     assert down["score"] < 45 < 55 < up["score"]
-    assert 0 <= down["score"] and up["score"] <= 100
+    assert 0 <= down["score"] and up["score"] <= 100 and up["score"] == round(up["score"], 2)
     assert set(up["components"]) == set(fg.COMPONENT_LABELS.values())
     assert up["source"] == fg.SOURCE_OWN and up["as_of"] == str(_dates(600)[-1])
-    dates, closes = _series(fg.MIN_CLOSES - 1)
-    assert fg.compute_index(dates, closes) is None
+    assert fg.compute_index(*_series(fg.MIN_CLOSES)) is not None
+    assert fg.compute_index(*_series(fg.MIN_CLOSES - 1)) is None
     assert fg.compute_index(None, None) is None
-
-
-def test_past_values_do_not_see_later_prices():
-    dates, closes = _series(tail=-0.004)
-    today = fg.compute_index(dates, closes)
-    week_ago = fg.compute_index(dates[:-5], closes[:-5])
-    day_ago = fg.compute_index(dates[:-1], closes[:-1])
-    assert today["change_week"] == today["score"] - week_ago["score"]
-    assert today["change_day"] == today["score"] - day_ago["score"]
 
 
 def test_us_falls_back_to_the_own_figure_and_says_so(monkeypatch):
@@ -103,5 +92,7 @@ def test_api_route_and_sidebar_panel(monkeypatch):
     js = (ROOT / "web" / "ui.js").read_text(encoding="utf-8")
     css = (ROOT / "web" / "ui.css").read_text(encoding="utf-8")
     assert "fetch('/api/market/fear-greed')" in js and "sidebar.append(mood)" in js
-    assert "moodCard('미국', data.us), moodCard('한국', data.kr)" in js         # 위아래 순서
+    assert "moodCard('us', '미국', data.us), moodCard('kr', '한국', data.kr)" in js   # 위아래 순서
+    assert "'매우 공포'" in js and "'매우 탐욕'" in js and "score.toFixed(2)" in js
+    assert "so-steps" not in js + css and "분석 순서" not in js                 # 빼 달라고 한 1~4 목록
     assert 'html[data-layout="terminal"] #sidebar .so-mood{display:none}' in css

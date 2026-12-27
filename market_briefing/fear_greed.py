@@ -1,4 +1,4 @@
-"""사이드바 '시장 기분'(공포·탐욕) 게이지 — 미국·한국.
+"""사이드바 공포·탐욕 게이지 — 미국·한국.
 
 미국: CNN Fear & Greed 비공식 JSON. 기본 UA 는 거부되므로 브라우저 UA·Referer 를 보낸다
       (엔드포인트·응답 형식 참고: higgack/Stock `bot/fear_greed_client.py`).
@@ -36,24 +36,24 @@ _cnn_failed_at = 0.0
 SOURCE_OWN = "StockOracle 계산"
 LOOKBACK = 252                    # 백분위를 재는 거래일 수(약 1년)
 MOMENTUM_MA = 125
-MIN_CLOSES = MOMENTUM_MA + LOOKBACK + 5   # 1주 전 값까지 계산하는 데 필요한 종가 수
+MIN_CLOSES = MOMENTUM_MA + LOOKBACK       # 계산에 필요한 종가 수
 COMPONENT_LABELS = {
     "momentum": "125일선 대비", "position": "52주 위치", "volatility": "변동성(낮을수록 탐욕)",
     "rsi": "RSI 14일", "return20": "20일 수익률",
 }
 
 
-def classify(score: int) -> tuple[str, str]:
-    """점수 → (등급 키, 한글). 경계는 CNN 구간(25·45·55·75)."""
-    if score < 25:
-        return "xfear", "극단적 공포"
-    if score < 45:
+def classify(score: float) -> tuple[str, str]:
+    """점수 → (등급 키, 한글). 게이지의 다섯 칸(20점씩)과 같은 경계이며 CNN 공식 구간과는 다르다."""
+    if score < 20:
+        return "xfear", "매우 공포"
+    if score < 40:
         return "fear", "공포"
-    if score <= 55:
+    if score <= 60:
         return "neutral", "중립"
-    if score <= 75:
+    if score <= 80:
         return "greed", "탐욕"
-    return "xgreed", "극단적 탐욕"
+    return "xgreed", "매우 탐욕"
 
 
 def _number(value: Any) -> float | None:
@@ -63,13 +63,10 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) and 0.0 <= number <= 100.0 else None
 
 
-def _item(score: float, prev_day: float | None, prev_week: float | None, source: str,
-          as_of: str, components: dict | None = None) -> dict:
-    rounded = int(round(score))
-    rating, label = classify(rounded)
-    change = lambda before: None if before is None else rounded - int(round(before))
-    return {"score": rounded, "rating": rating, "label": label, "change_day": change(prev_day),
-            "change_week": change(prev_week), "source": source, "as_of": as_of,
+def _item(score: float, source: str, as_of: str, components: dict | None = None) -> dict:
+    value = round(score, 2)
+    rating, label = classify(value)
+    return {"score": value, "rating": rating, "label": label, "source": source, "as_of": as_of,
             "components": components, "stale": False}
 
 
@@ -87,7 +84,7 @@ def parse_cnn(payload: Any) -> dict | None:
         _dt.date.fromisoformat(stamp)
     except ValueError:
         stamp = ""
-    return _item(score, _number(block.get("previous_close")), _number(block.get("previous_1_week")), "CNN", stamp)
+    return _item(score, "CNN", stamp)
 
 
 def _load_cnn() -> dict | None:
@@ -154,12 +151,8 @@ def compute_index(dates: list, closes: list[float]) -> dict | None:
              if isinstance(c, (int, float)) and math.isfinite(c) and c > 0]
     if len(pairs) < MIN_CLOSES:
         return None
-    values = [c for _, c in pairs]
-    n = len(values)
-    today = components_at(values, n)
-    average = lambda parts: sum(parts.values()) / len(parts)
-    return _item(average(today), average(components_at(values, n - 1)), average(components_at(values, n - 5)),
-                 SOURCE_OWN, str(pairs[-1][0])[:10],
+    today = components_at([c for _, c in pairs], len(pairs))
+    return _item(sum(today.values()) / len(today), SOURCE_OWN, str(pairs[-1][0])[:10],
                  {COMPONENT_LABELS[key]: int(round(value)) for key, value in today.items()})
 
 

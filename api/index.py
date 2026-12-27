@@ -20186,12 +20186,12 @@ def route(path: str, params: Dict) -> Dict:
             return {"error": f"거시 요약 조회 실패: {e}"}
 
     if path == "/api/market/fear-greed":
-        # 사이드바 '시장 기분' 게이지. 첫 화면 요약을 늦추지 않도록 따로 받는다.
+        # 사이드바 공포탐욕 게이지. 첫 화면 요약을 늦추지 않도록 따로 받는다.
         try:
             from market_briefing.fear_greed import fetch_fear_greed
             return fetch_fear_greed()
         except Exception as e:
-            return {"error": f"시장 기분 조회 실패: {e}"}
+            return {"error": f"공포탐욕 지수 조회 실패: {e}"}
 
     if path == "/api/market/us-news":
         # 상단 전광판의 미국 증시 소식. 국내 소식은 /api/market/summary 의 top_news 를 쓴다.
