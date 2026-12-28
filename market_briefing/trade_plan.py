@@ -598,7 +598,7 @@ def _scenarios(price: float, atr: float, s1: dict, s2: dict, r1: dict, r2: dict 
          "trigger": {"price": None, "text": f"종가가 {fmt(t_down)}~{fmt(t_up)} 안에 머무름"},
          "range": [_round(s1["low"], market), _round(r1["high"], market)],
          "conditions": [
-             _condition("거래량 평균 이하", vol(ratio is not None and ratio <= cfg.vol_breakout), now_vol),
+             _condition(f"거래량 {cfg.vol_breakout}배 이하", vol(ratio is not None and ratio <= cfg.vol_breakout), now_vol),
              _condition("RSI 40~60", 40 <= ind["rsi"] <= 60, f"RSI {ind['rsi']:.0f}")],
          "turn": "지지·저항 중 한쪽을 종가로 벗어나면 종료",
          "invalidation": {"price": None, "text": f"종가 {fmt(t_up)} 이상 또는 {fmt(t_down)} 이하"},

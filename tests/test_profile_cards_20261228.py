@@ -77,17 +77,17 @@ def test_bars_are_shared_and_exclude_the_unfinished_day():
 
 @needs_node
 @pytest.mark.parametrize("market,krx,start", [("US", False, 100.0), ("KRX", True, 50_000.0)])
-def test_three_cards_and_graphs_are_on_the_tab(market, krx, start):
+def test_three_cards_are_on_the_tab_and_only_the_evidence_keeps_a_graph(market, krx, start):
     _, _, data = full_page(market, start)
     out = render(data, krx=krx)
     risk = out["risk-grid"]
     for (key, icon), label in zip(ICONS.items(), ("보수적", "중립적", "공격적")):
         assert f"tp-profile-{key}" in risk and icon in risk and f"<b>{label}</b>" in risk
     assert risk.count("<td>TP1</td>") == 3 and "손절보다 먼저" in risk and data["trade_plan"]["verdict"]["label"] in risk
-    assert risk.count('<svg class="tp-shape ') == 4                                    # 매매 계획 1 + 성향별 3
-    assert out["buy-price-section"].count('<svg class="tp-shape ') == 2                # 1차 · 2차
-    for key in ("prediction-scenarios-section", "prediction-levels-section"):
-        assert out[key].count('<svg class="tp-shape ') == 1, key
+    # 사용자 요청(2026-12-28): 예측 가격·시나리오·1차·2차·손절과 목표·성향별 카드에는 그림을 넣지 않는다
+    for key in ("prediction-price-section", "prediction-scenarios-section", "buy-price-section", "risk-grid"):
+        assert "tp-shape" not in str(out[key]), key
+    assert out["prediction-levels-section"].count('<svg class="tp-shape ') == 1
     for html in out.values():
         assert not [bad for bad in ("undefined", "NaN", "null원", "$null", "[object") if bad in str(html)]
     for svg in re.findall(r"<svg class=\"tp-shape .*?</svg>", "".join(map(str, out.values())), re.S):
@@ -100,8 +100,8 @@ def test_three_cards_and_graphs_are_on_the_tab(market, krx, start):
 def test_cards_stay_visible_without_a_plan_or_bars():
     _, _, data = full_page()
     data["price_bars"] = None
-    risk = render(data)["risk-grid"]
-    assert "tp-shape" not in risk and risk.count("<td>TP1</td>") == 3
+    out = render(data)
+    assert "tp-shape" not in str(out["prediction-levels-section"]) and out["risk-grid"].count("<td>TP1</td>") == 3
     data["trade_plan"] = {"available": False, "reason": "완료 일봉 12개"}
     empty = render(data)["risk-grid"]
     assert empty.count("산출 불가") == 3 and all(icon in empty for icon in ICONS.values())
@@ -124,7 +124,7 @@ def test_new_listing_still_gets_reference_ranges_without_odds(bars):
     assert all(level["odds"] is None and level["days"] is None for c in plan["profiles"] for level in c["levels"])
     risk = render(json.loads(json.dumps(response, default=str)))["risk-grid"]
     assert "참고 범위" in risk and all(icon in risk for icon in ICONS.values()) and "TP1" in risk
-    assert "undefined" not in risk and "NaN" not in risk and risk.count("tp-shape ") == (3 if bars >= 5 else 0)
+    assert "undefined" not in risk and "NaN" not in risk and "tp-shape" not in risk
 
 
 def test_measured_odds_match_reality():
