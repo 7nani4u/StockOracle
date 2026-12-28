@@ -456,6 +456,68 @@ def _steps(prices: Sequence[float], weights: Sequence[int], price: float, sigma:
     return rows
 
 
+def _pair(value: Any) -> list[float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    low, high = _num(value[0]), _num(value[1])
+    return None if low is None or high is None else [min(low, high), max(low, high)]
+
+
+def entry_bands(rows: Sequence[dict] | None, *, strategy: dict | None, zones: Sequence[dict], plan_stop: float,
+                atr: float, sigma: float | None, market: str, cfg: PlanConfig) -> list[dict]:
+    """더 내려올 때 나눠 살 가격(밴드 A·B·C × 1~5단계)과, 그 가격에 샀을 때의 손절·매도 가격.
+
+    단계 가격·도달 확률은 ``calc_buy_price`` 가 만든 값을 그대로 쓴다. 이 밴드들은 계획 손절가와 따로 계산되므로
+    손절가에 걸치거나 그 아래인 밴드는 ``new_entry`` 로 표시하고 자기 손절가를 준다 — 이미 산 물량의 물타기가 아니라
+    손절한 뒤 새로 시작하는 진입이다. 매도 가격은 그 위에 있는 지지·저항(이탈한 지지는 저항이 된다)에서 고른다.
+    """
+    from .pattern_trade import outcome_odds
+
+    strategy = strategy or {}
+    active = strategy.get("active_bands") or []
+    out = []
+    for row in rows or []:
+        span = _pair((row or {}).get("range"))
+        if span is None or span[0] <= 0:
+            continue
+        steps = []
+        for step in row.get("steps") or []:
+            prices = _pair(step.get("price_range")) or _pair([step.get("price"), step.get("price")])
+            if prices is None:
+                continue
+            chance = _pair([step.get("probability_low_pct"), step.get("probability_high_pct")])
+            days = _pair([step.get("days_min"), step.get("days_max")])
+            steps.append({"label": step.get("label"), "price_range": prices,
+                          "move_pct": _pair(step.get("decline_pct_range")) or _pair([step.get("decline_pct")] * 2),
+                          "reach_pct": chance, "reach_mid_pct": _num(step.get("reach_probability_pct")),
+                          "days": None if days is None else [int(days[0]), int(days[1])],
+                          "basis": step.get("basis")})
+        middle = [(s["price_range"][0] + s["price_range"][1]) / 2 for s in steps] or span
+        ref = _round(sum(middle) / len(middle), market)
+        new_entry = span[0] <= plan_stop
+        stop = plan_stop
+        if new_entry:
+            stop = min(span[0] - cfg.stop_buffer_atr * atr, ref - cfg.min_risk_atr * atr)
+            stop = _round(max(stop, ref * 0.5), market, "floor")
+        above = sorted((z for z in zones if z["low"] > ref), key=lambda z: z["low"])
+        targets = build_targets(ref, stop, [{"low": stop}],
+                                above or [_volatility_zone(ref + 1.5 * atr, atr, "ATR 1.5배 위(구조 근거 없음)")],
+                                atr, market, cfg)[:2]
+        for target in targets:
+            target["label"] = target["label"].replace("목표", "매도")
+            target["return_pct"] = round((target["price"] / ref - 1) * 100, 1)
+        rr = _risk_reward(ref, stop, targets, market)
+        out.append({
+            "band": row.get("band"), "label": row.get("strategy_label") or f"밴드 {row.get('band')}", "range": span,
+            "steps": steps, "active": row.get("band") in active, "priority": row.get("band") == strategy.get("priority_band"),
+            "evidence_level": row.get("evidence_level"), "evidence_label": row.get("evidence_label"),
+            "allocation_pct": _num(row.get("allocation_pct")), "new_entry": new_entry, "poor_rr": poor_reward(rr, cfg),
+            "exit": {"ref": ref, "stop": stop, "stop_pct": round((stop / ref - 1) * 100, 1), "targets": targets,
+                     "rr": rr,
+                     "odds": outcome_odds(ref, targets[0]["price"], stop, sigma) if sigma else None}})
+    return out
+
+
 def _risk_level(bars: dict, ind: dict, trend: str, regime: str, event_risk: dict, market: str) -> dict:
     points, reasons = 0, []
 
@@ -574,8 +636,12 @@ def _sizing(probe_ref: float, stop: float, main: dict, avg: float, buy_cost: flo
 
 def build_trade_plan(dd: dict, *, market: str, price: float, in_progress: bool = False, regime: str = "NEUTRAL",
                      event_risk: dict | None = None, cautions: Sequence[str] = (), valid_until: str | None = None,
-                     references: list | None = None, config: PlanConfig | None = None) -> dict:
-    """한 종목의 매매 계획. 입력이 모자라면 ``available=False`` 와 이유만 돌려주고 가격을 만들지 않는다."""
+                     references: list | None = None, bands: dict | None = None,
+                     config: PlanConfig | None = None) -> dict:
+    """한 종목의 매매 계획. 입력이 모자라면 ``available=False`` 와 이유만 돌려주고 가격을 만들지 않는다.
+
+    ``bands`` 는 ``calc_buy_price`` 결과(1·2차 밴드 A·B·C). 주면 밴드별 단계 가격과 손절·매도 가격을 함께 낸다.
+    """
     cfg = config or PlanConfig()
     market = "US" if str(market).upper() == "US" else "KRX"
     base = {"version": VERSION, "available": False, "market": market}
@@ -806,7 +872,7 @@ def build_trade_plan(dd: dict, *, market: str, price: float, in_progress: bool =
                     "손절을 미루거나 물타기로 평균가를 낮추지 않음"],
     }
     add_limits = [
-        f"1차 평균가보다 아래에서는 추가하지 않음(물타기 금지) · 손절 {fmt(stop_price)} 아래 절대 매수 금지",
+        f"1차 평균가보다 아래에서는 추가하지 않음(물타기 금지) · 손절 {fmt(stop_price)} 아래에서는 먼저 손절",
         f"현재가가 {fmt(chase)} 초과(추격) 또는 RSI {cfg.rsi_overheat:.0f} 이상이면 추가 금지",
         "계획 수량 100%를 넘기지 않음 · 실적 D-2 이내, 위험 '매우 높음'에서는 추가 금지",
     ]
@@ -826,6 +892,9 @@ def build_trade_plan(dd: dict, *, market: str, price: float, in_progress: bool =
         {"label": "시장 지수", "value": {"BULL": "상승 구조", "BEAR": "하락 구조"}.get(regime, "혼조"),
          "tone": {"BULL": "positive", "BEAR": "negative"}.get(regime, "neutral"), "detail": "60·120일선"},
     ]
+    bands = bands or {}
+    band_args = dict(strategy=bands.get("strategy_rec"), zones=supports + resistances, plan_stop=stop, atr=atr,
+                     sigma=sigma, market=market, cfg=cfg)
     calibration = load_calibration()
     for zone in supports + resistances:
         zone["distance_pct"] = round(((zone["high"] if zone["high"] < price else zone["low"]) / price - 1) * 100, 2)
@@ -847,10 +916,12 @@ def build_trade_plan(dd: dict, *, market: str, price: float, in_progress: bool =
                   "status": probe_status[0], "status_label": probe_status[1], "conditions": probe_checks,
                   "steps": _steps([probe_high, probe_low], (50, 50), price, sigma, cfg.horizon, market), "rr": probe_rr,
                   "basis": s1["sources"][:3], "basis_type": s1["basis"],
+                  "bands": entry_bands(bands.get("aggressive_bands"), **band_args),
                   "invalidation": f"종가가 {fmt(s1['low'])} 아래로 마감하면 무효 · 손절 {fmt(stop)}",
                   "hold_reasons": block_reasons,
                   "next": f"2차로 넘어가려면: {main['label']} 조건 충족 + 현재가가 1차 평균가 위"},
         "main": {"paths": paths, "share_pct": 100 - int(cfg.probe_share * 100), "limits": add_limits,
+                 "bands": entry_bands(bands.get("recommended_bands"), **band_args),
                  "invalidation": f"종가가 {fmt(s1['low'])} 아래 마감, 또는 돌파 뒤 {fmt(r1['low'])} 아래 복귀 → 관망 전환"},
         "exits": exits,
         "sizing": _sizing(probe_ref, stop_price, main, avg, buy_cost, sell_cost, cfg, digits),

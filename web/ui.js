@@ -869,8 +869,8 @@
   }
 
   // ── 새 테마의 제목 앞 장식 이모지 — 지우지 않고 감춰 두어 기존 화면으로 돌아가면 그대로 보인다.
-  // 제목만 다룬다. 경고(⚠)와 국기(KR·US 구분), 본문·배지의 상태 기호는 건드리지 않는다.
-  const HEADINGS = 'h2,h3,.card-title,.drawer-title,.diag-dim-label,.buy-label,.sig-cell-label,.kr-lt-status-badge,.charm-detail-name,.section-nav button,#immune-killswitch>div:first-child,#immune-crisis>div:first-child';
+  // 제목만 다룬다. 경고(⚠)와 국기(KR·US 구분), 본문·배지의 상태 기호, 1·2차 매수 구간의 ⚡·📍 는 건드리지 않는다.
+  const HEADINGS = 'h2,h3,.card-title,.drawer-title,.diag-dim-label,.buy-label:not(.tp-entry-title),.sig-cell-label,.kr-lt-status-badge,.charm-detail-name,.section-nav button,#immune-killswitch>div:first-child,#immune-crisis>div:first-child';
   const LEAD = /^\s*(?:(?!⚠)\p{Extended_Pictographic}[\uFE0F\u200D]*)+\s*/u;
   function tidyHeading(heading) {
     let node = heading.firstChild;

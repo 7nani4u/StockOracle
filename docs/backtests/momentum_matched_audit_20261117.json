@@ -343,38 +343,38 @@
   },
   "rising_wedge:bearish": {
    "plain_bps": {
-    "n": 5335,
-    "mean": 9.1812,
-    "se": 13.8788,
-    "t": 0.66,
-    "median": 26.5218,
-    "pos_rate": 0.5216
+    "n": 7059,
+    "mean": 21.3501,
+    "se": 12.6385,
+    "t": 1.69,
+    "median": 38.765,
+    "pos_rate": 0.5276
    },
    "momentum_matched_bps": {
-    "n": 5335,
-    "mean": 9.9099,
-    "se": 13.8722,
-    "t": 0.71,
-    "median": 27.9295,
-    "pos_rate": 0.5207
+    "n": 7059,
+    "mean": 22.3948,
+    "se": 12.6167,
+    "t": 1.78,
+    "median": 39.101,
+    "pos_rate": 0.5295
    },
    "dev_matched_bps": {
-    "n": 2819,
-    "mean": 2.9286,
-    "se": 18.4176,
-    "t": 0.16,
-    "median": 25.4932,
-    "pos_rate": 0.5211
+    "n": 4054,
+    "mean": 19.026,
+    "se": 14.3735,
+    "t": 1.32,
+    "median": 34.5861,
+    "pos_rate": 0.5291
    },
    "val_matched_bps": {
-    "n": 2516,
-    "mean": 17.7318,
-    "se": 20.8703,
-    "t": 0.85,
-    "median": 36.1392,
-    "pos_rate": 0.5203
+    "n": 3005,
+    "mean": 26.9396,
+    "se": 22.4944,
+    "t": 1.2,
+    "median": 47.3774,
+    "pos_rate": 0.5301
    },
-   "mean_momentum_quintile": 3.54
+   "mean_momentum_quintile": 3.58
   },
   "symmetrical_triangle:bearish": {
    "plain_bps": {
@@ -936,5 +936,8 @@
    },
    "mean_momentum_quintile": 2.4
   }
+ },
+ "corrections": {
+  "rising_wedge:bearish": "2026-12-28 에 고친 정의(두 선이 좁아지는 모양만)로 다시 잰 값(일봉은 2026-12-24 까지). 다른 항목과 instances·rows 합계는 2026-11-17 측정 그대로다."
  }
 }

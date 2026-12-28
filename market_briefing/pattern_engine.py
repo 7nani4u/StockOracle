@@ -742,7 +742,7 @@ class PatternEngine:
             pid, name, direction = "descending_triangle", "하락 삼각형 (Descending Triangle)", "bearish"
         elif hs < -flat and ls < -flat and ls > hs:
             pid, name, direction = "falling_wedge", "하락 쐐기형 (Falling Wedge)", "bullish"
-        elif hs > flat and ls > flat and hs > ls:
+        elif hs > flat and ls > flat and ls > hs:      # 아래 선이 더 가팔라야 두 선이 좁아진다
             pid, name, direction = "rising_wedge", "상승 쐐기형 (Rising Wedge)", "bearish"
         else:
             return []

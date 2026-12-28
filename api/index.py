@@ -18242,6 +18242,9 @@ def _compact_stock_response(payload: Dict, max_chart_points: int = 160) -> Dict:
     payload["chart_patterns"] = list(payload.get("chart_patterns") or [])[:6]
     payload["candlestick_patterns"] = list(payload.get("candlestick_patterns") or [])[:6]
     payload["news"] = list(payload.get("news") or [])[:8]
+    trade = payload.get("pattern_trade")
+    if isinstance(trade, dict) and trade.get("setups"):      # 가격·확률은 그대로 두고 그림용 봉 배열만 뺀다
+        payload["pattern_trade"] = {**trade, "setups": [{k: v for k, v in s.items() if k != "drawing"} for s in trade["setups"]]}
 
     buy_price = dict(payload.get("buy_price") or {})
     arty = dict(buy_price.get("arty_smma_fractal") or {})
@@ -18457,7 +18460,7 @@ def _attach_trade_plan(response: Dict, daily: Dict, indicators: Dict, symbol: st
         valid_until = _project_trading_date(market, bar_date, 10).get("date") if bar_date else None
         plan = build_trade_plan(source, market=market, price=quote, in_progress=in_progress, regime=regime,
                                 event_risk=event_risk, cautions=cautions, valid_until=valid_until,
-                                references=references)
+                                references=references, bands=response.get("buy_price"))
         response["trade_plan"] = plan
         verdict = plan.get("verdict") or {}
         if verdict.get("decision_key") == "caution" and decision and decision.get("key") != "caution":
@@ -18465,6 +18468,23 @@ def _attach_trade_plan(response: Dict, daily: Dict, indicators: Dict, symbol: st
             decision.update(key="caution", label=verdict.get("label"), summary=verdict.get("text"), tone="negative")
     except Exception as exc:
         _log_route_issue(symbol, "trade_plan", exc)
+
+
+def _attach_pattern_trade(response: Dict, daily: Dict, symbol: str, market: str, quote: float, in_progress: bool) -> None:
+    """📐 차트 패턴·수평선 매매표(market_briefing/pattern_trade.py)를 응답에 붙인다. 다른 값은 바꾸지 않는다.
+
+    어떤 실패도 기존 분석 응답에 영향을 주지 않는다. 끄려면 STOCKORACLE_PATTERN_TRADE=0.
+    """
+    if os.environ.get("STOCKORACLE_PATTERN_TRADE", "1") == "0":
+        return
+    try:
+        from market_briefing.pattern_trade import analyze
+
+        verdict = (response.get("trade_plan") or {}).get("verdict") or {}
+        hold = str(verdict.get("label") or "매수 보류") if verdict.get("decision_key") == "caution" else ""
+        response["pattern_trade"] = analyze(daily, market=market, price=quote, in_progress=in_progress, hold=hold)
+    except Exception as exc:
+        _log_route_issue(symbol, "pattern_trade", exc)
 
 
 def _with_index_close(daily: Dict, symbol: str, market: str) -> Dict:
@@ -19950,6 +19970,7 @@ def route(path: str, params: Dict) -> Dict:
         _attach_trade_signal(response, _box_source_dd, sym, company or sym, market, last,
                              _volume_in_progress, regime, earnings_days)
         _attach_trade_plan(response, _box_source_dd, dd, sym, market, last, _volume_in_progress, regime, earnings_days)
+        _attach_pattern_trade(response, _box_source_dd, sym, market, last, _volume_in_progress)
         _attach_pattern_filter(response, _box_source_dd, sym, market, _volume_in_progress)
         _attach_price_forecast(response, _box_source_dd, sym, market, _volume_in_progress)
         # 🎯 단기 대체 진입 구간(미국): 1차 탐색 구간이 4거래일 안에 쓰기 어려울 때만 산출한다. 기존 값은 바꾸지 않고
@@ -21895,10 +21916,35 @@ input::placeholder{color:var(--fainter)}
 .tp-row{display:grid;grid-template-columns:60px minmax(0,1fr);gap:6px;font-size:12px;line-height:1.5;margin-top:4px;color:var(--text-2);word-break:keep-all}
 .tp-row>span:first-child{color:var(--muted)}
 .tp-invalid>span:last-child{color:var(--red)}
-.tp-entries{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.tp-entries{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+.tp-plan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 20px;align-items:start}
+.tp-plan>div{min-width:0}
+.tp-entry-note{font-size:11px;color:var(--muted)}
+.tp-entry-head>span:last-child{margin-left:auto}
+.tp-bands{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,325px),1fr));gap:10px;margin-top:8px}
+.tp-band{--band:var(--orange-2);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
+.tp-band-1{--band:var(--amber)}.tp-band-2{--band:var(--green)}
+.tp-band-top{border-color:var(--band)}
+.tp-band header{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:10.5px;color:var(--muted)}
+.tp-band header b{font-size:13px;color:var(--band);margin-right:auto}
+.tp-band header span{border:1px solid var(--line);border-radius:4px;padding:1px 6px;white-space:nowrap}
+.tp-band header .tp-band-pick{border-color:var(--band);color:var(--band);font-weight:700}
+.tp-band-total{display:flex;justify-content:space-between;gap:8px;align-items:center;margin:8px 0 2px;padding:6px 8px;border:1px solid var(--line);border-left:3px solid var(--band);border-radius:6px;font-size:10.5px;color:var(--muted)}
+.tp-band-total b{font-size:13px;color:var(--text);white-space:nowrap;font-variant-numeric:tabular-nums}
+.tp-band .tp-table{margin-top:4px;font-size:11px}
+.tp-band .tp-table td,.tp-band .tp-table th{padding:5px 3px;white-space:nowrap}
+.tp-band .tp-table td:first-child{color:var(--band);font-weight:700}
+.tp-band .tp-table th{white-space:normal;word-break:keep-all;vertical-align:bottom}
+.tp-band .tp-table td:nth-child(2){font-weight:700}
+@media(max-width:420px){.tp-band .tp-table td:nth-child(2),.tp-band .tp-table td:nth-child(3){white-space:normal}}
+.tp-band-exit{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:8px 0 0}
+.tp-band-exit div{background:var(--surface-3);border-radius:6px;padding:5px 7px;min-width:0}
+.tp-band-exit dt{font-size:10px;color:var(--muted)}
+.tp-band-exit dd{margin:0;font-size:12px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tp-band-exit small{display:block;white-space:normal;word-break:keep-all;font-size:10px;font-weight:500;color:var(--muted)}
 .tp-entry{min-width:0}
 .tp-entry-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
-.tp-entry-head .buy-label{margin:0;font-size:12px}
+.tp-entry-head .buy-label{margin:0;font-size:13px}
 .tp-big{font-size:19px;font-weight:800;margin:8px 0 2px;font-variant-numeric:tabular-nums}
 .tp-kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:10px 0 0}
 .tp-kv div{background:var(--bg);border-radius:8px;padding:6px 8px;min-width:0}
@@ -21926,10 +21972,36 @@ input::placeholder{color:var(--fainter)}
 .tp-forecast .tp-sub{margin-top:4px}
 .tp-forecast .tp-table{margin-top:2px}
 .tp-forecast td b{display:block;font-size:13px;white-space:nowrap}
+.tp-trades{display:grid;gap:12px;margin-top:12px}
+.tp-trade{border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:10px;padding:10px 12px;background:var(--bg);min-width:0}
+.tp-trade-buy{border-left-color:var(--green)}.tp-trade-sell{border-left-color:var(--red)}
+.tp-trade header{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;font-size:11px;color:var(--muted)}
+.tp-trade header b{font-size:14px;color:var(--text)}
+.tp-trade-tags{display:flex;gap:6px;margin-left:auto}
+.tp-trade-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:6px 18px;align-items:start}
+.tp-trade-body>div{min-width:0}
+.tp-shape{display:block;width:100%;max-width:680px;height:auto;margin-top:8px}
+.tp-shape text{font-size:10.5px;fill:var(--text-2);font-variant-numeric:tabular-nums}
+.tp-shape .wick{stroke:var(--muted);stroke-width:1}
+.tp-shape .down{fill:var(--muted)}.tp-shape .up{fill:var(--bg);stroke:var(--muted);stroke-width:1}
+.tp-shape .guide{stroke:var(--link);stroke-width:2;fill:none}
+.tp-shape .dot{fill:var(--link);stroke:var(--bg);stroke-width:2}
+.tp-shape .level{stroke-width:1.5;stroke-dasharray:5 4}
+.tp-shape .confirm{stroke:var(--link)}.tp-shape .stop{stroke:var(--red)}.tp-shape .goal{stroke:var(--green)}
+.tp-shape .hit{fill:transparent}.tp-shape .hit:hover{fill:var(--text);fill-opacity:.08}
+.tp-orders td:first-child{white-space:nowrap;color:var(--muted)}
+.tp-orders td:nth-child(2){font-weight:700;color:var(--text);white-space:nowrap}
+.tp-table.tp-orders td:last-child{color:var(--text-2);white-space:normal;word-break:keep-all}
+.tp-table.tp-lines td:first-child{min-width:170px;white-space:normal;word-break:keep-all}
+.tp-table.tp-lines td small{white-space:normal}
+.tp-nb{white-space:nowrap}
+@media(max-width:640px){.tp-table.tp-lines td:first-child{min-width:92px}}
+.tp-lines .tp-now td{background:color-mix(in srgb,var(--link) 10%,transparent)}
 .tp-gann-svg{display:block;width:100%;max-width:420px;height:auto;margin:8px auto 0}
 .tp-evidence>summary{cursor:pointer;margin:0}
 .tp-evidence[open]>summary{margin-bottom:12px}
-@media(max-width:900px){.tp-scen-grid,.tp-entries{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){.tp-scen-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.tp-plan{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.tp-overview,.tp-two{grid-template-columns:minmax(0,1fr)}.tp-verdict{font-size:18px}.tp-table{font-size:11px}.tp-table th,.tp-table td{padding:4px 3px}}
 .fx-block{margin-top:12px}
 
@@ -23393,7 +23465,7 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
 
       <!-- 예측 탭 -->
       <div id="tab-forecast" style="display:none">
-        <!-- 화면 순서: ① 핵심 판단 → ② 매수·매도 예측 가격 → ③ 시나리오·무효화 → ④ 1차·2차 진입 → ⑤ 손절·목표 → ⑥ 근거(접힘) -->
+        <!-- 화면 순서: ① 핵심 판단 → ② 매수·매도 예측 가격 → ③ 시나리오·무효화 → ④ 1차·2차 진입 → ⑤ 차트 패턴·수평선 매매 → ⑥ 손절·목표 → ⑦ 근거(접힘) -->
         <div class="card">
           <div class="card-title">🔮 핵심 판단</div>
           <div id="prediction-overview-section" class="tp"></div>
@@ -23409,6 +23481,10 @@ a.ticker-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px
         <div class="card forecast-entry-group">
           <div class="card-title" id="forecast-entry-title">🎯 진입 전략 · 1차 탐색 → 2차 본 진입</div>
           <div id="buy-price-section" class="tp"></div>
+        </div>
+        <div class="card" id="pattern-trade-card" hidden>
+          <div class="card-title">📐 차트 패턴·수평선 매매</div>
+          <div id="pattern-trade-section" class="tp"></div>
         </div>
         <div class="card">
           <div class="card-title" id="forecast-risk-title">🛡️ 리스크 관리와 목표 청산</div>
@@ -26682,37 +26758,67 @@ function _tpScenariosHtml(plan, t) {
     + t.fold('계획을 다시 산출해야 하는 경우', t.list(plan.reevaluate));
 }
 
+// 밴드 A·B·C × 1~5단계 가격표와, 그 밴드에서 샀을 때의 손절·매도 가격. 값은 모두 서버(trade_plan.entry_bands)가 만든다.
+function _tpBandsHtml(bands, t, title, note) {
+  const {E, num} = t;
+  if (!(bands || []).length) return '';
+  const pair = (r, digits, unit) => !Array.isArray(r) ? '—' : `${num(r[0]).toFixed(digits)}~${num(r[1]).toFixed(digits)}${unit}`;
+  const evidence = {structure: 'buy', indicator: 'wait', volatility: 'sell'};
+  const fold = text => text.replace('~', '~<wbr>');     // 좁은 화면에서는 '~' 뒤에서 줄을 바꾼다
+  const cards = bands.map((b, i) => {
+    const x = b.exit || {}, targets = x.targets || [], rr = x.rr || {};
+    const rows = (b.steps || []).map(s => {
+      const mid = num(s.reach_mid_pct);
+      return `<tr${s.basis ? ` title="${E(s.basis)}"` : ''}><td>${E(s.label)}</td><td>${fold(t.range(s.price_range))}</td><td class="tp-sell">${fold(pair(s.move_pct, 1, '%'))}</td>`
+        + `<td class="tp-${mid == null ? 'none' : mid >= 60 ? 'buy' : mid >= 40 ? 'wait' : 'none'}">${pair(s.reach_pct, 0, '%')}</td><td>${t.days(s.days)}</td></tr>`;
+    }).join('');
+    const first = num((x.odds || {}).target);
+    const sell = k => targets[k] ? `<div><dt>${E(targets[k].label)}</dt><dd class="tp-buy">${t.price(targets[k].price)}<small>${t.pct(targets[k].return_pct)}${num(k ? rr.second : rr.first) == null ? '' : ` · <span class="tp-nb">손익비 ${num(k ? rr.second : rr.first).toFixed(1)}</span>`}${!k && first != null ? `<br>먼저 닿을 확률 ${Math.round(first * 100)}%` : ''}</small></dd></div>` : '';
+    return `<article class="tp-band tp-band-${i}${b.priority ? ' tp-band-top' : ''}"><header><b>${E(b.label)}</b>`
+      + (b.priority ? '<span class="tp-band-pick">우선 확인</span>' : '')
+      + (b.evidence_label ? `<span class="tp-${evidence[b.evidence_level] || 'none'}">${E(b.evidence_label)}</span>` : '')
+      + (b.poor_rr ? '<span class="tp-sell">손익비 부족</span>' : '')
+      + `<span>${b.active && num(b.allocation_pct) ? `권장 ${num(b.allocation_pct)}%` : '대기'}</span></header>`
+      + `<div class="tp-band-total"><span>밴드 전체 매수 가격</span><b>${t.range(b.range)}</b></div>`
+      + `<table class="tp-table"><thead><tr><th>단계</th><th>매수 가격 범위</th><th>하락률</th><th>도달 확률</th><th>예상 기간</th></tr></thead><tbody>${rows}</tbody></table>`
+      + `<dl class="tp-band-exit"><div><dt>${b.new_entry ? '새 진입 손절' : '손절'}</dt><dd class="tp-sell">${t.price(x.stop)}<small>${t.pct(x.stop_pct)}</small></dd></div>${sell(0)}${sell(1)}</dl></article>`;
+  }).join('');
+  return `<div class="tp-sub">${title}</div>`
+    + (note && bands.some(b => b.new_entry) ? `<div class="tp-muted">${note}</div>` : '')
+    + `<div class="tp-bands">${cards}</div>`;
+}
+
 function _tpProbeHtml(plan, t, extra) {
   const {E} = t;
   const p = plan.probe;
-  return `<div class="buy-card aggressive tp-entry"><div class="tp-entry-head"><div class="buy-label">⚡ 1차 탐색 구간 · 소액 테스트</div>${t.state(p.status, p.status_label)}</div>`
-    + `<div class="tp-big">${t.range(p.zone)}</div>`
-    + `<div class="tp-muted">지지가 실제로 지켜지는지 계획 수량의 ${E(p.share_pct)}%로 시험합니다 · 지지 근거 ${E((p.basis || []).join(' · '))}${p.basis_type === 'volatility' ? ' (차트 구조 근거 없음)' : ''}</div>`
-    + t.kv([['손절', t.price(p.stop), 'tp-sell'], ['손익비(비용 반영)', t.rr(p.rr)]])
+  return `<div class="buy-card aggressive tp-entry"><div class="tp-entry-head"><div class="buy-label tp-entry-title">⚡ 1차 탐색 구간 · 소액 테스트</div>${t.state(p.status, p.status_label)}<span class="tp-entry-note">계획 수량의 ${E(p.share_pct)}%</span></div>`
+    + `<div class="tp-plan"><div><div class="tp-big">${t.range(p.zone)}</div>`
+    + `<div class="tp-muted">지지 근거 ${E((p.basis || []).join(' · '))}${p.basis_type === 'volatility' ? ' (차트 구조 근거 없음)' : ''}</div>`
+    + t.kv([['손절', t.price(p.stop), 'tp-sell'], ['손익비(비용 반영)', t.rr(p.rr)]]) + t.steps(p.steps) + '</div><div>'
     + ((p.hold_reasons || []).length ? `<div class="tp-hold"><b>진입 보류 사유</b>${t.list(p.hold_reasons)}</div>` : '')
     + `<div class="tp-sub">진입 확인 조건 — 가격 도달만으로는 주문하지 않음</div>${t.checks(p.conditions)}`
-    + t.steps(p.steps)
-    + `<div class="tp-muted">${E(p.invalidation || '')}<br>${E(p.next || '')}</div>${extra || ''}</div>`;
+    + `<div class="tp-muted">${E(p.invalidation || '')}<br>${E(p.next || '')}</div></div></div>`
+    + _tpBandsHtml(p.bands, t, '더 내려올 때 나눠 살 가격', `‘새 진입 손절’이 적힌 밴드는 계획 손절가 ${t.price(p.stop)}에 걸치거나 그 아래입니다. 먼저 산 물량은 손절하고, 여기서는 밴드의 손절가로 새로 시작합니다.`) + `${extra || ''}</div>`;
 }
 
-function _tpPathHtml(path, t) {
+function _tpPathHtml(path, t, more) {
   const {E} = t;
-  return `<div class="tp-path"><div class="tp-path-name">${E(path.label)}</div><div class="tp-big">${t.range(path.zone)}</div>`
+  return `<div class="tp-plan"><div><div class="tp-path-name">${E(path.label)}</div><div class="tp-big">${t.range(path.zone)}</div>`
     + `<div class="tp-muted">${E(path.how || '')}</div>`
     + t.kv([['손절(2차 후)', t.price(path.stop), 'tp-sell'], ['예상 평균 매수가', t.price(path.avg_with_probe)],
-      ['손익비(평균가·비용 반영)', t.rr(path.rr)], ['추격 한도', t.price(path.chase_limit)]])
-    + `<div class="tp-sub">진입 확정 조건</div>${t.checks(path.conditions)}${t.steps(path.steps)}</div>`;
+      ['손익비(평균가·비용 반영)', t.rr(path.rr)], ['추격 한도', t.price(path.chase_limit)]]) + t.steps(path.steps) + '</div>'
+    + `<div><div class="tp-sub">진입 확정 조건</div>${t.checks(path.conditions)}${more || ''}</div></div>`;
 }
 
 function _tpMainHtml(plan, t) {
   const {E} = t;
   const main = plan.main || {}, [first, ...rest] = main.paths || [];
   if (!first) return '';
-  return `<div class="buy-card recommended tp-entry"><div class="tp-entry-head"><div class="buy-label">📍 2차 매수 구간 · 본 진입</div>${t.state(first.status, first.status_label)}</div>`
-    + `<div class="tp-muted">추세·돌파가 확인된 뒤 나머지 ${E(main.share_pct)}%를 채웁니다.</div>`
-    + _tpPathHtml(first, t)
+  const limits = `<div class="tp-sub">추가 매수 제한</div>${t.list(main.limits)}<div class="tp-muted">${E(main.invalidation || '')}</div>`;
+  return `<div class="buy-card recommended tp-entry"><div class="tp-entry-head"><div class="buy-label tp-entry-title">📍 2차 매수 구간 · 본 진입</div>${t.state(first.status, first.status_label)}<span class="tp-entry-note">추세·돌파 확인 뒤 나머지 ${E(main.share_pct)}%</span></div>`
+    + _tpPathHtml(first, t, limits)
     + rest.map(path => t.fold(`다른 경로 · ${E(path.label)} ${t.range(path.zone)} · ${E(path.status_label)}`, _tpPathHtml(path, t))).join('')
-    + `<div class="tp-sub">추가 매수 제한</div>${t.list(main.limits)}<div class="tp-muted">${E(main.invalidation || '')}</div></div>`;
+    + _tpBandsHtml(main.bands, t, '깊은 조정 때 나눠 살 가격', '') + '</div>';
 }
 
 // 사용자가 직접 넣은 자금·허용 손실로만 수량을 낸다. 값이 없으면 계산하지 않는다.
@@ -26773,6 +26879,83 @@ function _tpEvidenceHtml(d, plan, t) {
   const arty = ((d.buy_price || {}).arty_smma_fractal) || null;
   return `<div class="tp-muted">판단 근거와 보조 신호입니다. 매수·손절·목표 가격은 위의 매매 계획을 따릅니다.</div><div class="tp-sub">지지·저항 근거 (완료 일봉)</div><div class="tp-table-wrap"><table class="tp-table"><thead><tr><th>구분</th><th>구간</th><th>거리</th><th>근거</th><th>접촉·반등·돌파</th></tr></thead><tbody>${body}</tbody></table></div>`
     + (arty && arty.status ? `<div class="tp-muted">SMMA·프랙탈 조건(참고): ${E(arty.status)}${(arty.backtest_validation || {}).verdict_label ? ` · 검증 ${E(arty.backtest_validation.verdict_label)}` : ''} — 매매 가격에는 쓰지 않습니다.</div>` : '');
+}
+
+// 📐 차트 패턴·수평선 매매 — 데이터: d.pattern_trade (market_briefing/pattern_trade.py). 화면은 계산하지 않는다.
+// 그림: 봉 위에 패턴 선과 꼭짓점을 얹고, 오른쪽에 확인가·손절·목표 가격을 적는다. 봉에 커서를 올리면 값이 나온다.
+function _tpShapeSvg(s, t) {
+  const {E, num} = t, d = s.drawing || {}, n = (d.close || []).length;
+  if (n < 5) return '';
+  const narrow = typeof innerWidth === 'number' && innerWidth < 700;      // 휴대폰에서는 글자가 작아지지 않게 폭을 줄여 그린다
+  const W = narrow ? 340 : 560, H = narrow ? 210 : 236, L = 4, R = narrow ? 126 : 134, T = 12, B = 22, room = Math.max(6, Math.round(n * 0.12));
+  const single = s.plans.length === 1, marks = [];
+  s.plans.forEach(p => {
+    marks.push([p.confirm, p.side === 'buy' ? '매수 확인' : '매도 확인', 'confirm']);
+    if (!single) return;
+    marks.push([p.stop, p.side === 'buy' ? '손절' : '매도 취소', 'stop']);
+    (p.targets || []).forEach(g => marks.push([g.price, g.label, 'goal']));
+  });
+  const all = [...d.high, ...d.low, ...marks.map(m => m[0])].map(Number).filter(v => Number.isFinite(v) && v > 0);
+  const top = Math.max(...all), bottom = Math.min(...all), span = (top - bottom) || 1;
+  const x = i => L + (i + 0.5) * (W - L - R) / (n + room), y = v => T + (top - v) / span * (H - T - B);
+  const f = v => Number(v).toFixed(1), slot = (W - L - R) / (n + room), body = Math.max(1, Math.min(9, slot * 0.62));
+  const bars = d.close.map((c, i) => {
+    const o = num(d.open[i]), up = c >= o, a = y(Math.max(o, c)), h = Math.max(1, Math.abs(y(o) - y(c)));
+    return `<line class="wick" x1="${f(x(i))}" x2="${f(x(i))}" y1="${f(y(d.high[i]))}" y2="${f(y(d.low[i]))}"/><rect class="${up ? 'up' : 'down'}" x="${f(x(i) - body / 2)}" y="${f(a)}" width="${f(body)}" height="${f(h)}"/>`;
+  }).join('');
+  const inside = v => Math.min(H - B, Math.max(T, y(v)));
+  const guides = (d.lines || []).map(g => `<line class="guide" x1="${f(x(g.from[0]))}" y1="${f(inside(g.from[1]))}" x2="${f(x(g.to[0]))}" y2="${f(inside(g.to[1]))}"/>`).join('');
+  const dots = (d.points || []).map(p => `<circle class="dot" cx="${f(x(p[0]))}" cy="${f(y(p[1]))}" r="4.5"/>`).join('');
+  // 이름표는 13px 이상 띄우고, 아래로 넘치면 밑에서부터 되밀어 그림 안에 둔다.
+  const tags = marks.map(m => [y(m[0]), ...m]).sort((a, b) => a[0] - b[0]), at_y = [];
+  tags.forEach((m, i) => { at_y[i] = Math.max(m[0] + 3.5, i ? at_y[i - 1] + 13 : T); });
+  for (let i = tags.length - 1, floor = H - 4; i >= 0; i--) { at_y[i] = Math.min(at_y[i], floor); floor = at_y[i] - 13; }
+  const labels = tags.map(([at, value, label, cls], i) => {
+    return `<line class="level ${cls}" x1="${f(x(n - 1))}" x2="${W - R + 2}" y1="${f(at)}" y2="${f(at)}"/><text x="${W - R + 6}" y="${f(at_y[i])}">${E(label)} ${t.price(value)}</text>`;
+  }).join('');
+  const hits = d.close.map((c, i) => `<rect class="hit" x="${f(x(i) - slot / 2)}" y="${T}" width="${f(slot)}" height="${H - T - B}"><title>${E(d.dates[i])} · 시가 ${t.price(d.open[i])} · 고가 ${t.price(d.high[i])} · 저가 ${t.price(d.low[i])} · 종가 ${t.price(c)}</title></rect>`).join('');
+  const day = i => E(String(d.dates[i] || '').slice(5));
+  return `<svg class="tp-shape" viewBox="0 0 ${W} ${H}" role="img" aria-label="${E(s.name)} 모양과 매매 가격">${bars}${guides}${dots}${labels}${hits}`
+    + `<text x="${L}" y="${H - 6}">${day(0)}</text><text x="${f(x(n - 1))}" y="${H - 6}" text-anchor="middle">${day(n - 1)}</text></svg>`;
+}
+
+function _tpOddsText(odds, t) {
+  return !odds ? '' : `먼저 닿을 확률 ${Math.round(t.num(odds.target) * 100)}% · <span class="tp-nb">손절 먼저 ${Math.round(t.num(odds.stop) * 100)}%</span>`;
+}
+
+function _tpOrdersHtml(p, s, t) {
+  const {E, num} = t, buy = p.side === 'buy', done = s.status === 'triggered';
+  const row = (k, v, more, cls) => `<tr><td>${k}</td><td${cls ? ` class="${cls}"` : ''}>${v}</td><td>${more || ''}</td></tr>`;
+  const chance = num(p.trigger_prob) == null ? '' : `<br>20거래일 안에 넘을 확률 ${Math.round(num(p.trigger_prob) * 100)}%`;
+  const goals = (p.targets || []).map(g => row(E(g.label), t.price(g.price), `${t.pct(g.move_pct)} · 손익비 ${num(g.rr).toFixed(2)}${g.odds ? `<br>${_tpOddsText(g.odds, t)}` : ''}`, 'tp-buy')).join('');
+  return `<table class="tp-table tp-orders"><thead><tr><th>${buy ? '살 때' : '팔 때'}</th><th>가격</th><th>조건·근거</th></tr></thead><tbody>`
+    + row('신호 확인', t.price(p.confirm), done ? '종가가 이 선을 넘어 확인됨' : `평균 이상 거래량으로 ${buy ? '위' : '아래'}에서 마감할 때${chance}`)
+    + ((done || p.thin) && !p.inside_chase
+      ? row(buy ? '매수' : '매도', t.price(p.line), '이미 멀어져 이 가격까지 되돌아올 때만')
+      : row(buy ? '매수' : '매도', t.range(buy ? [p.line, p.chase] : [p.chase, p.line]), `다음 날 시가, 또는 ${t.price(p.line)}까지 되돌아올 때`))
+    + row(buy ? '손절' : '매도 취소', t.price(p.stop), `${t.pct(p.stop_pct)} · ${buy ? '닿으면 정리' : '이 위로 오르면 신호 무효'}`, 'tp-sell')
+    + goals + '</tbody></table>';
+}
+
+function _tpTradeHtml(data, t) {
+  const {E, num} = t;
+  if (!data || !data.available) return `<div class="tp-muted">${E((data && data.reason) || '패턴을 계산하지 못했습니다.')}</div>`;
+  const v = data.verdict || {}, tones = {buy: 'buy', sell: 'sell', wait: 'wait'};
+  const record = (e, side) => !e ? '' : `과거 ${num(e.n).toLocaleString('ko-KR')}번${e.entry ? `(${E(e.entry)})` : ''} — ${side === 'buy' ? '1차 매도' : '1차 하락'} 먼저 ${num(e.win_pct).toFixed(0)}% · ${side === 'buy' ? '손절' : '취소 가격'} 먼저 ${num(e.stop_pct).toFixed(0)}%`;
+  const cards = (data.setups || []).map(s => {
+    const figure = _tpShapeSvg(s, t);
+    return `<article class="tp-trade tp-trade-${tones[s.action.key] || 'wait'}"><header><b>${E(s.name)}</b><span>${E(s.group)}형 · ${E(s.status_label)}</span><span class="tp-trade-tags">${t.badge(`도표 ${s.guide_label}`, tones[s.guide])}${t.badge(`판정 ${s.action.label}`, tones[s.action.key])}</span></header>`
+      + ((s.status === 'triggered' || s.plans.some(p => p.thin)) && !String(v.text || '').endsWith(s.action.why) ? `<div class="tp-text">${E(s.action.why)}</div>` : '')
+      + `<div class="tp-trade-body">${figure ? `<div>${figure}</div>` : ''}<div>${s.plans.map(p => _tpOrdersHtml(p, s, t) + (p.evidence ? `<div class="tp-muted">${record(p.evidence, p.side)}</div>` : '')).join('')}</div></div></article>`;
+  }).join('');
+  const lines = (data.lines || []).map(r => `<tr${r.now ? ' class="tp-now"' : ''}><td><b class="tp-${tones[r.side]}">${E(r.name)}</b>${r.now ? ' · 오늘 해당' : ''}<small>${E(r.when)}</small></td>`
+    + `<td>${t.range(r.zone)}<small>${E(r.touches)}번 반응한 선</small></td><td class="tp-sell">${t.price(r.stop)}</td>`
+    + (r.target ? `<td class="tp-buy">${t.price(r.target.price)}<small>${t.pct(r.target.move_pct)} · <span class="tp-nb">손익비 ${num(r.target.rr).toFixed(1)}</span></small></td><td>${r.target.odds ? `${Math.round(num(r.target.odds.target) * 100)}%<small>손절 먼저 ${Math.round(num(r.target.odds.stop) * 100)}%</small>` : '—'}</td>` : '<td>—</td><td>—</td>') + '</tr>').join('');
+  return `<div class="tp-head"><span class="tp-verdict tp-${tones[v.key] || 'none'}">${E(v.label || '—')}</span></div><p class="tp-text">${E(v.text || '')}</p>`
+    + (cards ? `<div class="tp-trades">${cards}</div>` : '')
+    + ((data.more || []).length ? `<div class="tp-muted">그 밖의 모양: ${E(data.more.join(' · '))}</div>` : '')
+    + (lines ? `<div class="tp-sub">수평선 매매 — 두 번 이상 반응한 가격</div><div class="tp-table-wrap"><table class="tp-table tp-lines"><thead><tr><th>매매 · 신호 조건</th><th>가격</th><th>손절·취소</th><th>목표</th><th>목표 먼저</th></tr></thead><tbody>${lines}</tbody></table></div>` : '')
+    + (data.note ? `<div class="tp-record">${E(data.note)}</div>` : '');
 }
 
 // 🧩 패턴 예측 필터 — 데이터: d.pattern_filter (market_briefing/pattern_filter.py). 표시 전용이며 검증 성적을 함께 적는다.
@@ -26947,6 +27130,9 @@ function renderForecast(d, isKrx) {
   renderPredictionSections(d, isKrx);
   const priceEl = document.getElementById('prediction-price-section');
   if (priceEl) priceEl.innerHTML = _tpForecastPricesHtml(d.price_forecast, _tpTools(isKrx));
+  const tradeEl = document.getElementById('pattern-trade-section'), tradeCard = document.getElementById('pattern-trade-card');
+  if (tradeCard) tradeCard.hidden = !d.pattern_trade;
+  if (tradeEl) tradeEl.innerHTML = d.pattern_trade ? _tpTradeHtml(d.pattern_trade, _tpTools(isKrx)) : '';
   const patternEl = document.getElementById('prediction-pattern-section');
   if (patternEl) patternEl.innerHTML = _tpPatternHtml(d.pattern_filter, _tpTools(isKrx));
   const ids = ['prediction-overview-section', 'prediction-scenarios-section', 'buy-price-section', 'risk-grid', 'prediction-levels-section'];
@@ -26961,7 +27147,7 @@ function renderForecast(d, isKrx) {
     [scenarioEl, exitEl].forEach(el => { if (el) el.innerHTML = none; });
     // 두 진입 구간 제목은 자료가 없어도 남긴다(빈 화면 대신 '산출 불가').
     if (entryEl) entryEl.innerHTML = '<div class="tp-entries">' + [['aggressive', '⚡ 1차 탐색 구간 · 소액 테스트'], ['recommended', '📍 2차 매수 구간 · 본 진입']]
-      .map(([cls, title]) => `<div class="buy-card ${cls} tp-entry"><div class="buy-label">${title}</div><div class="tp-big">산출 불가</div>${none}</div>`).join('') + '</div>';
+      .map(([cls, title]) => `<div class="buy-card ${cls} tp-entry"><div class="buy-label tp-entry-title">${title}</div><div class="tp-big">산출 불가</div>${none}</div>`).join('') + '</div>';
     if (evidenceEl) evidenceEl.innerHTML = '';
     return;
   }

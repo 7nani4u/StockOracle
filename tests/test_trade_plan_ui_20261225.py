@@ -267,3 +267,79 @@ def test_risk_levels_and_reasons_appear_once_in_the_summary_card():
     none = render({"market": "US", "trade_plan": {"available": False}, "prediction_outlook": {}, "buy_price": {},
                    "event_risk": data["event_risk"]})["prediction-overview-section"]
     assert "판단 불가" in none and "공시: 확인 필요" in none and "판정 불가" in none
+
+
+# ── 되살린 밴드 A·B·C × 1~5단계 표(2026-12-28) ──────────────────────────────
+
+def bands(price, atr):
+    """``calc_buy_price`` 가 주는 모양의 밴드 세 개. 가까운 것부터 ATR 0.5·2·4배 아래."""
+    out = []
+    for name, depth in zip("ABC", (0.5, 2.0, 4.0)):
+        top = price - depth * atr
+        steps = [{"label": f"{k + 1}단계", "price_range": [top - (k + 1) * 0.1 * atr, top - k * 0.1 * atr], "decline_pct_range": [-2.0 - k, -1.0 - k],
+                  "reach_probability_pct": 70 - 10 * k, "probability_low_pct": 60 - 10 * k, "probability_high_pct": 80 - 10 * k,
+                  "days_min": 1 + k, "days_max": 6 + k, "basis": "MA20"} for k in range(5)]
+        out.append({"band": name, "strategy_label": f"밴드 {name}", "range": [top - 0.5 * atr, top], "steps": steps,
+                    "evidence_level": "structure", "evidence_label": "차트 구조 근거", "allocation_pct": 6.0})
+    return out
+
+
+def band_page(market="US", krx=False, start=100.0, **strategy):
+    first = page(market, start=start)["trade_plan"]
+    price, atr = first["as_of"]["price"], first["atr"]
+    rows = bands(price, atr)
+    source = {"aggressive_bands": rows, "recommended_bands": bands(price - 5 * atr, atr),
+              "strategy_rec": {"active_bands": [], "priority_band": "C", **strategy}}
+    return page(market, start=start, bands=source)
+
+
+@pytest.mark.parametrize("market,krx,start", [("US", False, 100.0), ("KRX", True, 50_000.0)])
+def test_both_cards_list_three_bands_of_five_steps_with_exits(market, krx, start):
+    data = band_page(market, krx, start)
+    entry = render(data, krx=krx)["buy-price-section"]
+    probe, main = entry.split("📍 2차 매수 구간 · 본 진입", 1)
+    for html, group in ((probe, data["trade_plan"]["probe"]), (main, data["trade_plan"]["main"])):
+        assert html.count('<article class="tp-band') == 3
+        assert [html.index(f"밴드 {x}") for x in "ABC"] == sorted(html.index(f"밴드 {x}") for x in "ABC")
+        for head in ("단계", "매수 가격 범위", "하락률", "도달 확률", "예상 기간", "밴드 전체 매수 가격", "1차 매도", "2차 매도"):
+            assert html.count(head) >= 3, head
+        for k in range(1, 6):
+            assert html.count(f"<td>{k}단계</td>") == 3
+        for band in group["bands"]:
+            assert money(band["exit"]["stop"], krx) in html
+            assert all(money(t["price"], krx) in html for t in band["exit"]["targets"])
+    assert "우선 확인" in probe and "차트 구조 근거" in probe
+    for broken in ("undefined", "NaN", "[object", "null"):
+        assert broken not in entry, broken
+
+
+def test_bands_never_contradict_the_plan_stop():
+    plan = band_page()["trade_plan"]
+    rows = plan["probe"]["bands"] + plan["main"]["bands"]
+    assert any(b["new_entry"] for b in rows) and any(not b["new_entry"] for b in rows)
+    for band in rows:
+        stop, low = band["exit"]["stop"], band["range"][0]
+        assert stop < low                                       # 매수 구간이 자기 손절가 아래로 가지 않는다
+        assert band["new_entry"] == (low <= plan["probe"]["stop"])
+        if not band["new_entry"]:
+            assert stop == plan["probe"]["stop"]                 # 계획 손절가 위에서는 손절 기준이 하나다
+        first, second = band["exit"]["targets"]
+        assert band["exit"]["ref"] < first["price"] < second["price"]
+        assert sum(band["exit"]["odds"].values()) == pytest.approx(1, abs=2e-3)
+    entry = render(band_page())["buy-price-section"]
+    assert "새 진입 손절" in entry and "먼저 산 물량은 손절하고" in entry
+
+
+def test_plan_without_bands_still_draws_and_bad_bands_are_skipped():
+    entry = render(page())["buy-price-section"]
+    assert "tp-band" not in entry and "⚡ 1차 탐색 구간" in entry
+    broken = {"aggressive_bands": [None, {"band": "A"}, {"band": "B", "range": [0, 0]}, {"band": "C", "range": [90.0, 95.0], "steps": [{}]}]}
+    plan = page(bands=broken)["trade_plan"]
+    assert [b["band"] for b in plan["probe"]["bands"]] == ["C"] and plan["probe"]["bands"][0]["steps"] == []
+
+
+def test_entry_titles_keep_their_icons():
+    from pathlib import Path
+    script = (Path(__file__).resolve().parents[1] / "web" / "ui.js").read_text(encoding="utf-8")
+    assert ".buy-label:not(.tp-entry-title)" in script
+    assert HTML.count("buy-label tp-entry-title") == 3
