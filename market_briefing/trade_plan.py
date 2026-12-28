@@ -171,6 +171,16 @@ def _completed(dd: dict, in_progress: bool) -> dict | None:
     return out
 
 
+def recent_bars(dd: dict, *, market: str, price: float, in_progress: bool = False, count: int = 160) -> dict | None:
+    """화면 그림이 함께 쓰는 마지막 완료 일봉. 그림마다 봉을 따로 싣지 않도록 응답에 한 번만 넣는다."""
+    bars = _completed(dd or {}, in_progress)
+    if bars is None or len(bars["Close"]) < 5:
+        return None
+    digits = (4 if price < 1 else 2) if str(market).upper() == "US" else None
+    return {"dates": bars["Date"][-count:],
+            **{key.lower(): [round(float(v), digits) for v in bars[key][-count:]] for key in ("Open", "High", "Low", "Close")}}
+
+
 def _wilder(values: np.ndarray, period: int) -> np.ndarray:
     out = np.empty_like(values)
     acc = values[0]
@@ -636,11 +646,12 @@ def _sizing(probe_ref: float, stop: float, main: dict, avg: float, buy_cost: flo
 
 def build_trade_plan(dd: dict, *, market: str, price: float, in_progress: bool = False, regime: str = "NEUTRAL",
                      event_risk: dict | None = None, cautions: Sequence[str] = (), valid_until: str | None = None,
-                     references: list | None = None, bands: dict | None = None,
+                     references: list | None = None, bands: dict | None = None, risk_scenarios: dict | None = None,
                      config: PlanConfig | None = None) -> dict:
     """한 종목의 매매 계획. 입력이 모자라면 ``available=False`` 와 이유만 돌려주고 가격을 만들지 않는다.
 
     ``bands`` 는 ``calc_buy_price`` 결과(1·2차 밴드 A·B·C). 주면 밴드별 단계 가격과 손절·매도 가격을 함께 낸다.
+    ``risk_scenarios`` 는 ``calc_risk`` 결과. 주면 보수적·중립적·공격적 카드(``profiles``)를 함께 낸다.
     """
     cfg = config or PlanConfig()
     market = "US" if str(market).upper() == "US" else "KRX"
@@ -892,6 +903,8 @@ def build_trade_plan(dd: dict, *, market: str, price: float, in_progress: bool =
         {"label": "시장 지수", "value": {"BULL": "상승 구조", "BEAR": "하락 구조"}.get(regime, "혼조"),
          "tone": {"BULL": "positive", "BEAR": "negative"}.get(regime, "neutral"), "detail": "60·120일선"},
     ]
+    from .profile_cards import profile_cards
+
     bands = bands or {}
     band_args = dict(strategy=bands.get("strategy_rec"), zones=supports + resistances, plan_stop=stop, atr=atr,
                      sigma=sigma, market=market, cfg=cfg)
@@ -924,6 +937,7 @@ def build_trade_plan(dd: dict, *, market: str, price: float, in_progress: bool =
                  "bands": entry_bands(bands.get("recommended_bands"), **band_args),
                  "invalidation": f"종가가 {fmt(s1['low'])} 아래 마감, 또는 돌파 뒤 {fmt(r1['low'])} 아래 복귀 → 관망 전환"},
         "exits": exits,
+        "profiles": profile_cards(risk_scenarios, price=price, sigma=sigma, market=market) if risk_scenarios else [],
         "sizing": _sizing(probe_ref, stop_price, main, avg, buy_cost, sell_cost, cfg, digits),
         "costs": {**cost, "round_trip_pct": round(round_trip, 3)},
         "reevaluate": [f"종가가 {fmt(t_up)} 이상 또는 {fmt(s1['low'])} 이하", "ATR이 30% 이상 커지거나 작아짐",

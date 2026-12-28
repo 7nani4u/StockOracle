@@ -252,35 +252,42 @@ needs_node = pytest.mark.skipif(not shutil.which("node"), reason="Node.js is nee
 BROKEN = ("undefined", "NaN", "[object", "null원", "$null", "Infinity")
 
 
-def _card(trade, krx=False):
+def _card(trade, krx=False, dd=None):
+    from market_briefing.trade_plan import recent_bars
     from tests.test_trade_plan_ui_20261225 import page, render
-    data = page("KRX" if krx else "US", start=50_000.0 if krx else 100.0)
+    market = "KRX" if krx else "US"
+    data = page(market, start=50_000.0 if krx else 100.0)
     data["pattern_trade"] = trade
+    data["price_bars"] = recent_bars(dd, market=market, price=dd["Close"][-1]) if dd else None
     return render(data, krx=krx)["pattern-trade-section"]
 
 
 @needs_node
 @pytest.mark.parametrize("market,krx,scale", [("US", False, 1.0), ("KRX", True, 500.0)])
 def test_card_draws_the_shape_and_every_price(market, krx, scale):
-    _, out = table(CASES["double_bottom"][0], market, scale)
-    card = _card(out, krx)
+    dd, out = table(CASES["double_bottom"][0], market, scale)
+    card = _card(out, krx, dd)
     assert "쌍바닥" in card and "도표 사라" in card and "판정 기다려" in card
-    assert card.count('<svg class="tp-shape"') == len(out["setups"])
+    assert len(out["lines"]) >= 2 and card.count('<svg class="tp-shape ') == len(out["setups"]) + len(out["lines"])
     for text in ("신호 확인", "손절", "1차 매도", "2차 매도", "손익비", "먼저 닿을 확률", "평균 이상 거래량으로 위에서 마감할 때",
                  "수평선 매매", "지지선 반등 매수", "지지선 이탈 뒤 재시험 매도"):
         assert text in card, text
     for plan in out["setups"][0]["plans"]:
         for value in (plan["confirm"], plan["stop"], *(t["price"] for t in plan["targets"])):
             assert (f"{value:,.0f}원" if krx else f"${value:.2f}") in card
+    for row in out["lines"]:
+        for value in (row["confirm"], *row["zone"], row["stop"], *([row["target"]["price"]] if row["target"] else [])):
+            assert (f"{value:,.0f}" if krx else f"${value:.2f}") in card
     assert not [b for b in BROKEN if b in card]
 
 
 @needs_node
 def test_card_survives_missing_parts():
-    _, out = table(CASES["double_bottom"][0])
-    out["setups"][0].pop("drawing")                       # 가벼운 응답에는 그림 자료가 없다
-    card = _card(out)
-    assert "쌍바닥" in card and "tp-shape" not in card and not [b for b in BROKEN if b in card]
+    dd, out = table(CASES["double_bottom"][0])
+    card = _card(out)                                     # 봉 자료를 못 받으면 그림만 빠지고 가격표는 남는다
+    assert "쌍바닥" in card and "지지선 반등 매수" in card and "tp-shape" not in card and not [b for b in BROKEN if b in card]
+    short = {k: v[-20:] for k, v in dd.items()}           # 그림에 필요한 봉보다 짧아도 마찬가지다
+    assert "tp-shape" not in _card(out, dd=short)
     empty = _card({**out, "setups": [], "lines": [], "note": ""})
     assert "tp-trades" not in empty and "tp-lines" not in empty
     assert "일봉 &lt;b&gt; 부족" in _card({"available": False, "reason": "일봉 <b> 부족"})
@@ -330,9 +337,10 @@ def test_response_block_can_be_switched_off_and_never_breaks_the_page(monkeypatc
     response: dict = {}
     api._attach_pattern_trade(response, dd, "TEST", "US", dd["Close"][-1], False)
     assert response["pattern_trade"] == json.loads(json.dumps(expected))
-    light = api._compact_stock_response({"pattern_trade": response["pattern_trade"]})["pattern_trade"]
-    assert light["setups"] and all("drawing" not in s and s["plans"] for s in light["setups"])
-    assert "drawing" in response["pattern_trade"]["setups"][0]
+    api._attach_price_bars(response, dd, "TEST", "US", dd["Close"][-1], False)
+    light = api._compact_stock_response(response)          # 가벼운 응답에서도 그림을 그릴 수 있다
+    assert light["price_bars"] == response["price_bars"]
+    assert all(s["drawing"]["bars"] <= len(light["price_bars"]["close"]) for s in light["pattern_trade"]["setups"] + light["pattern_trade"]["lines"])
 
     def broken(*args, **kwargs):
         raise RuntimeError("x")
@@ -350,16 +358,39 @@ def test_response_block_can_be_switched_off_and_never_breaks_the_page(monkeypatc
 @needs_node
 def test_price_tags_stay_inside_the_drawing_even_when_crowded():
     import re
-    _, out = table(CASES["double_bottom"][0])
+    dd, out = table(CASES["double_bottom"][0])
     plan = out["setups"][0]["plans"][0]
-    low = min(out["setups"][0]["drawing"]["low"])
+    low = min(dd["Low"][-out["setups"][0]["drawing"]["bars"]:])
     plan["confirm"], plan["stop"] = low + 0.02, low
     for k, goal in enumerate(plan["targets"]):
         goal["price"] = round(low + 0.03 + k * 0.01, 2)
-    svg = _card({**out, "setups": out["setups"][:1]}).split("</svg>")[0]
+    svg = _card({**out, "setups": out["setups"][:1]}, dd=dd).split("</svg>")[0]
     height = float(re.search(r'viewBox="0 0 \d+ (\d+)"', svg).group(1))
-    spots = sorted(float(y) for y in re.findall(r'<text x="4\d\d" y="([\d.]+)">(?:매수 확인|손절|\d차)', svg))
+    spots = sorted(float(y) for y in re.findall(r'<text x="[\d.]+" y="([\d.]+)">(?:매수 확인|손절|\d차)', svg))
     assert len(spots) == 4 and spots[-1] <= height - 3 and all(b - a >= 12.9 for a, b in zip(spots, spots[1:]))
+
+
+def test_line_rows_carry_the_points_that_touched_the_line():
+    dd, out = table(CASES["double_bottom"][0])
+    highs, lows, atr = dd["High"], dd["Low"], 1.0
+    for row in out["lines"]:
+        d = row["drawing"]
+        assert 5 <= d["bars"] <= pt.MAX_DRAWN and 1 <= len(d["points"]) <= row["touches"]
+        assert d["lines"][0]["from"][0] == 0 and d["lines"][0]["to"][0] == d["bars"] - 1
+        for index, price in d["points"]:
+            k = len(highs) - d["bars"] + index                       # 점은 실제 고점·저점 위에 있다
+            assert min(abs(price - highs[k]), abs(price - lows[k])) < 0.006 and abs(price - row["level"]) < 3 * atr
+        side = 1 if row["side"] == "buy" else -1
+        assert (row["zone"][0] - row["stop"]) * side > 0 and row["stop_pct"] * side < 0
+
+
+def test_old_touches_do_not_flatten_the_line_graph():
+    highs, lows = np.full(250, 110.0), np.full(250, 100.0)
+    draw = lambda *at: pt._line_drawing({"pivots": [(i, "low") for i in at], "price": 100.0}, highs, lows, 2)     # noqa: E731
+    near, wide = draw(20, 240), draw(20, 140, 240)
+    assert near["bars"] == 60 and len(near["points"]) == 1                 # 오래된 반응만 있으면 최근 60봉
+    assert wide["bars"] == 114 and [p[0] for p in wide["points"]] == [4, 104]
+    assert draw(20)["points"] == [] and draw(20)["bars"] == 60
 
 
 @needs_node

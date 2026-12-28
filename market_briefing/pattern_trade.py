@@ -31,6 +31,7 @@ MODEL_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 WINDOW = 250            # 패턴을 찾는 완료 일봉 수(약 1년)
 MIN_BARS = 60
 MAX_DRAWN = 160         # 그림에 넣는 봉 수의 상한
+LINE_DRAWN = 120        # 수평선 그림의 상한. 더 오래된 반응까지 담으면 지금 매매할 가격이 납작해진다
 
 
 @dataclass(frozen=True)
@@ -531,7 +532,7 @@ def _best(plan: dict) -> float | None:
 ACTIONS = {"buy": "사라", "wait": "기다려", "sell": "팔아라"}
 
 
-def _setup(desk: _Desk, shape: dict, bars: dict, last: int, offset: int, hold: str = "") -> dict:
+def _setup(desk: _Desk, shape: dict, last: int, hold: str = "") -> dict:
     info = SHAPES[shape["kind"]]
     triggered = shape["status"] == "triggered"
     sides = [shape["side"]] if shape["side"] else [1, -1]
@@ -545,7 +546,7 @@ def _setup(desk: _Desk, shape: dict, bars: dict, last: int, offset: int, hold: s
         status = "선 돌파 대기"
     return {"kind": shape["kind"], "name": info.name, "group": info.group, "guide": guide, "guide_label": ACTIONS[guide],
             "status": shape["status"], "status_label": status, "age": age, "plans": plans,
-            "action": _action(desk, shape, plans, hold), "drawing": _drawing(shape, bars, last, offset, desk.digits)}
+            "action": _action(desk, shape, plans, hold), "drawing": _drawing(shape, last, desk.digits)}
 
 
 def _action(desk: _Desk, shape: dict, plans: list[dict], hold: str = "") -> dict:
@@ -593,21 +594,28 @@ def _action(desk: _Desk, shape: dict, plans: list[dict], hold: str = "") -> dict
     return {"key": key, "label": ACTIONS[key], "why": why}
 
 
-def _drawing(shape: dict, bars: dict, last: int, offset: int, digits: int) -> dict:
-    """그림에 필요한 봉·선·꼭짓점. 봉 번호는 그림의 첫 봉을 0 으로 옮겨 적는다."""
+def _drawing(shape: dict, last: int, digits: int) -> dict:
+    """그림에 필요한 봉 수(마지막 봉부터 거꾸로)와 선·꼭짓점. 봉 번호는 그림의 첫 봉을 0 으로 옮겨 적는다."""
     first = max(0, last - MAX_DRAWN + 1, min([p[0] for p in shape["points"]] + [last - 40]) - 6)
-    cut = slice(offset + first, offset + last + 1)
-    pick = lambda key: [round(float(v), digits) for v in bars[key][cut]]     # noqa: E731
     lines = []
     for side, line in shape["lines"].items():
         start = max(first, line["start_index"])
         lines.append({"side": side, "from": [start - first, round(_at(line, start), digits)], "to": [last - first, round(_at(line, last), digits)]})
-    return {"dates": bars["Date"][cut], "open": pick("Open"), "high": pick("High"), "low": pick("Low"), "close": pick("Close"),
-            "lines": lines, "points": [[p[0] - first, round(p[1], digits)] for p in shape["points"] if p[0] >= first],
+    return {"bars": last - first + 1, "lines": lines, "points": [[p[0] - first, round(p[1], digits)] for p in shape["points"] if p[0] >= first],
             "break": None if shape["break_index"] is None else int(shape["break_index"]) - first}
 
 
-def _line_rows(desk: _Desk, found: dict, close: float) -> list[dict]:
+def _line_drawing(level: dict, h, low, digits: int) -> dict:
+    """수평선 그림: 그 가격에 반응한 고점·저점과 선. 60봉을 기본으로 하고 ``LINE_DRAWN`` 안의 반응까지 넓힌다."""
+    last = len(h) - 1
+    spots = [(int(i), float((h if kind == "high" else low)[i])) for i, kind in level["pivots"]]
+    first = max(0, min([i for i, _ in spots if i > last - LINE_DRAWN + 4] + [last - 55]) - 4)
+    price = round(float(level["price"]), digits)
+    return {"bars": last - first + 1, "lines": [{"from": [0, price], "to": [last - first, price]}],
+            "points": [[i - first, round(p, digits)] for i, p in spots if i >= first]}
+
+
+def _line_rows(desk: _Desk, found: dict, close: float, h, low) -> list[dict]:
     """수평선 네 가지 매매. 현재가 바로 아래 지지선과 바로 위 저항선 하나씩만 쓴다."""
     levels, atr, fmt = found["levels"], found["atr"], desk.fmt
     support = max((lv for lv in levels if lv["price"] < close), key=lambda lv: lv["price"], default=None)
@@ -617,7 +625,7 @@ def _line_rows(desk: _Desk, found: dict, close: float) -> list[dict]:
 
     room = float(load_model().get("line_stop_atr") or 1.0)       # 선에서 손절까지의 거리(ATR 배수)
 
-    def add(kind: str, level: dict, when: str) -> None:
+    def add(kind: str, level: dict, when: str, confirm: float | None = None) -> None:
         name, side = LINE_KINDS[kind]
         price = level["price"]
         entry = [desk.tick(price), desk.tick(price + side * 0.25 * atr)]
@@ -627,15 +635,19 @@ def _line_rows(desk: _Desk, found: dict, close: float) -> list[dict]:
         now = (kind, round(price, 6)) in hits
         rows.append({"kind": kind, "name": name, "side": "buy" if side > 0 else "sell", "level": desk.tick(price),
                      "touches": int(level["touches"]), "zone": sorted(entry), "when": when, "now": now,
-                     "stop": plan["stop"], "target": plan["targets"][0] if plan["targets"] else None, "evidence": _evidence(kind)})
+                     "confirm": confirm or desk.tick(price), "stop": plan["stop"], "stop_pct": plan["stop_pct"],
+                     "target": plan["targets"][0] if plan["targets"] else None, "goal_is_level": real,
+                     "evidence": _evidence(kind), "drawing": _line_drawing(level, h, low, desk.digits)})
 
     if support:
         add("support_bounce", support, f"{fmt(desk.tick(support['price']))}까지 내려왔다가 그 위에서 마감")
     if resist:
         add("resistance_rejection", resist, f"{fmt(desk.tick(resist['price']))}까지 올랐다가 그 아래에서 마감")
-        add("flip_support", resist, f"종가 {fmt(desk.tick(resist['price'] + 0.5 * atr, 'ceil'))} 이상 돌파 뒤, 되돌아와 선 위에서 마감")
+        through = desk.tick(resist["price"] + 0.5 * atr, "ceil")
+        add("flip_support", resist, f"종가 {fmt(through)} 이상 돌파 뒤, 되돌아와 선 위에서 마감", through)
     if support:
-        add("flip_resistance", support, f"종가 {fmt(desk.tick(support['price'] - 0.5 * atr, 'floor'))} 이하 이탈 뒤, 되돌아와 선 아래에서 마감")
+        through = desk.tick(support["price"] - 0.5 * atr, "floor")
+        add("flip_resistance", support, f"종가 {fmt(through)} 이하 이탈 뒤, 되돌아와 선 아래에서 마감", through)
     return rows
 
 
@@ -663,10 +675,10 @@ def analyze(dd: dict, *, market: str, price: float, in_progress: bool = False, m
     width = float(atr[-1]) if len(atr) and atr[-1] > 0 else float(price) * 0.02
     sigma = blended_daily_sigma(bars["Close"], float(price), width).get("sigma")
     desk = _Desk(market, float(price), width, sigma)
-    setups = [_setup(desk, s, bars, len(c) - 1, offset, hold) for s in shapes]
+    setups = [_setup(desk, s, len(c) - 1, hold) for s in shapes]
     setups = [s for s in setups if any(p["targets"] for p in s["plans"])]
     setups.sort(key=lambda s: (s["status"] != "triggered", s["age"] if s["age"] is not None else 99))
-    lines = _line_rows(desk, found, float(price)) if found else []
+    lines = _line_rows(desk, found, float(price), h, low) if found else []
     model = load_model()
     return {**base, "available": True, "digits": desk.digits, "bar_date": bars["Date"][-1] or None, "horizon": HOLD,
             "verdict": _verdict(desk, setups), "setups": setups[:max_setups], "more": [s["name"] for s in setups[max_setups:]],
